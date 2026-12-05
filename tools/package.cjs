@@ -1,0 +1,94 @@
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+
+const root = path.resolve(__dirname, '..')
+const pkg = require(path.join(root, 'package.json'))
+const upstream = process.env.MANGOMD_UPSTREAM || path.join(root, 'upstream')
+const installed = process.env.IEUMOFFICE_DIR || path.join(process.env.ProgramFiles || '', 'IeumOffice')
+const installedResources = path.join(installed, 'resources')
+
+fs.mkdirSync(path.join(root, '.build'), { recursive: true })
+const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'mangomd-stage-'))
+const appDir = path.join(upstream, 'apps')
+const copy = (src, dest) => fs.cpSync(src, dest, { recursive: true })
+
+fs.mkdirSync(stage, { recursive: true })
+copy(path.join(root, 'package.json'), path.join(stage, 'package.json'))
+copy(path.join(appDir, 'shell/out-mango'), path.join(stage, 'shell'))
+for (const dir of ['preload', 'renderer']) {
+  copy(path.join(appDir, 'markdown/out', dir), path.join(stage, 'markdown', dir))
+}
+
+const notice = path.join(root, '.build', 'NOTICE.txt')
+const upstreamNotice = fs.existsSync(path.join(upstream, 'NOTICE'))
+  ? fs.readFileSync(path.join(upstream, 'NOTICE'), 'utf8')
+  : ''
+fs.writeFileSync(
+  notice,
+  `MangoMD ${pkg.version}\nModified from IeumOffice v0.13.6 (053efd2), a fork of GenOffice.\nMangoMD adds a standalone Markdown host and removes AI entry points.\n\n` +
+    upstreamNotice,
+)
+
+const extras = [
+  { from: path.join(root, 'assets/MangoMD.ico'), to: `MangoMD-${pkg.version}.ico` },
+  { from: path.join(root, 'assets/MangoMD.png'), to: 'MangoMD.png' },
+  { from: notice, to: 'NOTICE.txt' },
+]
+
+if (fs.existsSync(path.join(upstream, 'LICENSE'))) {
+  extras.push({ from: path.join(upstream, 'LICENSE'), to: 'LICENSE.txt' })
+}
+
+for (const file of ['ui-fonts', 'THIRD-PARTY-NOTICES.txt']) {
+  const donorPath = path.join(installedResources, file)
+  if (fs.existsSync(donorPath)) {
+    extras.push({ from: donorPath, to: file })
+  }
+}
+
+const electronPkg = require(path.join(upstream, 'node_modules/electron/package.json'))
+const builder = require(path.join(upstream, 'node_modules/electron-builder'))
+builder
+  .build({
+    projectDir: stage,
+    targets: builder.Platform.WINDOWS.createTarget(
+      process.argv.includes('--dir') ? 'dir' : 'nsis',
+      builder.Arch.x64,
+    ),
+    publish: 'never',
+    config: {
+      appId: 'org.mangomd.desktop',
+      productName: 'MangoMD',
+      publish: { provider: 'generic', url: 'https://mangomd.vercel.app/' },
+      electronVersion: electronPkg.version,
+      electronDist: path.join(upstream, 'node_modules/electron/dist'),
+      directories: { output: path.join(root, 'release') },
+      asar: false,
+      npmRebuild: false,
+      compression: 'maximum',
+      artifactName: 'MangoMD-Setup-${version}-x64.${ext}',
+      extraResources: extras,
+      win: {
+        target: 'nsis',
+        icon: path.join(root, 'assets/MangoMD.ico'),
+        requestedExecutionLevel: 'asInvoker',
+      },
+      nsis: {
+        include: path.join(root, 'tools/explorer-menu.nsh'),
+        installerIcon: path.join(root, 'assets/MangoMD.ico'),
+        uninstallerIcon: path.join(root, 'assets/MangoMD.ico'),
+        oneClick: false,
+        perMachine: false,
+        allowToChangeInstallationDirectory: true,
+        createDesktopShortcut: true,
+        createStartMenuShortcut: true,
+        runAfterFinish: false,
+        installerLanguages: ['ko_KR', 'en_US'],
+      },
+    },
+  })
+  .catch((e) => {
+    console.error(e)
+    process.exitCode = 1
+  })

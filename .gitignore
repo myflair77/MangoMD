@@ -1,0 +1,5 @@
+.build/
+release/
+upstream/
+node_modules/
+vercel/public/

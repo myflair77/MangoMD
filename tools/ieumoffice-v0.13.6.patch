@@ -1,0 +1,1307 @@
+diff --git a/apps/markdown/src/main/markdown-main.ts b/apps/markdown/src/main/markdown-main.ts
+index 8b07137..ffde224 100644
+--- a/apps/markdown/src/main/markdown-main.ts
++++ b/apps/markdown/src/main/markdown-main.ts
+@@ -1,3 +1,4 @@
++// Modified for MangoMD, based on IeumOffice v0.13.6.
+ import { existsSync } from 'node:fs'
+ import { mkdir, readFile, writeFile } from 'node:fs/promises'
+ import { basename, dirname, extname, join, relative, resolve } from 'node:path'
+@@ -44,15 +45,6 @@ import {
+ } from '@genoffice/electron-utils/print-arranged'
+ import { askBeforeMakeAndOpen } from '@genoffice/electron-utils/editor-entrance'
+ import { createI18n, getUiLang } from '@genoffice/i18n'
+-import { sharedSubscriptionStatuses } from '@genoffice/ai-provider/subscription'
+-import {
+-  abortMediaCalls,
+-  generateImageTool,
+-  documentMediaRoots,
+-  withMediaCallSignal,
+-} from '@genoffice/ai-search'
+-import { registerAiJob } from '@genoffice/electron-utils/ai-activity'
+-import { aiFeaturesOn } from '@genoffice/electron-utils/app-choice'
+ import { ImageExportSessions } from './image-export'
+ import { printMarkdownDocument } from './print-document'
+ import { printMarkdownPdf } from './print-pdf'
+@@ -597,9 +589,9 @@ export function configureMarkdownRuntime(paths: RuntimePaths): void {
+ /** After a successful Markdown → PDF export: open the file in a PDF tab (shell)
+  * or reveal it in the folder (standalone). Tab-opening failure must not
+  * report the export itself as failed — the file is already persisted. */
+-function openExportedPdf(path: string): void {
++function openExportedPdf(path: string, silent = false): void {
+   // Headless export must stay silent: no tab, no Finder window.
+-  if (isHeadlessMode()) return
++  if (silent || isHeadlessMode()) return
+   try {
+     if (runtime.openGeneratedPath?.(path)) return
+   } catch (err) {
+@@ -610,11 +602,11 @@ function openExportedPdf(path: string): void {
+ 
+ /** Open path per view, queued at tab creation; the renderer consumes it after mount.
+  * Kept until the view is destroyed so a reload (View > Reload) consumes it again. */
+-const openPathByWc = new Map<number, string>()
++export const openPathByWc = new Map<number, string>()
+ /** File paths granted to each view — readFile/save only allow these */
+ const allowedByWc = new Map<number, Set<string>>()
+ /** Current save target per view; absent = untitled document */
+-const savePathByWc = new Map<number, string>()
++export const savePathByWc = new Map<number, string>()
+ /** Unsaved-changes flags mirrored from the renderer; drives the save prompt before closing a tab/window */
+ const dirtyByWc = new Set<number>()
+ const closeSaveWaiters = new Map<number, (ok: boolean) => void>()
+@@ -1178,28 +1170,7 @@ const imageExports = new ImageExportSessions()
+ 
+ let ipcRegistered = false
+ 
+-/** what a picture call answers while AI is off; the model reads it, so it stays English */
+-const AI_OFF_ERROR = 'AI features are turned off in Settings.'
+-
+-/**
+- * A tab's AI picture call: refused while AI is off (Settings › Editors and
+- * AI), else one running AI job that turning AI off stops the way the tab's
+- * Stop does (ending its media calls ends the program the call started).
+- */
+-async function aiImageCall<T>(
+-  senderId: number,
+-  run: () => Promise<T>,
+-): Promise<T | { error: string }> {
+-  if (!aiFeaturesOn()) return { error: AI_OFF_ERROR }
+-  const end = registerAiJob({ kind: 'chat', stop: () => abortMediaCalls(senderId) })
+-  try {
+-    return await run()
+-  } finally {
+-    end()
+-  }
+-}
+-
+-function registerMarkdownIpc(): void {
++export function registerMarkdownIpc(): void {
+   if (ipcRegistered) return
+   ipcRegistered = true
+ 
+@@ -1494,37 +1465,6 @@ function registerMarkdownIpc(): void {
+     },
+   )
+ 
+-  // markdown-owned (like docs:ai-generate-image): the shared ai:* handlers are
+-  // shell-registered, but image generation is gated per app
+-  ipcMain.handle(
+-    MARKDOWN_CHANNELS.aiGenerateImage,
+-    (e, op: { prompt?: unknown; aspectRatio?: unknown; model?: unknown }) => {
+-      // the model the user named, as given: the shared tool decides whether the route offers it
+-      const model = typeof op?.model === 'string' ? op.model.trim() : ''
+-      // refused while AI is off, else one running AI job; ends with its tab,
+-      // or when the tab's AI run is stopped
+-      return aiImageCall(e.sender.id, () =>
+-        withMediaCallSignal(e.sender, (signal) =>
+-          generateImageTool(
+-            join(app.getPath('userData'), 'ai-settings.json'),
+-            {
+-              prompt: String(op?.prompt ?? ''),
+-              aspectRatio: op?.aspectRatio ? String(op.aspectRatio) : undefined,
+-              ...(model ? { model } : {}),
+-            },
+-            // markdown keeps pasted/picked images as doc-relative assets, so the
+-            // open document's own directory is the media root
+-            {
+-              mediaRoots: documentMediaRoots(markdownFilePath(e.sender.id), undefined),
+-              context: { path: 'screen', statuses: sharedSubscriptionStatuses() },
+-              signal,
+-            },
+-          ),
+-        ),
+-      )
+-    },
+-  )
+-
+   // ---- image host (genoffice#388): bring-your-own storage for pasted images,
+   // with the local assets/ copy kept as the renderer's fallback ----
+   const imageHostConfigPath = (): string => join(app.getPath('userData'), 'markdown-settings.json')
+@@ -1819,8 +1759,9 @@ function registerMarkdownIpc(): void {
+       const win =
+         BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow() ?? undefined
+       // Headless export has no dialog to authorize a path; the CLI already chose one.
++      const headlessExport = isHeadlessMode() || headlessExportWaiters.has(e.sender.id)
+       const picked =
+-        isHeadlessMode() && typeof request.outPath === 'string' && request.outPath
++        headlessExport && typeof request.outPath === 'string' && request.outPath
+           ? { canceled: false, filePath: request.outPath }
+           : await showSaveDialogWithMemory(
+               dialog,
+@@ -1835,7 +1776,7 @@ function registerMarkdownIpc(): void {
+       try {
+         const pdf = await printMarkdownPdf(request.html)
+         await writeFile(picked.filePath, pdf)
+-        openExportedPdf(picked.filePath)
++        openExportedPdf(picked.filePath, headlessExport)
+         return { ok: true, path: picked.filePath }
+       } catch (err) {
+         return { ok: false, error: err instanceof Error ? err.message : String(err) }
+@@ -2052,7 +1993,7 @@ function registerMarkdownIpc(): void {
+   ipcMain.handle(MARKDOWN_CHANNELS.getLanguage, () => getUiLang())
+ }
+ 
+-function grantAndTrack(wc: WebContents, openPath?: string | null): void {
++export function grantAndTrack(wc: WebContents, openPath?: string | null): void {
+   const wcId = wc.id
+   if (openPath && existsSync(openPath)) {
+     openPathByWc.set(wcId, openPath)
+diff --git a/apps/markdown/src/preload/index.ts b/apps/markdown/src/preload/index.ts
+index 9e79b3e..3bcf648 100644
+--- a/apps/markdown/src/preload/index.ts
++++ b/apps/markdown/src/preload/index.ts
+@@ -1,26 +1,10 @@
+-import type { AiPanelPrefs } from '@genoffice/ui'
++// Modified for MangoMD, based on IeumOffice v0.13.6.
+ import { contextBridge, ipcRenderer } from 'electron'
+-import { driveAiBridge } from '@genoffice/electron-utils/drive-ai-bridge'
+-import { generateEditorBridge } from '@genoffice/electron-utils/generate-editor-bridge'
+-import { mcpToolsBridge } from '@genoffice/electron-utils/mcp-tools-bridge'
+-import { outboundBridge } from '@genoffice/electron-utils/outbound-bridge'
+-import { ACP_TOOL_BRIDGE_KEY } from '@genoffice/electron-utils/acp-tool-channels'
+-import { acpToolBridge } from '@genoffice/electron-utils/acp-tool-bridge'
+-import { userSkillsBridge } from '@genoffice/electron-utils/user-skills-bridge'
+-import {
+-  PROJECT_FOLDER_BRIDGE_KEY,
+-  projectFolderBridge,
+-} from '@genoffice/electron-utils/project-folder-bridge'
+-import { USER_SKILLS_BRIDGE_KEY } from '@genoffice/electron-utils/user-skills-channels'
+ import type { Lang } from '@genoffice/i18n'
+-import type { AiStreamChunk } from '@genoffice/ai-provider'
+-import { SUBSCRIPTION_IPC_CHANNELS } from '@genoffice/ai-provider/browser'
+-import type { ProjectApi } from '@genoffice/project-store'
+ import { installDropOpenBridge } from '@genoffice/electron-utils/drop-open'
+ import { splitPaneBridge } from '@genoffice/electron-utils/split-pane-bridge'
+ import { createPrintLayoutBridge } from '@genoffice/electron-utils/print-layout-bridge'
+-import { APP_CHOICE_BRIDGE_KEY, appChoiceBridge } from '@genoffice/electron-utils/app-choice-bridge'
+-import { AI_CHANNELS, AI_TOOL_CAPABILITIES_CHANNEL, MARKDOWN_CHANNELS } from '../shared/ipc'
++import { MARKDOWN_CHANNELS } from '../shared/ipc'
+ import { normalizeMarkdownTheme, type MarkdownTheme } from '../shared/markdown-theme'
+ import type {
+   AutoSaveDefault,
+@@ -31,80 +15,8 @@ import type {
+   SaveMode,
+   UiTheme,
+ } from '../shared/ipc'
+-import type { SubscriptionApi } from '../shared/subscription-api'
+-import {
+-  SUBSCRIPTION_CONNECT_HELP_CHANNEL,
+-  SUBSCRIPTION_INSTALL_HELP_CHANNEL,
+-  SUBSCRIPTION_USAGE_CHANNEL,
+-  subscriptionLaunchResultOf,
+-  subscriptionStatusMapOf,
+-} from '../shared/subscription-api'
+ 
+-// Subscription channels are registered once for the whole app by the docs main.
+-// Until they are, an invoke rejects; the renderer treats that as "still checking".
+-const aiSubscription: SubscriptionApi = {
+-  async statuses() {
+-    return subscriptionStatusMapOf(await ipcRenderer.invoke(SUBSCRIPTION_IPC_CHANNELS.statuses))
+-  },
+-  async recheck(providers) {
+-    return subscriptionStatusMapOf(
+-      await ipcRenderer.invoke(
+-        SUBSCRIPTION_IPC_CHANNELS.recheck,
+-        providers ? { providers } : undefined,
+-      ),
+-    )
+-  },
+-  async login(provider, mode) {
+-    return subscriptionLaunchResultOf(
+-      await ipcRenderer.invoke(
+-        SUBSCRIPTION_IPC_CHANNELS.login,
+-        mode ? { provider, mode } : { provider },
+-      ),
+-    )
+-  },
+-  async install(provider) {
+-    return subscriptionLaunchResultOf(
+-      await ipcRenderer.invoke(SUBSCRIPTION_IPC_CHANNELS.install, { provider }),
+-    )
+-  },
+-  async update(provider) {
+-    return subscriptionLaunchResultOf(
+-      await ipcRenderer.invoke(SUBSCRIPTION_IPC_CHANNELS.update, { provider }),
+-    )
+-  },
+-  async cancelLogin(provider) {
+-    return subscriptionLaunchResultOf(
+-      await ipcRenderer.invoke(SUBSCRIPTION_IPC_CHANNELS.cancelLogin, { provider }),
+-    )
+-  },
+-  async setMeteredAccepted(provider, accepted) {
+-    const result: unknown = await ipcRenderer.invoke(SUBSCRIPTION_IPC_CHANNELS.metered, {
+-      provider,
+-      accepted,
+-    })
+-    const raw = (result ?? {}) as { ok?: unknown; statuses?: unknown }
+-    return { ok: raw.ok === true, statuses: subscriptionStatusMapOf(raw.statuses) }
+-  },
+-  onChanged(handler) {
+-    const listener = (_e: Electron.IpcRendererEvent, statuses: unknown) =>
+-      handler(subscriptionStatusMapOf(statuses))
+-    ipcRenderer.on(SUBSCRIPTION_IPC_CHANNELS.changed, listener)
+-    return () => ipcRenderer.removeListener(SUBSCRIPTION_IPC_CHANNELS.changed, listener)
+-  },
+-  onUsage(handler) {
+-    const listener = (_event: unknown, usage: unknown) => handler(Array.isArray(usage) ? usage : [])
+-    ipcRenderer.on(SUBSCRIPTION_USAGE_CHANNEL, listener)
+-    return () => ipcRenderer.removeListener(SUBSCRIPTION_USAGE_CHANNEL, listener)
+-  },
+-  async openInstallHelp(provider) {
+-    await ipcRenderer.invoke(SUBSCRIPTION_INSTALL_HELP_CHANNEL, provider)
+-  },
+-  async openConnectHelp(path) {
+-    await ipcRenderer.invoke(SUBSCRIPTION_CONNECT_HELP_CHANNEL, path)
+-  },
+-}
+-
+-const api: MarkdownApi = {
++const api = {
+   consumePending: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.consumePending),
+   takeSeed: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.seedTake),
+   takeNoteAppend: () =>
+@@ -211,6 +123,7 @@ const api: MarkdownApi = {
+     return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.languageChanged, listener)
+   },
+   getTheme: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.getTheme),
++  openAppMenu: (menu, x, y) => ipcRenderer.invoke(MARKDOWN_CHANNELS.openAppMenu, menu, x, y),
+   onThemeChanged: (handler) => {
+     const listener = (_e: Electron.IpcRendererEvent, theme: UiTheme) => handler(theme)
+     ipcRenderer.on(MARKDOWN_CHANNELS.themeChanged, listener)
+@@ -231,73 +144,15 @@ const api: MarkdownApi = {
+     ipcRenderer.on(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
+     return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
+   },
+-  getAiPanelPrefs: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.getAiPanelPrefs),
+-  setAiPanelPrefs: (patch) => ipcRenderer.invoke('app:set-ai-panel-prefs', patch),
+-  onAiPanelPrefsChanged: (handler) => {
+-    const listener = (_event: Electron.IpcRendererEvent, prefs: AiPanelPrefs) => handler(prefs)
+-    ipcRenderer.on(MARKDOWN_CHANNELS.aiPanelPrefsChanged, listener)
+-    return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.aiPanelPrefsChanged, listener)
+-  },
+   onChromePressed: (handler) => {
+     const listener = () => handler()
+     ipcRenderer.on('app:chrome-pressed', listener)
+     return () => ipcRenderer.removeListener('app:chrome-pressed', listener)
+   },
+-  getAiSettings: () => ipcRenderer.invoke(AI_CHANNELS.getSettings),
+-  setAiSettings: (settings) => ipcRenderer.invoke(AI_CHANNELS.setSettings, settings),
+-  onAiSettingsChanged: (handler) => {
+-    const listener = () => handler()
+-    ipcRenderer.on(AI_CHANNELS.settingsChanged, listener)
+-    return () => ipcRenderer.removeListener(AI_CHANNELS.settingsChanged, listener)
+-  },
+-  openAiModelSettings: () => ipcRenderer.invoke(AI_CHANNELS.openModelSettings),
+-  aiSubscription,
+-  aiToolCapabilities: () => ipcRenderer.invoke(AI_TOOL_CAPABILITIES_CHANNEL),
+-  aiStream: (request) => ipcRenderer.invoke(AI_CHANNELS.stream, request),
+-  aiStreamCancel: (requestId) => ipcRenderer.invoke(AI_CHANNELS.streamCancel, requestId),
+-  onAiStream: (handler) => {
+-    const listener = (_e: Electron.IpcRendererEvent, chunk: AiStreamChunk) => handler(chunk)
+-    ipcRenderer.on(AI_CHANNELS.streamChunk, listener)
+-    return () => ipcRenderer.removeListener(AI_CHANNELS.streamChunk, listener)
+-  },
+-  webSearch: (query, maxResults) => ipcRenderer.invoke(AI_CHANNELS.webSearch, query, maxResults),
+-  readUrl: (url, offset) => ipcRenderer.invoke(AI_CHANNELS.readUrl, url, offset),
+-  imageSearch: (query, maxResults) =>
+-    ipcRenderer.invoke(AI_CHANNELS.imageSearch, query, maxResults),
+-  fetchImage: (url) => ipcRenderer.invoke(AI_CHANNELS.fetchImage, url),
+-  aiGenerateImage: (op) => ipcRenderer.invoke(MARKDOWN_CHANNELS.aiGenerateImage, op),
+-}
+-
+-/** Chat persistence: the shared project:* handlers are registered once by the shell (docs-main registerProjectIpc) */
+-const projectApi: Pick<ProjectApi, 'resolveChat' | 'appendChat' | 'loadChat' | 'rebindChat'> = {
+-  resolveChat: (args) => ipcRenderer.invoke('project:resolveChat', args),
+-  appendChat: (args) => ipcRenderer.invoke('project:appendChat', args),
+-  loadChat: (args) => ipcRenderer.invoke('project:loadChat', args),
+-  rebindChat: (args) => ipcRenderer.invoke('project:rebindChat', args),
+-}
++} satisfies Partial<MarkdownApi>
+ 
+ contextBridge.exposeInMainWorld('markdownApi', api)
+ // The split-pane role and focus calls the shell drives this pane with
+ contextBridge.exposeInMainWorld('aiOfficeSplit', splitPaneBridge(ipcRenderer))
+-// Settings › Editors and AI: the screen reads and hears the choice (hides its AI parts
+-// while AI is off); changing it or stopping AI jobs is the shell's alone
+-const editorChoice = appChoiceBridge()
+-contextBridge.exposeInMainWorld(APP_CHOICE_BRIDGE_KEY, {
+-  get: editorChoice.get,
+-  onChange: editorChoice.onChange,
+-})
+-// Google Drive for this editor's AI: search and read only (decision 0033)
+-contextBridge.exposeInMainWorld('aiOfficeDriveAi', driveAiBridge())
+-contextBridge.exposeInMainWorld('aiOfficeOutbound', outboundBridge())
+-contextBridge.exposeInMainWorld(ACP_TOOL_BRIDGE_KEY, acpToolBridge())
+-// the person's MCP servers for this editor's AI: list and call approved tools (the shell checks each)
+-contextBridge.exposeInMainWorld('aiOfficeMcpTools', mcpToolsBridge())
+-// the person's skills: the AI panel's `/` list and skill reads, skill cards (shell main checks each)
+-contextBridge.exposeInMainWorld(USER_SKILLS_BRIDGE_KEY, userSkillsBridge())
+-contextBridge.exposeInMainWorld('projectApi', projectApi)
+-// project folders (decision 0088): main identifies this window, the bridge forwards ids only
+-contextBridge.exposeInMainWorld(PROJECT_FOLDER_BRIDGE_KEY, projectFolderBridge(ipcRenderer))
+-
+-contextBridge.exposeInMainWorld('aiOfficeGenerateEditor', generateEditorBridge())
+ // open documents dragged from the OS onto this tab as a new shell tab
+ installDropOpenBridge()
+diff --git a/apps/markdown/src/renderer/ai-visibility.tsx b/apps/markdown/src/renderer/ai-visibility.tsx
+index 4630959..c42c843 100644
+--- a/apps/markdown/src/renderer/ai-visibility.tsx
++++ b/apps/markdown/src/renderer/ai-visibility.tsx
+@@ -1,52 +1,27 @@
+-/**
+- * Whether this editor shows its AI parts: off while AI is turned off in
+- * Settings › Editors and AI. The App and the ribbon read it with
+- * `useAiVisible()`, so a change shows at once, without a reload. Outside a
+- * provider (an editor on its own, tests) the AI parts show as they always did.
+- * Same as the docs editor's ai-visibility.tsx.
+- */
+-import { createContext, useContext, type ReactNode } from 'react'
+-import {
+-  ALL_ON_APP_CHOICE_STATE,
+-  PENDING_APP_CHOICE_STATE,
+-  aiVisible,
+-  useAppChoice,
+-  type AppChoiceSource,
+-  type AppChoiceState,
+-} from '@genoffice/ui'
+-
+-const AiVisibleContext = createContext(true)
++// Modified for MangoMD. This edition has no AI service.
++import type { ReactNode } from 'react'
++import { ALL_ON_APP_CHOICE_STATE, type AppChoiceSource, type AppChoiceState } from '@genoffice/ui'
+ 
+ export function useAiVisible(): boolean {
+-  return useContext(AiVisibleContext)
++  return false
+ }
+ 
+-/** the shell's choice as this tab's preload exposes it (read and hear only); absent on its own */
+ export function editorChoiceSource(): AppChoiceSource | undefined {
+-  return typeof window === 'undefined' ? undefined : window.aiOfficeEditorChoice
++  return undefined
+ }
+ 
+-/** the choice to draw the first frame with, so AI parts do not flash in while AI is off */
+ export async function initialAppChoice(
+-  source: AppChoiceSource | undefined,
++  _source: AppChoiceSource | undefined,
+ ): Promise<AppChoiceState> {
+-  if (!source) return ALL_ON_APP_CHOICE_STATE
+-  return source.get().catch(() => ALL_ON_APP_CHOICE_STATE)
++  return ALL_ON_APP_CHOICE_STATE
+ }
+ 
+ export function AiVisibilityProvider({
+-  source,
+-  initial = ALL_ON_APP_CHOICE_STATE,
+   children,
+ }: {
+   source: AppChoiceSource | undefined
+-  /** used until the source's own first answer or change arrives */
+   initial?: AppChoiceState
+   children: ReactNode
+ }) {
+-  const live = useAppChoice(source)
+-  // useAppChoice hands out a shared constant until it heard the source
+-  const heard = live !== ALL_ON_APP_CHOICE_STATE && live !== PENDING_APP_CHOICE_STATE
+-  const visible = aiVisible(heard ? live : initial)
+-  return <AiVisibleContext.Provider value={visible}>{children}</AiVisibleContext.Provider>
++  return <>{children}</>
+ }
+diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
+index 6a83202..2758a52 100644
+--- a/apps/markdown/src/renderer/components/Ribbon.tsx
++++ b/apps/markdown/src/renderer/components/Ribbon.tsx
+@@ -1,3 +1,4 @@
++// Modified for MangoMD, based on IeumOffice v0.13.6.
+ import { Fragment, useEffect, useRef, useState } from 'react'
+ import type { ReactNode, RefObject } from 'react'
+ import type { Editor } from '@tiptap/core'
+@@ -164,6 +165,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
+   )
+ }
+ 
++const appMenuLabels = { file: '파일', tools: '도구', settings: '설정', help: '도움말' } as const
++
++function DocumentMenu({ menu }: { menu: keyof typeof appMenuLabels }) {
++  return (
++    <button
++      type="button"
++      className="ribbon-tab document-menu"
++      aria-haspopup="menu"
++      onDoubleClick={(event) => event.stopPropagation()}
++      onClick={(event) => {
++        const { left, bottom } = event.currentTarget.getBoundingClientRect()
++        void window.markdownApi?.openAppMenu?.(menu, left, bottom)
++      }}
++    >
++      {appMenuLabels[menu]}
++    </button>
++  )
++}
++
+ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> = {
+   'notion-light': 'Notion Light',
+   'notion-dark': 'Notion Dark',
+@@ -647,6 +667,8 @@ export function Ribbon({
+     <div className={`ribbon ${collapse.rootClass}`} ref={collapse.rootRef}>
+       {/* quick-access row above the toolbar (save / undo / redo / autosave), same as the docs QAT row */}
+       <div className="ribbon-tabs">
++        <DocumentMenu menu="file" />
++        <DocumentMenu menu="tools" />
+         <button
+           type="button"
+           className="qa-btn"
+@@ -725,6 +747,8 @@ export function Ribbon({
+             onChange={(e) => onToggleAutoSave(e.target.checked)}
+           />
+         </label>
++        <DocumentMenu menu="settings" />
++        <DocumentMenu menu="help" />
+         <RibbonExpandButton state={collapse} label={t('ribbonExpand')} />
+       </div>
+ 
+diff --git a/apps/markdown/src/renderer/index.html b/apps/markdown/src/renderer/index.html
+index f54d379..9c80137 100644
+--- a/apps/markdown/src/renderer/index.html
++++ b/apps/markdown/src/renderer/index.html
+@@ -1,13 +1,14 @@
+ <!doctype html>
+ <html lang="zh-CN">
+   <head>
++    <!-- Modified for MangoMD. -->
+     <meta charset="UTF-8" />
+     <meta
+       http-equiv="Content-Security-Policy"
+       content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file: md-asset:; font-src 'self' data: genoffice-app:; connect-src 'self' ws://localhost:*"
+     />
+     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+-    <title>IeumOffice Markdown</title>
++    <title>MangoMD</title>
+   </head>
+   <body>
+     <div id="root"></div>
+diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
+index 3226442..07b7da4 100644
+--- a/apps/markdown/src/renderer/styles.css
++++ b/apps/markdown/src/renderer/styles.css
+@@ -632,6 +632,24 @@ html.markdown-graph-open .ribbon-tabs {
+   -webkit-app-region: no-drag;
+ }
+ 
++.ribbon-tab.document-menu {
++  position: relative;
++  white-space: nowrap;
++  border: none;
++  background: none;
++  padding: 7px 9px 6px;
++  font-size: 13px;
++  font-weight: 600;
++  color: var(--text-secondary, #4a4a4a);
++  cursor: pointer;
++  border-radius: 5px;
++}
++
++.ribbon-tab.document-menu:hover {
++  color: var(--accent);
++  background: var(--accent-soft);
++}
++
+ /* the toolbar row below the QAT row (old single-row ribbon) */
+ .ribbon-body {
+   display: flex;
+diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
+index 672ab54..d00dcb0 100644
+--- a/apps/markdown/src/shared/ipc.ts
++++ b/apps/markdown/src/shared/ipc.ts
+@@ -75,6 +75,7 @@ export const MARKDOWN_CHANNELS = {
+   getLanguage: 'app:get-language',
+   languageChanged: 'app:language-changed',
+   getTheme: 'app:get-theme',
++  openAppMenu: 'mango:document-menu',
+   themeChanged: 'app:theme-changed',
+   getDocumentTheme: 'app:get-document-theme',
+   documentThemeChanged: 'app:document-theme-changed',
+@@ -631,6 +632,7 @@ export interface MarkdownApi {
+   getLanguage(): Promise<Lang>
+   onLanguageChanged(handler: (lang: Lang) => void): () => void
+   getTheme(): Promise<UiTheme>
++  openAppMenu(menu: 'file' | 'tools' | 'settings' | 'help', x: number, y: number): Promise<void>
+   onThemeChanged(handler: (theme: UiTheme) => void): () => void
+   getDocumentTheme(): Promise<DocTheme>
+   onDocumentThemeChanged(handler: (theme: DocTheme) => void): () => void
+diff --git a/apps/shell/mango.config.ts b/apps/shell/mango.config.ts
+new file mode 100644
+index 0000000..9d42730
+--- /dev/null
++++ b/apps/shell/mango.config.ts
+@@ -0,0 +1,39 @@
++import { resolve } from 'node:path'
++import { defineConfig } from 'electron-vite'
++
++const src = (file: string) => resolve(__dirname, 'src', file)
++export default defineConfig({
++  main: {
++    build: {
++      outDir: 'out-mango/main',
++      rollupOptions: {
++        input: {
++          index: src('main/mango-entry.ts'),
++          desktop: src('main/mango.ts'),
++          shortcuts: src('main/mango-shortcuts.ts'),
++        },
++        external: ['node:sqlite', './desktop.js', './shortcuts.js'],
++      },
++    },
++  },
++  preload: {
++    build: {
++      outDir: 'out-mango/preload',
++      rollupOptions: {
++        input: {
++          home: src('preload/mango-home.ts'),
++        },
++      },
++    },
++  },
++  renderer: {
++    build: {
++      outDir: 'out-mango/renderer',
++      rollupOptions: {
++        input: {
++          home: src('renderer/mango.html'),
++        },
++      },
++    },
++  },
++})
+diff --git a/apps/shell/src/main/mango-entry.ts b/apps/shell/src/main/mango-entry.ts
+new file mode 100644
+index 0000000..f590bb9
+--- /dev/null
++++ b/apps/shell/src/main/mango-entry.ts
+@@ -0,0 +1,9 @@
++if (process.argv.includes('--refresh-mango-shortcuts')) {
++  const { app } = require('electron') as typeof import('electron')
++  const { refreshMangoShortcuts } = require('./shortcuts.js') as typeof import('./mango-shortcuts')
++  app.setName('MangoMD')
++  void app
++    .whenReady()
++    .then(() => refreshMangoShortcuts(true))
++    .finally(() => app.quit())
++} else require('./desktop.js')
+diff --git a/apps/shell/src/main/mango-shortcuts.ts b/apps/shell/src/main/mango-shortcuts.ts
+new file mode 100644
+index 0000000..8c229a4
+--- /dev/null
++++ b/apps/shell/src/main/mango-shortcuts.ts
+@@ -0,0 +1,73 @@
++import { app, shell } from 'electron'
++import { existsSync } from 'node:fs'
++import { readdir, readFile, writeFile } from 'node:fs/promises'
++import { basename, dirname, join, normalize } from 'node:path'
++
++export const mangoAppId = 'org.mangomd.desktop'
++
++export async function refreshMangoShortcuts(force = false) {
++  if (process.platform !== 'win32' || !app.isPackaged) return
++  const exe = process.execPath
++  if (!existsSync(join(dirname(exe), 'Uninstall MangoMD.exe'))) return
++  const version = app.getVersion()
++  const marker = join(app.getPath('userData'), 'shortcut-version.txt')
++  const stamp = version + '\n' + exe
++  if (!force && (await readFile(marker, 'utf8').catch(() => '')) === stamp) return
++  const shellRoot = join(
++    app.getPath('appData'),
++    'Microsoft',
++    'Internet Explorer',
++    'Quick Launch',
++    'User Pinned',
++    'TaskBar',
++  )
++  const folders = [app.getPath('desktop'), shellRoot]
++  if (process.env.PUBLIC) folders.push(join(process.env.PUBLIC, 'Desktop'))
++  if (
++    await refreshShortcutLinks(
++      folders,
++      exe,
++      join(process.resourcesPath, 'MangoMD-' + version + '.ico'),
++    )
++  )
++    await writeFile(marker, stamp).catch(() => {})
++}
++
++export async function refreshShortcutLinks(folders: string[], exe: string, icon: string) {
++  const same = (a: string, b: string) => normalize(a).toLowerCase() === normalize(b).toLowerCase()
++  let completed = true
++  for (const folder of folders) {
++    const links = await readdir(folder).catch((error: NodeJS.ErrnoException) => {
++      if (error.code !== 'ENOENT') completed = false
++      return []
++    })
++    for (const link of links.filter((name) => name.toLowerCase().endsWith('.lnk'))) {
++      const path = join(folder, link)
++      try {
++        const old = shell.readShortcutLink(path)
++        if (
++          !same(old.target, exe) &&
++          !(
++            old.appUserModelId === mangoAppId &&
++            basename(old.target).toLowerCase() === 'mangomd.exe' &&
++            !existsSync(old.target)
++          )
++        )
++          continue
++        if (
++          !shell.writeShortcutLink(path, 'update', {
++            target: exe,
++            icon,
++            iconIndex: 0,
++            appUserModelId: mangoAppId,
++            ...(!old.cwd || same(old.cwd, dirname(old.target)) ? { cwd: dirname(exe) } : {}),
++          })
++        )
++          completed = false
++      } catch {
++        /* Shell namespace links may have no filesystem target. */
++      }
++    }
++  }
++  return completed
++}
+diff --git a/apps/shell/src/main/mango-update.ts b/apps/shell/src/main/mango-update.ts
+new file mode 100644
+index 0000000..20c23a9
+--- /dev/null
++++ b/apps/shell/src/main/mango-update.ts
+@@ -0,0 +1,95 @@
++import { app, BrowserWindow, dialog, type MessageBoxOptions } from 'electron'
++import { dirname } from 'node:path'
++import { NsisUpdater } from 'electron-updater'
++
++export function mangoUpdates(hasOpenWork: () => boolean) {
++  const updater = new NsisUpdater()
++  updater.installDirectory = dirname(process.execPath)
++  updater.autoDownload = false
++  updater.autoInstallOnAppQuit = false
++  updater.disableDifferentialDownload = true
++  updater.disableWebInstaller = true
++  let busy = false
++  let ready = false
++  let notified = ''
++  const message = (options: MessageBoxOptions) => {
++    const win = BrowserWindow.getFocusedWindow()
++    return win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)
++  }
++  const progress = (value: number) => {
++    for (const win of BrowserWindow.getAllWindows()) win.setProgressBar(value)
++  }
++  updater.on('download-progress', (event) => progress(event.percent / 100))
++  const install = async () => {
++    if (hasOpenWork()) {
++      await message({
++        message: '업데이트를 다운로드했습니다.',
++        detail: '열린 작업을 마치고 MangoMD를 종료하면 설치합니다.',
++        buttons: ['확인'],
++      })
++      return
++    }
++    updater.quitAndInstall(true, true)
++  }
++  const check = async (manual = false) => {
++    if (busy) return
++    busy = true
++    let accepted = false
++    try {
++      if (ready) {
++        if (manual) await install()
++        return
++      }
++      const result = await updater.checkForUpdates()
++      if (!result?.isUpdateAvailable) {
++        if (manual)
++          await message({
++            message: '최신 버전을 사용 중입니다.',
++            detail: 'MangoMD ' + app.getVersion(),
++          })
++        return
++      }
++      const version = result.updateInfo.version
++      if (!manual && version === notified) return
++      notified = version
++      const { response } = await message({
++        type: 'info',
++        message: 'MangoMD ' + version + ' 업데이트가 있습니다.',
++        detail:
++          '업데이트를 누르면 새 버전을 내려받아 설치하고 다시 시작합니다. 저장하지 않은 문서나 진행 중인 작업이 있으면 종료할 때 설치합니다.',
++        buttons: ['업데이트', '나중에'],
++        defaultId: 0,
++        cancelId: 1,
++      })
++      if (response !== 0) return
++      accepted = true
++      updater.autoInstallOnAppQuit = true
++      progress(2)
++      await updater.downloadUpdate()
++      ready = true
++      progress(-1)
++      await install()
++    } catch (error) {
++      notified = ''
++      if (!ready) updater.autoInstallOnAppQuit = false
++      if (manual || accepted)
++        await message({
++          type: 'error',
++          message: '업데이트를 완료하지 못했습니다.',
++          detail:
++            '도움말의 업데이트 확인에서 다시 시도해 주세요.\n' +
++            (error instanceof Error ? error.message : String(error)),
++        })
++    } finally {
++      busy = false
++      progress(-1)
++    }
++  }
++  const initial = setTimeout(() => void check(), 8_000)
++  const interval = setInterval(() => void check(), 4 * 60 * 60 * 1000)
++  app.once('will-quit', () => {
++    clearTimeout(initial)
++    clearInterval(interval)
++  })
++  return () => check(true)
++}
+diff --git a/apps/shell/src/main/mango.ts b/apps/shell/src/main/mango.ts
+new file mode 100644
+index 0000000..768c3df
+--- /dev/null
++++ b/apps/shell/src/main/mango.ts
+@@ -0,0 +1,458 @@
++import { setAppChoiceSource, APP_CHOICE_CHANNELS } from '@genoffice/electron-utils/app-choice'
++import { setAiRunGuard } from '@genoffice/electron-utils/ai-run-guard'
++import {
++  app,
++  BrowserWindow,
++  Menu,
++  clipboard,
++  dialog,
++  ipcMain,
++  shell,
++  type WebContents,
++} from 'electron'
++import { existsSync, realpathSync } from 'node:fs'
++import { readFile } from 'node:fs/promises'
++import { basename, dirname, extname, join, resolve } from 'node:path'
++import { getUiLang, setUiLang } from '@genoffice/i18n'
++import {
++  installContextMenu,
++  contextMenuLabels,
++  installNavigationGuard,
++  installRendererProtocol,
++  registerRendererScheme,
++  rendererUrl,
++  setOpenPathProbe,
++} from '@genoffice/electron-utils'
++import { setOpenFilesSource } from '@genoffice/electron-utils/unsaved-files'
++import {
++  configureMarkdownRuntime,
++  registerMarkdownIpc,
++  grantAndTrack,
++  openPathByWc,
++  savePathByWc,
++  markdownIsDirty,
++  requestMarkdownClose,
++  requestMarkdownSave,
++  sendMarkdownExportRequest,
++  sendMarkdownPrintRequest,
++  setMarkdownFileSavedHook,
++  exportMarkdownPdfHeadless,
++} from '../../../markdown/src/main/markdown-main'
++import { MARKDOWN_CHANNELS } from '../../../markdown/src/shared/ipc'
++import { mangoUpdates } from './mango-update'
++import { mangoAppId, refreshMangoShortcuts } from './mango-shortcuts'
++
++const localChoice = () => ({ off: [], aiFeatures: false, locked: false as const })
++setAppChoiceSource(localChoice)
++setAiRunGuard('MangoMD', () => 'AI 기능은 제공되지 않습니다.')
++ipcMain.handle(APP_CHOICE_CHANNELS.get, localChoice)
++app.setName('MangoMD')
++app.setAppUserModelId(mangoAppId)
++registerRendererScheme()
++installNavigationGuard(app)
++
++const editorRoot = join(__dirname, '../../markdown')
++const rendererDir = join(__dirname, '../renderer')
++const editors = new Map<number, BrowserWindow>()
++let home: BrowserWindow | undefined
++
++const mdFilters = [
++  { name: 'Markdown 문서', extensions: ['md', 'markdown'] },
++  { name: '텍스트 파일 (MD, TXT, JSON)', extensions: ['md', 'markdown', 'txt', 'json'] },
++]
++const textPath = (path: unknown): path is string =>
++  typeof path === 'string' && /\.(md|markdown|txt|json)$/i.test(path) && existsSync(path)
++const markdownOnlyPath = (path: unknown): path is string =>
++  typeof path === 'string' && /\.(md|markdown)$/i.test(path) && existsSync(path)
++
++const active = () => BrowserWindow.getFocusedWindow() ?? home
++
++function pathKey(path: string) {
++  try {
++    return realpathSync.native(path).toLowerCase()
++  } catch {
++    return resolve(path).toLowerCase()
++  }
++}
++
++function findEditor(path: string) {
++  const key = pathKey(path)
++  for (const [id, win] of editors) {
++    const current = savePathByWc.get(id) ?? openPathByWc.get(id)
++    if (current && pathKey(current) === key) return win
++  }
++  return undefined
++}
++
++function report(error: unknown) {
++  dialog.showErrorBox('MangoMD', error instanceof Error ? error.message : String(error))
++}
++
++const ieumOfficeHome = 'https://ieumoffice.com'
++const mdCredit =
++  'MangoMD는 이음오피스(https://github.com/pblsketch/ieumoffice)의 여러 기능 중 Markdown 기능만 독립시켜 만든 프로그램입니다.'
++const ieumOfficeInvitation = 'Markdown 이외의 다양한 기능을 원하시면 이음오피스를 이용해 주세요.'
++const projectNote = `${mdCredit}\n${ieumOfficeInvitation}\n${ieumOfficeHome}`
++const feedbackEmail = 'myflair77@gmail.com'
++
++function action(fn: () => unknown) {
++  return () => {
++    void Promise.resolve().then(fn).catch(report)
++  }
++}
++
++function openMarkdown(path?: string) {
++  if (path !== undefined) {
++    if (!textPath(path)) return false
++    const current = findEditor(path)
++    if (current) {
++      current.restore()
++      current.focus()
++      return true
++    }
++  }
++  const win = new BrowserWindow({
++    title: (path ? basename(path) : '제목 없음') + ' — MangoMD',
++    width: 1240,
++    height: 860,
++    minWidth: 690,
++    minHeight: 490,
++    show: false,
++    webPreferences: {
++      preload: join(editorRoot, 'preload/index.js'),
++      contextIsolation: true,
++      sandbox: true,
++      nodeIntegration: false,
++    },
++  })
++  win.setMenuBarVisibility(false)
++  const wc = win.webContents
++  const id = wc.id
++  editors.set(id, win)
++  grantAndTrack(wc, path ?? null)
++  win.on('page-title-updated', (e) => e.preventDefault())
++  win.once('ready-to-show', () => win.show())
++  let closing = false
++  win.on('close', (event) => {
++    if (!markdownIsDirty(id)) return
++    event.preventDefault()
++    if (closing) return
++    closing = true
++    void requestMarkdownClose(wc, win)
++      .then((ok) => {
++        if (ok && !win.isDestroyed()) win.destroy()
++      })
++      .catch(report)
++      .finally(() => {
++        closing = false
++      })
++  })
++  win.on('closed', () => editors.delete(id))
++  void win.loadURL(rendererUrl(undefined, 'markdown')).catch(report)
++  return true
++}
++
++async function chooseMarkdown() {
++  const result = await dialog.showOpenDialog({
++    filters: mdFilters,
++    properties: ['openFile', 'multiSelections'],
++  })
++  for (const path of result.filePaths) openMarkdown(path)
++}
++
++function newMarkdown() {
++  openMarkdown()
++}
++
++function uniquePdfPath(source: string) {
++  const dir = dirname(source)
++  const stem = basename(source, extname(source)) || '문서'
++  let target = join(dir, `${stem}.pdf`)
++  for (let n = 2; existsSync(target); n++) target = join(dir, `${stem}-${n}.pdf`)
++  return target
++}
++
++async function exportPdfFile(source: string) {
++  if (!markdownOnlyPath(source)) throw Error('PDF로 변환할 수 있는 Markdown 파일이 아닙니다.')
++  const outPath = uniquePdfPath(source)
++  await exportMarkdownPdfHeadless(source, outPath)
++  shell.showItemInFolder(outPath)
++  return outPath
++}
++
++async function chooseAndExportPdf() {
++  const result = await dialog.showOpenDialog({
++    title: 'PDF로 변환할 Markdown 문서 선택',
++    filters: [{ name: 'Markdown 문서', extensions: ['md', 'markdown'] }],
++    properties: ['openFile', 'multiSelections'],
++  })
++  if (result.canceled || !result.filePaths.length) return
++  let lastOut: string | undefined
++  for (const path of result.filePaths) {
++    lastOut = uniquePdfPath(path)
++    await exportMarkdownPdfHeadless(path, lastOut)
++  }
++  if (lastOut) shell.showItemInFolder(lastOut)
++}
++
++function openResult(path: string) {
++  if (textPath(path)) return openMarkdown(path)
++  shell.showItemInFolder(path)
++  return true
++}
++
++function showHome() {
++  if (home && !home.isDestroyed()) {
++    home.show()
++    home.focus()
++    return
++  }
++  home = new BrowserWindow({
++    title: 'MangoMD',
++    width: 900,
++    height: 610,
++    webPreferences: {
++      preload: join(__dirname, '../preload/home.js'),
++      sandbox: true,
++      contextIsolation: true,
++      nodeIntegration: false,
++    },
++  })
++  home.once('closed', () => {
++    home = undefined
++  })
++  void home.loadFile(join(rendererDir, 'mango.html')).catch(report)
++}
++
++function setup() {
++  void refreshMangoShortcuts().catch(console.error)
++  app.on('browser-window-created', (_event, win) => {
++    win.setIcon(join(process.resourcesPath, 'MangoMD.png'))
++  })
++  setUiLang('ko')
++  installRendererProtocol({ markdown: join(editorRoot, 'renderer') })
++  installContextMenu(app, () => contextMenuLabels(getUiLang()))
++  configureMarkdownRuntime({
++    preloadPath: join(editorRoot, 'preload/index.js'),
++    rendererFile: join(editorRoot, 'renderer/index.html'),
++    openGeneratedPath: openResult,
++  })
++  setMarkdownFileSavedHook((wc, path) => {
++    editors.get(wc.id)?.setTitle(basename(path) + ' — MangoMD')
++  })
++  registerMarkdownIpc()
++  setOpenPathProbe((path) => Boolean(findEditor(path)))
++  setOpenFilesSource(() =>
++    Array.from(editors.keys(), (id) => ({
++      filePath: savePathByWc.get(id) ?? openPathByWc.get(id),
++      dirty: markdownIsDirty(id),
++    })),
++  )
++
++  ipcMain.handle(MARKDOWN_CHANNELS.getAutoSaveDefault, () => ({ on: false, updatedAt: 0 }))
++  ipcMain.handle(MARKDOWN_CHANNELS.getTheme, () => 'system')
++  ipcMain.handle(MARKDOWN_CHANNELS.getDocumentTheme, () => 'follow')
++  ipcMain.handle('home:open-path', async (_event, target: unknown) => {
++    if (typeof target !== 'string' || !existsSync(target)) return false
++    if (textPath(target)) return openMarkdown(target)
++    const err = await shell.openPath(target)
++    if (err) report(Error(err))
++    return err === ''
++  })
++  ipcMain.handle(MARKDOWN_CHANNELS.openAppMenu, (event, menu, x, y) => {
++    const win = editors.get(event.sender.id)
++    if (!win || event.senderFrame !== event.sender.mainFrame) return
++    if (
++      !['file', 'tools', 'settings', 'help'].includes(menu) ||
++      !Number.isFinite(x) ||
++      !Number.isFinite(y)
++    )
++      return
++    const [width, height] = win.getContentSize()
++    const zoom = win.webContents.getZoomFactor()
++    Menu.getApplicationMenu()
++      ?.getMenuItemById('mango-' + menu)
++      ?.submenu?.popup({
++        window: win,
++        x: Math.max(0, Math.min(width - 1, Math.round(x * zoom))),
++        y: Math.max(0, Math.min(height - 1, Math.round(y * zoom))),
++      })
++  })
++
++  for (const [channel, fn] of Object.entries({
++    'mango:open': chooseMarkdown,
++    'mango:new': newMarkdown,
++    'mango:export-pdf': chooseAndExportPdf,
++  })) {
++    ipcMain.handle(channel, async (e) => {
++      if (e.sender === home?.webContents) {
++        try {
++          await fn()
++        } catch (err) {
++          report(err)
++        }
++      }
++    })
++  }
++  ipcMain.on('app:open-dropped-files', (event, paths) => {
++    if (event.sender !== home?.webContents && !editors.has(event.sender.id)) return
++    if (Array.isArray(paths)) paths.slice(0, 32).filter(textPath).forEach((p) => openMarkdown(p))
++  })
++
++  const editing = (fn: (wc: WebContents) => unknown) =>
++    action(() => {
++      const w = active()
++      if (w && editors.has(w.webContents.id)) return fn(w.webContents)
++    })
++
++  const checkUpdate = mangoUpdates(() =>
++    BrowserWindow.getAllWindows().some(
++      (win) => win !== home && (!editors.has(win.webContents.id) || markdownIsDirty(win.webContents.id)),
++    ),
++  )
++
++  Menu.setApplicationMenu(
++    Menu.buildFromTemplate([
++      {
++        id: 'mango-file',
++        label: '파일',
++        submenu: [
++          { label: '새 문서', accelerator: 'CmdOrCtrl+N', click: action(newMarkdown) },
++          { label: '문서 열기…', accelerator: 'CmdOrCtrl+O', click: action(chooseMarkdown) },
++          {
++            label: '저장',
++            accelerator: 'CmdOrCtrl+S',
++            click: editing((wc) => requestMarkdownSave(wc, 'save')),
++          },
++          {
++            label: '다른 이름으로 저장…',
++            accelerator: 'CmdOrCtrl+Shift+S',
++            click: editing((wc) => requestMarkdownSave(wc, 'saveAs')),
++          },
++          { label: '인쇄…', accelerator: 'CmdOrCtrl+P', click: editing(sendMarkdownPrintRequest) },
++          { type: 'separator' },
++          { label: '창 닫기', role: 'close' },
++        ],
++      },
++      {
++        id: 'mango-tools',
++        label: '도구',
++        submenu: [
++          {
++            label: 'PDF로 내보내기…',
++            click: editing((wc) => sendMarkdownExportRequest(wc, 'pdf')),
++          },
++          {
++            label: 'Word(DOCX)로 내보내기…',
++            click: editing((wc) => sendMarkdownExportRequest(wc, 'docx')),
++          },
++          {
++            label: 'ODT로 내보내기…',
++            click: editing((wc) => sendMarkdownExportRequest(wc, 'odt')),
++          },
++          {
++            label: '쪽 이미지(PNG)로 내보내기…',
++            click: editing((wc) => sendMarkdownExportRequest(wc, 'images')),
++          },
++          { type: 'separator' },
++          { label: '시작 화면', click: showHome },
++        ],
++      },
++      {
++        id: 'mango-settings',
++        label: '설정',
++        submenu: [
++          { label: 'Windows 기본 Markdown 앱 설정…', click: action(openDefaultMdSettings) },
++        ],
++      },
++      {
++        id: 'mango-help',
++        label: '도움말',
++        submenu: [
++          { label: '업데이트 확인', click: action(checkUpdate) },
++          {
++            label: '오류 문의·개선 건의',
++            submenu: [{ label: feedbackEmail, click: () => clipboard.writeText(feedbackEmail) }],
++          },
++          { type: 'separator' },
++          { label: mdCredit, enabled: false },
++          { label: ieumOfficeInvitation, click: action(() => shell.openExternal(ieumOfficeHome)) },
++          {
++            label: 'MangoMD 정보',
++            click: action(async () => {
++              const { response } = await dialog.showMessageBox({
++                message: 'MangoMD ' + app.getVersion(),
++                detail: `${projectNote}\n\nIeumOffice v0.13.6 · GenOffice\nApache License 2.0`,
++                buttons: ['확인', '이음오피스 홈페이지'],
++                defaultId: 0,
++                cancelId: 0,
++              })
++              if (response === 1) await shell.openExternal(ieumOfficeHome)
++            }),
++          },
++          {
++            label: '오픈소스 라이선스',
++            click: () => shell.showItemInFolder(join(process.resourcesPath, 'NOTICE.txt')),
++          },
++        ],
++      },
++    ]),
++  )
++}
++
++async function openDefaultMdSettings() {
++  const settings = 'ms-settings:defaultapps'
++  const scope = await readFile(join(process.resourcesPath, 'association-scope.txt'), 'utf8').catch(
++    () => '',
++  )
++  const query =
++    scope === 'all' ? 'registeredAppMachine' : scope === 'user' ? 'registeredAppUser' : ''
++  if (query) {
++    try {
++      await shell.openExternal(settings + '?' + query + '=MangoMD')
++      return
++    } catch {
++      /* Older Windows versions can open the main Default apps page. */
++    }
++  }
++  await shell.openExternal(settings)
++}
++
++let activeBackgroundExports = 0
++
++function launch(args: string[]) {
++  const exportFlag = '--mango-export-pdf='
++  const exportReq = args.find((arg) => arg.startsWith(exportFlag))
++  if (exportReq) {
++    const source = exportReq.slice(exportFlag.length)
++    activeBackgroundExports++
++    void exportPdfFile(source)
++      .catch(report)
++      .finally(() => {
++        activeBackgroundExports--
++        if (activeBackgroundExports === 0 && BrowserWindow.getAllWindows().length === 0) app.quit()
++      })
++    return
++  }
++  const paths = args.filter(textPath)
++  if (paths.length) paths.forEach((p) => openMarkdown(p))
++  else showHome()
++}
++
++if (!app.requestSingleInstanceLock()) app.quit()
++else {
++  app.on('second-instance', (_event, args) => void app.whenReady().then(() => launch(args)))
++  void app
++    .whenReady()
++    .then(() => {
++      setup()
++      launch(process.argv.slice(1))
++    })
++    .catch((error) => {
++      report(error)
++      app.exit(1)
++    })
++  app.on('window-all-closed', () => {
++    if (activeBackgroundExports === 0) app.quit()
++  })
++}
+diff --git a/apps/shell/src/preload/mango-home.ts b/apps/shell/src/preload/mango-home.ts
+new file mode 100644
+index 0000000..14705c3
+--- /dev/null
++++ b/apps/shell/src/preload/mango-home.ts
+@@ -0,0 +1,14 @@
++import { contextBridge, ipcRenderer, webUtils } from 'electron'
++contextBridge.exposeInMainWorld('mango', {
++  open: () => ipcRenderer.invoke('mango:open'),
++  create: () => ipcRenderer.invoke('mango:new'),
++  exportPdf: () => ipcRenderer.invoke('mango:export-pdf'),
++})
++window.addEventListener('dragover', (event) => event.preventDefault())
++window.addEventListener('drop', (event) => {
++  event.preventDefault()
++  const paths = Array.from(event.dataTransfer?.files ?? []).map((file) =>
++    webUtils.getPathForFile(file),
++  )
++  ipcRenderer.send('app:open-dropped-files', paths)
++})
+diff --git a/apps/shell/src/renderer/mango-logo.svg b/apps/shell/src/renderer/mango-logo.svg
+new file mode 100644
+index 0000000..4c77490
+--- /dev/null
++++ b/apps/shell/src/renderer/mango-logo.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="120" height="128" viewBox="0 0 120 128"><title>MangoMD</title><path d="M24 5H77L101 29V119Q101 123 97 123H24Q20 123 20 119V9Q20 5 24 5Z" fill="#185abd" stroke="#0f346e" stroke-width="3.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M77 6V25Q77 29 81 29H100" fill="#fff9ef" stroke="#0f346e" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round"/><g transform="translate(27 12) scale(0.36)"><g stroke="#503622" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round"><path fill="#ffbd44" d="M68 32c18-8 40-1 45 17 5 18-4 41-18 55-10 11-25 18-40 17-24-1-43-16-43-37 0-13 8-23 20-27 15-5 21-18 36-25Z"/><path fill="none" stroke="#df811f" stroke-width="4" d="M37 109c17 10 42 4 55-12"/><path fill="#76b880" d="M75 31C58 32 43 22 40 9c19-2 34 2 38 18Z"/><path fill="none" stroke="#336b49" stroke-width="3" d="m53 16 21 13"/><path fill="none" d="M76 32c-1-8 3-15 9-19"/><path fill="none" stroke="#fff2bc" stroke-width="6" d="M89 40c7 1 12 5 14 11"/></g><g fill="#503622"><ellipse cx="43" cy="76" rx="3.9" ry="5"/><ellipse cx="74" cy="69" rx="3.9" ry="5"/></g><g fill="#f18558"><ellipse cx="35" cy="84" rx="6" ry="3.6" transform="rotate(-12 35 84)"/><ellipse cx="82" cy="75" rx="6" ry="3.6" transform="rotate(-12 82 75)"/></g><path d="M54 79q7 7 13-3" fill="none" stroke="#503622" stroke-width="3.8" stroke-linecap="round"/></g><g transform="translate(28 63) scale(1.16)" stroke="#fff" stroke-width="4.8" fill="none" stroke-linejoin="round" stroke-linecap="round"><path d="M4 20V2l11 12L26 2v18 M35 2h5c12 0 12 18 0 18h-5z"/></g><path d="M30 100H83 M30 109H65" fill="none" stroke="#a8cdfa" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+diff --git a/apps/shell/src/renderer/mango.html b/apps/shell/src/renderer/mango.html
+new file mode 100644
+index 0000000..c98e8bc
+--- /dev/null
++++ b/apps/shell/src/renderer/mango.html
+@@ -0,0 +1,4 @@
++<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'"><title>MangoMD</title>
++<style>
++*{box-sizing:border-box}body{margin:0;background:#f8f7f2;color:#232c23;font:16px "Malgun Gothic",sans-serif;min-height:100vh;display:grid;place-items:center}main{width:min(740px,90vw);padding:48px 0}h1{display:flex;align-items:center;gap:.16em;font:750 clamp(52px,8vw,92px)/1 "Segoe UI",sans-serif;letter-spacing:-.07em;margin:0 0 32px}.brand-logo{width:1.05em;height:1.05em;flex:none}.dot{color:#185abd}section{background:#fff;border:2px dashed #c8cabb;border-radius:20px;padding:52px 24px;text-align:center}p{margin:0 0 22px}button{font:inherit;font-weight:650;border:1px solid #c9cdbd;border-radius:9px;background:white;color:inherit;padding:12px 21px;cursor:pointer}button:hover{background:#f2f2e8}section button{background:#ffbd42;border-color:#ffbd42}section button:hover{background:#f3aa26}nav{display:flex;gap:12px;margin-top:18px}
++</style></head><body><main><h1><img class="brand-logo" src="./mango-logo.svg?no-inline" alt=""><span>Mango<span class="dot">MD</span></span></h1><section><p>Markdown 문서를 이곳에 끌어다 놓으세요.</p><button id="open">Markdown 열기</button></section><nav><button id="create">새 문서</button><button id="exportPdf">PDF로 변환</button></nav></main><script type="module" src="./src/mango-home.ts"></script></body></html>
+diff --git a/apps/shell/src/renderer/src/mango-home.ts b/apps/shell/src/renderer/src/mango-home.ts
+new file mode 100644
+index 0000000..826660f
+--- /dev/null
++++ b/apps/shell/src/renderer/src/mango-home.ts
+@@ -0,0 +1,4 @@
++const bridge = (window as unknown as { mango: Record<string, () => Promise<void>> }).mango
++for (const action of ['open', 'create', 'exportPdf']) {
++  document.getElementById(action)?.addEventListener('click', () => void bridge[action]())
++}
+diff --git a/packages/i18n/src/product.ts b/packages/i18n/src/product.ts
+index 107e3a2..7779521 100644
+--- a/packages/i18n/src/product.ts
++++ b/packages/i18n/src/product.ts
+@@ -1,3 +1,4 @@
++// Modified for MangoMD, based on IeumOffice v0.13.6.
+ /**
+  * Product identity: the ONE place the user-visible product name, the names
+  * derived from it, and the public repository are defined.
+@@ -24,11 +25,11 @@ export const UPSTREAM_NAME_LITERAL = `{{${UPSTREAM_PRODUCT_NAME}}}`
+  * productName, the userData folder, the default save folder), which must stay
+  * the same whatever the UI language is.
+  */
+-export const PRODUCT_NAME = 'IeumOffice'
++export const PRODUCT_NAME = 'MangoMD'
+ 
+ /** Languages that show a localized product name instead of PRODUCT_NAME. */
+ const LOCALIZED_PRODUCT_NAMES: Readonly<Record<string, string>> = {
+-  ko: '이음오피스',
++  ko: 'MangoMD',
+ }
+ 
+ /** The product name as shown in a UI language (a Lang or a raw locale tag). */
