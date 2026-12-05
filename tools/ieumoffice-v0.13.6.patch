@@ -1047,7 +1047,7 @@ index 8816996..862786a 100644
          ))
        )}
 diff --git a/apps/markdown/src/renderer/editor/blockDragHandle.ts b/apps/markdown/src/renderer/editor/blockDragHandle.ts
-index 65ca4d7..447d9c1 100644
+index 65ca4d7..f2346e4 100644
 --- a/apps/markdown/src/renderer/editor/blockDragHandle.ts
 +++ b/apps/markdown/src/renderer/editor/blockDragHandle.ts
 @@ -1,18 +1,21 @@
@@ -1725,7 +1725,7 @@ index 65ca4d7..447d9c1 100644
        const selectHovered = (): NodeSelection | null => {
          const pos = menuPos ?? hoverPos
          if (pos === null || pos >= view.state.doc.content.size) return null
-@@ -198,28 +628,392 @@ function dragHandlePlugin(editor: Editor): Plugin {
+@@ -198,28 +628,396 @@ function dragHandlePlugin(editor: Editor): Plugin {
          }
        }
  
@@ -1882,6 +1882,18 @@ index 65ca4d7..447d9c1 100644
 +          clearBlockShifts()
 +          return
 +        }
++        // Hide the drop line when hovering over the block's own original no-op position
++        if (
++          dragSourcePos !== null &&
++          drop.placement !== 'nest' &&
++          drop.insertPos >= dragSourcePos &&
++          drop.insertPos <= dragSourceEnd
++        ) {
++          dropLine.style.display = 'none'
++          lastDropKey = ''
++          clearBlockShifts()
++          return
++        }
 +        const key = `${drop.target.pos}:${drop.placement}`
 +        if (key === lastDropKey) return
 +        lastDropKey = key
@@ -1890,15 +1902,7 @@ index 65ca4d7..447d9c1 100644
 +        const editorRect = view.dom.getBoundingClientRect()
 +        const scale = page.offsetWidth ? pageRect.width / page.offsetWidth : 1
 +        const r = drop.target.ownRect ?? drop.target.rect
-+        const rawEdgeY = drop.placement === 'before' ? r.top : r.bottom
-+        // Account for the target block's visual shift so the blue line lands cleanly in the opened gap
-+        const movingDown = dragSourcePos !== null && drop.insertPos > dragSourceEnd
-+        const movingUp = dragSourcePos !== null && drop.insertPos < dragSourcePos
-+        let edgeOffset = 0
-+        if (drop.placement !== 'nest') {
-+          if (movingDown) edgeOffset = -dragSourceSpanPx / 2
-+          else if (movingUp) edgeOffset = dragSourceSpanPx / 2
-+        }
++        const edgeY = drop.placement === 'before' ? r.top : r.bottom
 +        const nestIndent = drop.placement === 'nest' ? 24 : 0
 +        const baseLeft =
 +          editorRect.width > 0
@@ -1907,7 +1911,7 @@ index 65ca4d7..447d9c1 100644
 +              : editorRect.left
 +            : drop.target.rect.left
 +        const fullRight = editorRect.width > 0 ? editorRect.right : drop.target.rect.right
-+        const topPx = (rawEdgeY + edgeOffset - pageRect.top) / scale + page.scrollTop - 1.5
++        const topPx = (edgeY - pageRect.top) / scale + page.scrollTop - 1.5
 +        const leftPx = Math.max(0, (baseLeft - pageRect.left) / scale + nestIndent)
 +        const rightPx = Math.max(leftPx + 80, (fullRight - pageRect.left) / scale)
 +        const widthPx = Math.max(80, rightPx - leftPx)
@@ -2136,7 +2140,7 @@ index 65ca4d7..447d9c1 100644
          const block =
            node && LIST_ITEM_NODES.has(node.type.name)
              ? node.type.create(
-@@ -227,131 +1021,232 @@ function dragHandlePlugin(editor: Editor): Plugin {
+@@ -227,131 +1025,232 @@ function dragHandlePlugin(editor: Editor): Plugin {
                  editor.schema.nodes.paragraph!.create(),
                )
              : editor.schema.nodes.paragraph!.create()
