@@ -1047,7 +1047,7 @@ index 8816996..862786a 100644
          ))
        )}
 diff --git a/apps/markdown/src/renderer/editor/blockDragHandle.ts b/apps/markdown/src/renderer/editor/blockDragHandle.ts
-index 65ca4d7..664f4d3 100644
+index 65ca4d7..447d9c1 100644
 --- a/apps/markdown/src/renderer/editor/blockDragHandle.ts
 +++ b/apps/markdown/src/renderer/editor/blockDragHandle.ts
 @@ -1,18 +1,21 @@
@@ -1166,22 +1166,13 @@ index 65ca4d7..664f4d3 100644
 +  }
 +  return result
 +}
- 
- /**
-- * The block under the pointer: the list item when the pointer is inside a list
-- * (one bullet = one block), otherwise the top-level block.
++
++/**
 + * The block under the pointer: the innermost list item / task item when inside
 + * a list (including nested sub-lists and checkboxes), otherwise the top-level
 + * block. Uses DOM ancestor matching + vertical hit-testing so every list item,
 + * checkbox, and nested item is recognized independently even from the left gutter.
-  */
--function blockPosAt(view: EditorView, coords: { left: number; top: number }): number | null {
--  const found = view.posAtCoords(coords)
--  if (!found) return null
--  const $pos = view.state.doc.resolve(found.inside >= 0 ? found.inside : found.pos)
--  if ($pos.depth === 0) return found.inside >= 0 ? found.inside : null
--  for (let depth = $pos.depth; depth >= 1; depth--) {
--    if (LIST_ITEM_NODES.has($pos.node(depth).type.name)) return $pos.before(depth)
++ */
 +function blockPosAt(
 +  view: EditorView,
 +  coords: { left: number; top: number },
@@ -1225,8 +1216,7 @@ index 65ca4d7..664f4d3 100644
 +        if (!LIST_CONTAINER_NODES.has(topNode.type.name)) return $pos.before(1)
 +      }
 +    }
-   }
--  return $pos.before(1)
++  }
 +
 +  // 3. Vertical bounding-box hit-testing: prefer the deepest (innermost) block whose
 +  //    own first-line rect or full rect contains coords.top.
@@ -1277,12 +1267,21 @@ index 65ca4d7..664f4d3 100644
 +  }
 +  return { from, to }
 +}
-+
-+/**
+ 
+ /**
+- * The block under the pointer: the list item when the pointer is inside a list
+- * (one bullet = one block), otherwise the top-level block.
 + * Move a block atomically in ProseMirror:
 + * - Top-level block ↔ top-level block
 + * - List item ↔ same list / another list / nested inside another list item / out to top-level
-+ */
+  */
+-function blockPosAt(view: EditorView, coords: { left: number; top: number }): number | null {
+-  const found = view.posAtCoords(coords)
+-  if (!found) return null
+-  const $pos = view.state.doc.resolve(found.inside >= 0 ? found.inside : found.pos)
+-  if ($pos.depth === 0) return found.inside >= 0 ? found.inside : null
+-  for (let depth = $pos.depth; depth >= 1; depth--) {
+-    if (LIST_ITEM_NODES.has($pos.node(depth).type.name)) return $pos.before(depth)
 +export function moveBlockToTarget(
 +  view: EditorView,
 +  sourcePos: number,
@@ -1324,7 +1323,8 @@ index 65ca4d7..664f4d3 100644
 +    }
 +    view.dispatch(tr.scrollIntoView())
 +    return true
-+  }
+   }
+-  return $pos.before(1)
 +
 +  const insertPos = drop.insertPos
 +  if (insertPos >= sourcePos && insertPos <= sourceEnd) return false
@@ -1505,7 +1505,7 @@ index 65ca4d7..664f4d3 100644
        grip.setAttribute('aria-label', t('blockGripHint'))
  
        handle.append(plus, grip)
-@@ -95,98 +453,165 @@ function dragHandlePlugin(editor: Editor): Plugin {
+@@ -95,98 +453,170 @@ function dragHandlePlugin(editor: Editor): Plugin {
        menu.className = 'md-block-menu'
        menu.style.display = 'none'
  
@@ -1566,6 +1566,9 @@ index 65ca4d7..664f4d3 100644
        let lineHeightPx = HANDLE_HEIGHT
  
 +      let dragSourcePos: number | null = null
++      let dragSourceEnd = 0
++      let dragSourceTop = 0
++      let dragSourceSpanPx = 32
 +      let dragSourceDom: HTMLElement | null = null
 +      let dragPointerId: number | null = null
 +      let dragStartX = 0
@@ -1577,8 +1580,10 @@ index 65ca4d7..664f4d3 100644
 +      let isDragging = false
 +      let suppressNextClick = false
 +      let activeDrop: DropTarget | null = null
++      let lastDropKey = ''
 +      let cachedCandidates: BlockTarget[] | null = null
 +      let shiftedDoms: HTMLElement[] = []
++      let moveRaf: number | null = null
 +      let autoScrollRaf: number | null = null
 +
 +      const clearHighlight = () => {
@@ -1720,7 +1725,7 @@ index 65ca4d7..664f4d3 100644
        const selectHovered = (): NodeSelection | null => {
          const pos = menuPos ?? hoverPos
          if (pos === null || pos >= view.state.doc.content.size) return null
-@@ -198,28 +623,351 @@ function dragHandlePlugin(editor: Editor): Plugin {
+@@ -198,28 +628,392 @@ function dragHandlePlugin(editor: Editor): Plugin {
          }
        }
  
@@ -1760,27 +1765,36 @@ index 65ca4d7..664f4d3 100644
 +
 +      const applyBlockShifts = (drop: DropTarget | null) => {
 +        const candidates = cachedCandidates
-+        if (!drop || !candidates || candidates.length === 0) {
++        if (!drop || !candidates || candidates.length === 0 || dragSourcePos === null) {
 +          clearBlockShifts()
 +          return
 +        }
-+        const edgeY =
-+          drop.placement === 'before'
-+            ? (drop.target.ownRect ?? drop.target.rect).top
-+            : (drop.target.ownRect ?? drop.target.rect).bottom
++        // Only blocks strictly between the vacated source slot and the target drop slot slide
++        // by the dragged block's height; all other blocks stay completely still (zero page twitch).
++        const targetRect = drop.target.ownRect ?? drop.target.rect
++        const edgeY = drop.placement === 'before' ? targetRect.top : targetRect.bottom
++        const movingDown = drop.insertPos > dragSourceEnd
++        const movingUp = drop.insertPos < dragSourcePos
++        const shiftAmount = dragSourceSpanPx
 +        const nextShifted: HTMLElement[] = []
-+        const GAP_PX = 8
++
 +        for (const b of candidates) {
-+          // Shift only direct top-level blocks or sibling list items to avoid compounding transforms on nested children
++          // Avoid double-shifting nested list items when their ancestor is shifted
 +          if (b.isListItem && b.depth > 1 && drop.target.depth <= 1) continue
 +          const r = b.ownRect ?? b.rect
 +          const mid = (r.top + r.bottom) / 2
-+          const shiftY = mid < edgeY ? -GAP_PX : GAP_PX
++          let shiftY = 0
++          if (drop.placement !== 'nest') {
++            if (movingDown && mid > dragSourceTop && mid < edgeY) {
++              shiftY = -shiftAmount
++            } else if (movingUp && mid >= edgeY && mid < dragSourceTop) {
++              shiftY = shiftAmount
++            }
++          }
 +          b.dom.classList.add('md-drag-shift')
-+          b.dom.style.transform = `translate3d(0, ${shiftY}px, 0)`
++          b.dom.style.transform = shiftY ? `translate3d(0, ${shiftY}px, 0)` : 'translate3d(0, 0, 0)'
 +          nextShifted.push(b.dom)
 +        }
-+        // Clear any previously shifted elements no longer in the list
 +        for (const el of shiftedDoms) {
 +          if (!nextShifted.includes(el)) {
 +            el.classList.remove('md-drag-shift')
@@ -1864,14 +1878,27 @@ index 65ca4d7..664f4d3 100644
 +        const page = containingBlock()
 +        if (!drop || !page) {
 +          dropLine.style.display = 'none'
++          lastDropKey = ''
 +          clearBlockShifts()
 +          return
 +        }
++        const key = `${drop.target.pos}:${drop.placement}`
++        if (key === lastDropKey) return
++        lastDropKey = key
++
 +        const pageRect = page.getBoundingClientRect()
 +        const editorRect = view.dom.getBoundingClientRect()
 +        const scale = page.offsetWidth ? pageRect.width / page.offsetWidth : 1
 +        const r = drop.target.ownRect ?? drop.target.rect
-+        const edgeY = drop.placement === 'before' ? r.top : r.bottom
++        const rawEdgeY = drop.placement === 'before' ? r.top : r.bottom
++        // Account for the target block's visual shift so the blue line lands cleanly in the opened gap
++        const movingDown = dragSourcePos !== null && drop.insertPos > dragSourceEnd
++        const movingUp = dragSourcePos !== null && drop.insertPos < dragSourcePos
++        let edgeOffset = 0
++        if (drop.placement !== 'nest') {
++          if (movingDown) edgeOffset = -dragSourceSpanPx / 2
++          else if (movingUp) edgeOffset = dragSourceSpanPx / 2
++        }
 +        const nestIndent = drop.placement === 'nest' ? 24 : 0
 +        const baseLeft =
 +          editorRect.width > 0
@@ -1880,7 +1907,7 @@ index 65ca4d7..664f4d3 100644
 +              : editorRect.left
 +            : drop.target.rect.left
 +        const fullRight = editorRect.width > 0 ? editorRect.right : drop.target.rect.right
-+        const topPx = (edgeY - pageRect.top) / scale + page.scrollTop - 1.5
++        const topPx = (rawEdgeY + edgeOffset - pageRect.top) / scale + page.scrollTop - 1.5
 +        const leftPx = Math.max(0, (baseLeft - pageRect.left) / scale + nestIndent)
 +        const rightPx = Math.max(leftPx + 80, (fullRight - pageRect.left) / scale)
 +        const widthPx = Math.max(80, rightPx - leftPx)
@@ -1915,6 +1942,7 @@ index 65ca4d7..664f4d3 100644
 +            const before = scroller.scrollTop
 +            scroller.scrollTop += delta
 +            if (scroller.scrollTop !== before) {
++              lastDropKey = ''
 +              cachedCandidates = refreshDragCandidates(dragSourcePos)
 +              activeDrop = computeDropTarget(dragSourcePos, lastClientX, lastClientY)
 +              positionDropLine(activeDrop)
@@ -1942,6 +1970,8 @@ index 65ca4d7..664f4d3 100644
 +
 +      const endDrag = (commit: boolean) => {
 +        stopAutoScroll()
++        if (moveRaf !== null) cancelAnimationFrame(moveRaf)
++        moveRaf = null
 +        window.removeEventListener('pointermove', onDragPointerMove, true)
 +        window.removeEventListener('pointerup', onDragPointerUp, true)
 +        window.removeEventListener('pointercancel', onDragPointerCancel, true)
@@ -1963,7 +1993,9 @@ index 65ca4d7..664f4d3 100644
 +        dragSourceDom?.classList.remove('md-dragging-block')
 +        dragSourceDom = null
 +        dragSourcePos = null
++        dragSourceEnd = 0
 +        activeDrop = null
++        lastDropKey = ''
 +        cachedCandidates = null
 +        isDragging = false
 +        dropLine.style.display = 'none'
@@ -1991,6 +2023,14 @@ index 65ca4d7..664f4d3 100644
 +        }
 +      }
 +
++      const flushDragFrame = () => {
++        moveRaf = null
++        if (!isDragging || dragSourcePos === null) return
++        ghost.style.transform = `translate3d(${lastClientX - dragOffsetX}px, ${lastClientY - dragOffsetY}px, 0) scale(1.01)`
++        activeDrop = computeDropTarget(dragSourcePos, lastClientX, lastClientY)
++        positionDropLine(activeDrop)
++      }
++
 +      const onDragPointerMove = (event: PointerEvent) => {
 +        if (dragSourcePos === null) return
 +        lastClientX = event.clientX
@@ -2001,27 +2041,33 @@ index 65ca4d7..664f4d3 100644
 +          isDragging = true
 +          hideMenu()
 +          document.body.classList.add('md-is-dragging')
++          const srcNode = view.state.doc.nodeAt(dragSourcePos)
++          dragSourceEnd = srcNode ? dragSourcePos + srcNode.nodeSize : dragSourcePos
 +          const dom = view.nodeDOM(dragSourcePos)
 +          if (dom instanceof HTMLElement) {
 +            dragSourceDom = dom
 +            const r = dom.getBoundingClientRect()
-+            dragOffsetX = Math.max(-16, Math.min(24, event.clientX - r.left))
-+            dragOffsetY = Math.max(8, Math.min(24, event.clientY - r.top))
-+            buildDragGhost(dom, view.state.doc.nodeAt(dragSourcePos))
++            dragSourceTop = r.top
++            dragSourceSpanPx = Math.max(24, Math.min(Math.round(r.height + 6), 120))
++            dragOffsetX = Math.max(-16, Math.min(28, event.clientX - r.left))
++            dragOffsetY = Math.max(6, Math.min(24, event.clientY - r.top))
++            buildDragGhost(dom, srcNode)
 +            dom.classList.add('md-dragging-block')
 +          } else {
++            dragSourceTop = event.clientY
++            dragSourceSpanPx = 32
 +            dragOffsetX = -14
 +            dragOffsetY = -10
-+            buildDragGhost(null, view.state.doc.nodeAt(dragSourcePos))
++            buildDragGhost(null, srcNode)
 +          }
++          lastDropKey = ''
 +          cachedCandidates = refreshDragCandidates(dragSourcePos)
 +          ghost.style.display = 'block'
++          ghost.style.transform = `translate3d(${lastClientX - dragOffsetX}px, ${lastClientY - dragOffsetY}px, 0) scale(1.01)`
 +          autoScrollRaf = requestAnimationFrame(tickAutoScroll)
 +        }
 +        event.preventDefault()
-+        ghost.style.transform = `translate3d(${event.clientX - dragOffsetX}px, ${event.clientY - dragOffsetY}px, 0) scale(1.01)`
-+        activeDrop = computeDropTarget(dragSourcePos, event.clientX, event.clientY)
-+        positionDropLine(activeDrop)
++        if (moveRaf === null) moveRaf = requestAnimationFrame(flushDragFrame)
 +      }
 +
 +      const onDragPointerUp = () => endDrag(true)
@@ -2090,7 +2136,7 @@ index 65ca4d7..664f4d3 100644
          const block =
            node && LIST_ITEM_NODES.has(node.type.name)
              ? node.type.create(
-@@ -227,131 +975,232 @@ function dragHandlePlugin(editor: Editor): Plugin {
+@@ -227,131 +1021,232 @@ function dragHandlePlugin(editor: Editor): Plugin {
                  editor.schema.nodes.paragraph!.create(),
                )
              : editor.schema.nodes.paragraph!.create()
@@ -3289,7 +3335,7 @@ index f54d379..9c80137 100644
    <body>
      <div id="root"></div>
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..7df924e 100644
+index 3226442..7a3ae96 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -3554,12 +3600,12 @@ index 3226442..7df924e 100644
 +}
 +
 +.md-dragging-block {
-+  opacity: 0.28;
-+  transition: opacity 120ms ease;
++  opacity: 0.08;
++  transition: opacity 140ms ease;
 +}
 +
 +.md-drag-shift {
-+  transition: transform 150ms cubic-bezier(0.2, 0, 0, 1);
++  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 +  will-change: transform;
 +}
 +
