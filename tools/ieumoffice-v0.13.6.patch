@@ -1,12 +1,236 @@
+diff --git a/apps/markdown/src/main/asset-relocate.ts b/apps/markdown/src/main/asset-relocate.ts
+new file mode 100644
+index 0000000..2b4005f
+--- /dev/null
++++ b/apps/markdown/src/main/asset-relocate.ts
+@@ -0,0 +1,215 @@
++// Added for MangoMD: track local assets/ image origins and offer one-click recovery when a .md file is moved in Explorer.
++import { existsSync } from 'node:fs'
++import { copyFile, mkdir, readFile, readdir, rmdir, unlink } from 'node:fs/promises'
++import { basename, dirname, join, normalize, resolve } from 'node:path'
++import { atomicWriteFile } from './atomic-write'
++import { ASSET_MANIFEST_FILENAME, extractMarkdownImageSources } from './asset-lifecycle'
++
++const HISTORY_FILE = 'asset-history.json'
++const MAX_FILES = 2000
++const MAX_DIRS_PER_FILE = 6
++
++interface AssetHistory {
++  version: 1
++  /** asset filename (e.g. "image-1.png") -> recent absolute assets/ directories (most recent first) */
++  files: Record<string, string[]>
++}
++
++export interface RelocatableAsset {
++  name: string
++  sourcePath: string
++  sourceDir: string
++}
++
++function historyPath(userDataDir: string): string {
++  return join(userDataDir, HISTORY_FILE)
++}
++
++function sameDir(a: string, b: string): boolean {
++  return normalize(resolve(a)).toLowerCase() === normalize(resolve(b)).toLowerCase()
++}
++
++function assetsDirFor(documentPath: string): string {
++  return join(dirname(resolve(documentPath)), 'assets')
++}
++
++/** Extract safe asset filenames referenced as `assets/<name>`, `./assets/<name>`, or `![[assets/<name>]]` in Markdown text. */
++export function referencedAssetNames(markdownText: string): string[] {
++  const names = new Set<string>()
++  const addCandidate = (raw: string) => {
++    const cleaned = raw.split(/[?#|]/, 1)[0]?.replace(/\\/g, '/').trim() ?? ''
++    const stripped = cleaned.startsWith('./') ? cleaned.slice(2) : cleaned
++    if (!stripped.toLowerCase().startsWith('assets/')) return
++    let name = stripped.slice('assets/'.length)
++    try {
++      name = decodeURIComponent(name)
++    } catch {
++      /* keep raw if malformed percent encoding */
++    }
++    if (!name || name.includes('/') || name.includes('\\') || name === ASSET_MANIFEST_FILENAME)
++      return
++    names.add(name)
++  }
++  for (const raw of extractMarkdownImageSources(markdownText)) {
++    addCandidate(raw)
++  }
++  const embedRe = /!\[\[([^[\]\n]+?)\]\]/g
++  for (const match of markdownText.matchAll(embedRe)) {
++    const inner = match[1]
++    if (inner) addCandidate(inner)
++  }
++  return Array.from(names)
++}
++
++async function readHistory(userDataDir: string): Promise<AssetHistory> {
++  try {
++    const parsed = JSON.parse(await readFile(historyPath(userDataDir), 'utf8')) as Partial<AssetHistory>
++    if (parsed && parsed.version === 1 && parsed.files && typeof parsed.files === 'object') {
++      return { version: 1, files: parsed.files }
++    }
++  } catch {
++    /* missing or unreadable history starts fresh */
++  }
++  return { version: 1, files: {} }
++}
++
++async function writeHistory(userDataDir: string, history: AssetHistory): Promise<void> {
++  const keys = Object.keys(history.files)
++  if (keys.length > MAX_FILES) {
++    const trimmed: Record<string, string[]> = {}
++    for (const key of keys.slice(keys.length - MAX_FILES)) {
++      trimmed[key] = history.files[key]!
++    }
++    history = { version: 1, files: trimmed }
++  }
++  await mkdir(userDataDir, { recursive: true })
++  await atomicWriteFile(historyPath(userDataDir), Buffer.from(JSON.stringify(history, null, 2), 'utf8'))
++}
++
++function upsert(history: AssetHistory, name: string, dir: string): boolean {
++  const resolved = resolve(dir)
++  const existing = history.files[name] ?? []
++  if (existing[0] && sameDir(existing[0], resolved)) return false
++  const next = [resolved, ...existing.filter((d) => !sameDir(d, resolved))].slice(0, MAX_DIRS_PER_FILE)
++  // Delete and re-insert to keep recently used entries at the end for trimming
++  delete history.files[name]
++  history.files[name] = next
++  return true
++}
++
++/** Record one newly saved `assets/<name>` file for a document. */
++export async function recordAssetLocation(
++  userDataDir: string,
++  documentPath: string,
++  relativeAssetPath: string,
++): Promise<void> {
++  const name = basename(relativeAssetPath.replace(/\\/g, '/'))
++  if (!name || name === ASSET_MANIFEST_FILENAME) return
++  const dir = assetsDirFor(documentPath)
++  const history = await readHistory(userDataDir)
++  if (upsert(history, name, dir)) {
++    await writeHistory(userDataDir, history)
++  }
++}
++
++/** Record all currently existing `assets/<name>` files referenced by a document. */
++export async function recordDocumentAssets(
++  userDataDir: string,
++  documentPath: string,
++  markdownText: string,
++): Promise<void> {
++  const names = referencedAssetNames(markdownText)
++  if (names.length === 0) return
++  const dir = assetsDirFor(documentPath)
++  const existing = names.filter((name) => existsSync(join(dir, name)))
++  if (existing.length === 0) return
++  const history = await readHistory(userDataDir)
++  let changed = false
++  for (const name of existing) {
++    if (upsert(history, name, dir)) changed = true
++  }
++  if (changed) await writeHistory(userDataDir, history)
++}
++
++/**
++ * Find `assets/<name>` images referenced in `markdownText` that are missing from
++ * the document's current `assets/` folder but exist in a previously recorded location.
++ */
++export async function findRelocatableAssets(
++  userDataDir: string,
++  documentPath: string,
++  markdownText: string,
++): Promise<RelocatableAsset[]> {
++  const names = referencedAssetNames(markdownText)
++  if (names.length === 0) return []
++  const currentDir = assetsDirFor(documentPath)
++  const missingNames = names.filter((name) => !existsSync(join(currentDir, name)))
++  if (missingNames.length === 0) return []
++
++  const history = await readHistory(userDataDir)
++  const found: RelocatableAsset[] = []
++  for (const name of missingNames) {
++    const dirs = history.files[name]
++    if (!dirs?.length) continue
++    for (const dir of dirs) {
++      if (sameDir(dir, currentDir)) continue
++      const candidate = join(dir, name)
++      if (existsSync(candidate)) {
++        found.push({ name, sourcePath: candidate, sourceDir: dir })
++        break
++      }
++    }
++  }
++  return found
++}
++
++/** Copy or move located assets into the document's current `assets/` folder and update history. */
++export async function relocateAssets(
++  userDataDir: string,
++  documentPath: string,
++  items: readonly RelocatableAsset[],
++  mode: 'copy' | 'move',
++): Promise<{ relocated: number; errors: string[] }> {
++  const targetDir = assetsDirFor(documentPath)
++  await mkdir(targetDir, { recursive: true })
++  const history = await readHistory(userDataDir)
++  const touchedSourceDirs = new Set<string>()
++  let relocated = 0
++  const errors: string[] = []
++
++  for (const item of items) {
++    const targetPath = join(targetDir, item.name)
++    try {
++      if (!existsSync(targetPath)) {
++        await copyFile(item.sourcePath, targetPath)
++      }
++      if (mode === 'move') {
++        await unlink(item.sourcePath)
++        touchedSourceDirs.add(item.sourceDir)
++      }
++      upsert(history, item.name, targetDir)
++      relocated++
++    } catch (err) {
++      errors.push(`${item.name}: ${err instanceof Error ? err.message : String(err)}`)
++    }
++  }
++
++  if (mode === 'move') {
++    for (const dir of touchedSourceDirs) {
++      try {
++        const entries = await readdir(dir)
++        const onlyManifest =
++          entries.length === 0 || (entries.length === 1 && entries[0] === ASSET_MANIFEST_FILENAME)
++        if (onlyManifest) {
++          if (entries.length === 1) await unlink(join(dir, ASSET_MANIFEST_FILENAME)).catch(() => {})
++          await rmdir(dir).catch(() => {})
++        }
++      } catch {
++        /* ignore non-empty or already removed source dirs */
++      }
++    }
++  }
++
++  if (relocated > 0) await writeHistory(userDataDir, history).catch(() => {})
++  return { relocated, errors }
++}
 diff --git a/apps/markdown/src/main/markdown-main.ts b/apps/markdown/src/main/markdown-main.ts
-index 8b07137..ffde224 100644
+index 8b07137..43c57a1 100644
 --- a/apps/markdown/src/main/markdown-main.ts
 +++ b/apps/markdown/src/main/markdown-main.ts
-@@ -1,3 +1,4 @@
+@@ -1,5 +1,6 @@
 +// Modified for MangoMD, based on IeumOffice v0.13.6.
  import { existsSync } from 'node:fs'
- import { mkdir, readFile, writeFile } from 'node:fs/promises'
+-import { mkdir, readFile, writeFile } from 'node:fs/promises'
++import { copyFile, mkdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
  import { basename, dirname, extname, join, relative, resolve } from 'node:path'
+ import { pathToFileURL } from 'node:url'
+ import {
 @@ -44,15 +45,6 @@ import {
  } from '@genoffice/electron-utils/print-arranged'
  import { askBeforeMakeAndOpen } from '@genoffice/electron-utils/editor-entrance'
@@ -23,7 +247,20 @@ index 8b07137..ffde224 100644
  import { ImageExportSessions } from './image-export'
  import { printMarkdownDocument } from './print-document'
  import { printMarkdownPdf } from './print-pdf'
-@@ -597,9 +589,9 @@ export function configureMarkdownRuntime(paths: RuntimePaths): void {
+@@ -73,6 +65,12 @@ import {
+   rollbackPreparedSaveAsAssets,
+   writeImageIntoOwnedAssets,
+ } from './asset-lifecycle'
++import {
++  findRelocatableAssets,
++  recordAssetLocation,
++  recordDocumentAssets,
++  relocateAssets,
++} from './asset-relocate'
+ import { createMarkdownConversionSession, writeMarkdownConversion } from './conversion-lifecycle'
+ import { normalizeMarkdownTheme, type MarkdownTheme } from '../shared/markdown-theme'
+ import { confirmOdtReport, exportOdt, odtFilterName } from './odt-export'
+@@ -597,9 +595,9 @@ export function configureMarkdownRuntime(paths: RuntimePaths): void {
  /** After a successful Markdown → PDF export: open the file in a PDF tab (shell)
   * or reveal it in the folder (standalone). Tab-opening failure must not
   * report the export itself as failed — the file is already persisted. */
@@ -35,7 +272,7 @@ index 8b07137..ffde224 100644
    try {
      if (runtime.openGeneratedPath?.(path)) return
    } catch (err) {
-@@ -610,11 +602,11 @@ function openExportedPdf(path: string): void {
+@@ -610,11 +608,11 @@ function openExportedPdf(path: string): void {
  
  /** Open path per view, queued at tab creation; the renderer consumes it after mount.
   * Kept until the view is destroyed so a reload (View > Reload) consumes it again. */
@@ -49,7 +286,7 @@ index 8b07137..ffde224 100644
  /** Unsaved-changes flags mirrored from the renderer; drives the save prompt before closing a tab/window */
  const dirtyByWc = new Set<number>()
  const closeSaveWaiters = new Map<number, (ok: boolean) => void>()
-@@ -1178,28 +1170,7 @@ const imageExports = new ImageExportSessions()
+@@ -1178,28 +1176,7 @@ const imageExports = new ImageExportSessions()
  
  let ipcRegistered = false
  
@@ -79,10 +316,204 @@ index 8b07137..ffde224 100644
    if (ipcRegistered) return
    ipcRegistered = true
  
-@@ -1494,37 +1465,6 @@ function registerMarkdownIpc(): void {
-     },
-   )
+@@ -1241,7 +1218,38 @@ function registerMarkdownIpc(): void {
+     const bytes = await readFile(path)
+     // The reader's copy: this view's save guard compares against this state
+     await rememberDiskState(e.sender.id, path, bytes)
+-    return bytes.toString('utf8')
++    const text = bytes.toString('utf8')
++    const userDataDir = app.getPath('userData')
++    void recordDocumentAssets(userDataDir, path, text).catch(() => {})
++    if (!isHeadlessMode() && !headlessExportWaiters.has(e.sender.id)) {
++      try {
++        const missing = await findRelocatableAssets(userDataDir, path, text)
++        if (missing.length > 0) {
++          const sourceDirs = Array.from(new Set(missing.map((m) => m.sourceDir)))
++          const win =
++            BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow() ?? undefined
++          const options = {
++            type: 'question' as const,
++            title: 'MangoMD',
++            message: `이 문서의 이미지 ${missing.length}개가 현재 폴더에 없습니다.`,
++            detail: `이전 위치(${sourceDirs.join(', ')})에서 이미지를 찾았습니다.\n현재 폴더의 assets 폴더로 가져올까요?`,
++            buttons: ['복사해서 가져오기', '이동해서 가져오기', '취소'],
++            defaultId: 0,
++            cancelId: 2,
++            noLink: true,
++          }
++          const { response } = win
++            ? await dialog.showMessageBox(win, options)
++            : await dialog.showMessageBox(options)
++          if (response === 0 || response === 1) {
++            await relocateAssets(userDataDir, path, missing, response === 0 ? 'copy' : 'move')
++          }
++        }
++      } catch (err) {
++        console.warn('[markdown] asset relocation check failed:', err)
++      }
++    }
++    return text
+   })
  
+   ipcMain.handle(MARKDOWN_CHANNELS.recoveryOpen, (e) => recovery.resolveOpen(e.sender))
+@@ -1454,6 +1462,7 @@ function registerMarkdownIpc(): void {
+           }
+         }
+         if (isNewPath) fileSavedHook?.(e.sender, target)
++        void recordDocumentAssets(app.getPath('userData'), target, textToWrite).catch(() => {})
+         return done({
+           ok: true,
+           path: target,
+@@ -1479,9 +1488,140 @@ function registerMarkdownIpc(): void {
+     })
+     const source = picked.filePaths[0]
+     if (picked.canceled || !source) return null
+-    return copyImageIntoOwnedAssets(docPath, source)
++    const rel = await copyImageIntoOwnedAssets(docPath, source)
++    if (rel) void recordAssetLocation(app.getPath('userData'), docPath, rel).catch(() => {})
++    return rel
++  })
++
++  const copyAttachmentIntoAssets = async (
++    docPath: string,
++    sourcePath: string,
++  ): Promise<string | null> => {
++    if (!sourcePath || !existsSync(sourcePath)) return null
++    const info = await stat(sourcePath).catch(() => null)
++    if (!info?.isFile()) return null
++    const assetsDir = join(dirname(resolve(docPath)), 'assets')
++    await mkdir(assetsDir, { recursive: true })
++    const rawName = basename(sourcePath)
++    const ext = extname(rawName)
++    const rawStem = rawName.slice(0, rawName.length - ext.length)
++    const safeStem =
++      rawStem
++        .replace(/[<>:"/\\|?*\u0000-\u001f[\]]+/g, '_')
++        .replace(/[. ]+$/g, '')
++        .slice(0, 120) || 'attachment'
++    const safeExt = ext.replace(/[<>:"/\\|?*\u0000-\u001f[\]]+/g, '').slice(0, 16)
++    let fileName = `${safeStem}${safeExt}`
++    let dest = join(assetsDir, fileName)
++    // If the source is already inside this document's assets/ folder, reuse it directly
++    const realSrc = await realpath(sourcePath).catch(() => resolve(sourcePath))
++    const realAssets = await realpath(assetsDir).catch(() => resolve(assetsDir))
++    if (dirname(realSrc).toLowerCase() === realAssets.toLowerCase()) {
++      const rel = `assets/${basename(realSrc)}`
++      void recordAssetLocation(app.getPath('userData'), docPath, rel).catch(() => {})
++      return rel
++    }
++    for (let n = 2; existsSync(dest); n++) {
++      fileName = `${safeStem}-${n}${safeExt}`
++      dest = join(assetsDir, fileName)
++    }
++    await copyFile(sourcePath, dest)
++    const rel = `assets/${fileName}`
++    void recordAssetLocation(app.getPath('userData'), docPath, rel).catch(() => {})
++    return rel
++  }
++
++  ipcMain.handle(MARKDOWN_CHANNELS.pickAttachment, async (e): Promise<string | null> => {
++    const docPath = savePathByWc.get(e.sender.id)
++    if (!docPath) return null
++    const win =
++      BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow() ?? undefined
++    const picked = await showOpenDialogWithMemory(dialog, win, {
++      title: '첨부할 파일 선택',
++      filters: [
++        {
++          name: '문서 및 첨부파일',
++          extensions: [
++            'pdf',
++            'hwpx',
++            'hwp',
++            'xlsx',
++            'xls',
++            'csv',
++            'docx',
++            'doc',
++            'pptx',
++            'ppt',
++            'txt',
++            'json',
++            'zip',
++            'png',
++            'jpg',
++            'jpeg',
++            'webp',
++          ],
++        },
++        { name: '모든 파일', extensions: ['*'] },
++      ],
++      properties: ['openFile'],
++    })
++    const source = picked.filePaths[0]
++    if (picked.canceled || !source) return null
++    return copyAttachmentIntoAssets(docPath, source)
+   })
+ 
++  ipcMain.handle(
++    MARKDOWN_CHANNELS.copyAttachment,
++    async (e, sourcePath: unknown): Promise<string | null> => {
++      const docPath = savePathByWc.get(e.sender.id)
++      if (!docPath || typeof sourcePath !== 'string' || !sourcePath) return null
++      return copyAttachmentIntoAssets(docPath, sourcePath)
++    },
++  )
++
++  ipcMain.handle(
++    MARKDOWN_CHANNELS.readEmbedFile,
++    async (
++      e,
++      targetPath: unknown,
++      includeData = false,
++    ): Promise<{ name: string; size: number; ext: string; base64?: string; text?: string } | null> => {
++      if (typeof targetPath !== 'string' || !targetPath || !existsSync(targetPath)) return null
++      const resolvedTarget = await realpath(targetPath).catch(() => null)
++      if (!resolvedTarget) return null
++      // Allow only files within the open document's folder or the default save (vault) root
++      const docPath = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id)
++      const roots = [configuredDefaultSaveDir(app)]
++      if (docPath) roots.unshift(dirname(resolve(docPath)))
++      let allowed = false
++      for (const r of roots) {
++        const realRoot = await realpath(r).catch(() => resolve(r))
++        if (isInDocDir(resolvedTarget, realRoot)) {
++          allowed = true
++          break
++        }
++      }
++      if (!allowed) return null
++      const info = await stat(resolvedTarget).catch(() => null)
++      if (!info?.isFile()) return null
++      const ext = extname(resolvedTarget).toLowerCase()
++      const result: { name: string; size: number; ext: string; base64?: string; text?: string } = {
++        name: basename(resolvedTarget),
++        size: info.size,
++        ext,
++      }
++      if (includeData) {
++        if (ext === '.pdf' && info.size <= 40 * 1024 * 1024) {
++          result.base64 = (await readFile(resolvedTarget)).toString('base64')
++        } else if (['.txt', '.csv', '.json', '.tsv', '.log'].includes(ext) && info.size <= 256 * 1024) {
++          const raw = await readFile(resolvedTarget, 'utf8')
++          result.text = raw.length > 24_000 ? raw.slice(0, 24_000) + '\n…' : raw
++        }
++      }
++      return result
++    },
++  )
++
+   ipcMain.handle(
+     MARKDOWN_CHANNELS.saveImage,
+     async (e, data: { base64?: unknown; ext?: unknown }): Promise<string | null> => {
+@@ -1490,38 +1630,9 @@ function registerMarkdownIpc(): void {
+       if (!docPath || typeof data?.base64 !== 'string' || !data.base64) return null
+       if (!EXPORT_IMAGE_EXTS.includes(ext)) return null
+       if (data.base64.length > Math.ceil(MAX_PASTED_IMAGE_BYTES / 3) * 4) return null
+-      return writeImageIntoOwnedAssets(docPath, `image.${ext}`, Buffer.from(data.base64, 'base64'))
+-    },
+-  )
+-
 -  // markdown-owned (like docs:ai-generate-image): the shared ai:* handlers are
 -  // shell-registered, but image generation is gated per app
 -  ipcMain.handle(
@@ -111,13 +542,13 @@ index 8b07137..ffde224 100644
 -          ),
 -        ),
 -      )
--    },
--  )
--
-   // ---- image host (genoffice#388): bring-your-own storage for pasted images,
-   // with the local assets/ copy kept as the renderer's fallback ----
-   const imageHostConfigPath = (): string => join(app.getPath('userData'), 'markdown-settings.json')
-@@ -1819,8 +1759,9 @@ function registerMarkdownIpc(): void {
++      const rel = await writeImageIntoOwnedAssets(docPath, `image.${ext}`, Buffer.from(data.base64, 'base64'))
++      if (rel) void recordAssetLocation(app.getPath('userData'), docPath, rel).catch(() => {})
++      return rel
+     },
+   )
+ 
+@@ -1819,8 +1930,9 @@ function registerMarkdownIpc(): void {
        const win =
          BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow() ?? undefined
        // Headless export has no dialog to authorize a path; the CLI already chose one.
@@ -128,7 +559,7 @@ index 8b07137..ffde224 100644
            ? { canceled: false, filePath: request.outPath }
            : await showSaveDialogWithMemory(
                dialog,
-@@ -1835,7 +1776,7 @@ function registerMarkdownIpc(): void {
+@@ -1835,7 +1947,7 @@ function registerMarkdownIpc(): void {
        try {
          const pdf = await printMarkdownPdf(request.html)
          await writeFile(picked.filePath, pdf)
@@ -137,7 +568,7 @@ index 8b07137..ffde224 100644
          return { ok: true, path: picked.filePath }
        } catch (err) {
          return { ok: false, error: err instanceof Error ? err.message : String(err) }
-@@ -2052,7 +1993,7 @@ function registerMarkdownIpc(): void {
+@@ -2052,7 +2164,7 @@ function registerMarkdownIpc(): void {
    ipcMain.handle(MARKDOWN_CHANNELS.getLanguage, () => getUiLang())
  }
  
@@ -147,13 +578,12 @@ index 8b07137..ffde224 100644
    if (openPath && existsSync(openPath)) {
      openPathByWc.set(wcId, openPath)
 diff --git a/apps/markdown/src/preload/index.ts b/apps/markdown/src/preload/index.ts
-index 9e79b3e..3bcf648 100644
+index 9e79b3e..cdbb210 100644
 --- a/apps/markdown/src/preload/index.ts
 +++ b/apps/markdown/src/preload/index.ts
 @@ -1,26 +1,10 @@
 -import type { AiPanelPrefs } from '@genoffice/ui'
-+// Modified for MangoMD, based on IeumOffice v0.13.6.
- import { contextBridge, ipcRenderer } from 'electron'
+-import { contextBridge, ipcRenderer } from 'electron'
 -import { driveAiBridge } from '@genoffice/electron-utils/drive-ai-bridge'
 -import { generateEditorBridge } from '@genoffice/electron-utils/generate-editor-bridge'
 -import { mcpToolsBridge } from '@genoffice/electron-utils/mcp-tools-bridge'
@@ -166,6 +596,8 @@ index 9e79b3e..3bcf648 100644
 -  projectFolderBridge,
 -} from '@genoffice/electron-utils/project-folder-bridge'
 -import { USER_SKILLS_BRIDGE_KEY } from '@genoffice/electron-utils/user-skills-channels'
++// Modified for MangoMD, based on IeumOffice v0.13.6.
++import { contextBridge, ipcRenderer, webUtils } from 'electron'
  import type { Lang } from '@genoffice/i18n'
 -import type { AiStreamChunk } from '@genoffice/ai-provider'
 -import { SUBSCRIPTION_IPC_CHANNELS } from '@genoffice/ai-provider/browser'
@@ -261,7 +693,19 @@ index 9e79b3e..3bcf648 100644
    consumePending: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.consumePending),
    takeSeed: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.seedTake),
    takeNoteAppend: () =>
-@@ -211,6 +123,7 @@ const api: MarkdownApi = {
+@@ -165,6 +77,11 @@ const api: MarkdownApi = {
+   saveImage: (data) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImage, data),
+   readImage: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.readImage, src),
+   saveImageAs: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImageAs, src),
++  pickAttachment: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.pickAttachment),
++  copyAttachment: (sourcePath) => ipcRenderer.invoke(MARKDOWN_CHANNELS.copyAttachment, sourcePath),
++  readEmbedFile: (targetPath, includeData) =>
++    ipcRenderer.invoke(MARKDOWN_CHANNELS.readEmbedFile, targetPath, includeData),
++  getPathForFile: (file) => webUtils.getPathForFile(file),
+   getMarkdownTheme: async () => {
+     const result: unknown = await ipcRenderer.invoke(MARKDOWN_CHANNELS.getMarkdownTheme)
+     return normalizeMarkdownTheme(result)
+@@ -211,6 +128,7 @@ const api: MarkdownApi = {
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.languageChanged, listener)
    },
    getTheme: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.getTheme),
@@ -269,7 +713,7 @@ index 9e79b3e..3bcf648 100644
    onThemeChanged: (handler) => {
      const listener = (_e: Electron.IpcRendererEvent, theme: UiTheme) => handler(theme)
      ipcRenderer.on(MARKDOWN_CHANNELS.themeChanged, listener)
-@@ -231,73 +144,15 @@ const api: MarkdownApi = {
+@@ -231,73 +149,15 @@ const api: MarkdownApi = {
      ipcRenderer.on(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
    },
@@ -344,6 +788,86 @@ index 9e79b3e..3bcf648 100644
 -contextBridge.exposeInMainWorld('aiOfficeGenerateEditor', generateEditorBridge())
  // open documents dragged from the OS onto this tab as a new shell tab
  installDropOpenBridge()
+diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
+index a202798..1005f3b 100644
+--- a/apps/markdown/src/renderer/App.tsx
++++ b/apps/markdown/src/renderer/App.tsx
+@@ -332,6 +332,20 @@ export default function App() {
+     })()
+   }, [])
+ 
++  const insertAttachment = useCallback(() => {
++    void (async () => {
++      const relPath = await window.markdownApi.pickAttachment?.()
++      const current = editorRef.current
++      if (relPath && current) {
++        current
++          .chain()
++          .focus()
++          .insertContent({ type: 'wikiEmbed', attrs: { raw: `![[${relPath}]]` } })
++          .run()
++      }
++    })()
++  }, [])
++
+   /**
+    * Land on the heading a wiki link pointed at. The fragment waited in main
+    * for this path — the shell activates an open tab without waking anything —
+@@ -396,7 +410,10 @@ export default function App() {
+     return buildExtensions({
+       slashController: controller,
+       slashItems: () =>
+-        buildSlashItems({ insertImage: filePathRef.current ? insertImage : undefined }),
++        buildSlashItems({
++          insertImage: filePathRef.current ? insertImage : undefined,
++          insertAttachment: filePathRef.current ? insertAttachment : undefined,
++        }),
+       wikiSuggestController,
+       wikiLink: {
+         getDocumentPath: () => filePathRef.current ?? '',
+@@ -424,7 +441,7 @@ export default function App() {
+         onNothing: () => showToast(translate('blockLinkNone'), 'error'),
+       },
+     })
+-  }, [createWikiNoteAndOpen, insertImage, jumpToWikiFragment])
++  }, [createWikiNoteAndOpen, insertAttachment, insertImage, jumpToWikiFragment])
+ 
+   // status-bar text statistics: Word's CJK counting rule (asian chars count
+   // one by one, non-asian words by whitespace) shared with the docs status bar
+@@ -1662,6 +1679,33 @@ export default function App() {
+               <div
+                 className={`editor-scroll${sourceViewOpen ? ' source-off' : ''}`}
+                 ref={scrollRef}
++                onDropCapture={(event) => {
++                  if (!filePathRef.current || sourceViewOpenRef.current) return
++                  const files = Array.from(event.dataTransfer?.files ?? [])
++                  const attachments = files.filter((f) => {
++                    if (f.type.startsWith('image/')) return false
++                    return !/\.(md|markdown|png|jpe?g|gif|webp|bmp|svg|avif|ico)$/i.test(f.name)
++                  })
++                  if (attachments.length === 0) return
++                  event.preventDefault()
++                  event.stopPropagation()
++                  void (async () => {
++                    const current = editorRef.current
++                    if (!current) return
++                    for (const file of attachments) {
++                      const osPath = window.markdownApi.getPathForFile?.(file)
++                      if (!osPath) continue
++                      const rel = await window.markdownApi.copyAttachment?.(osPath)
++                      if (rel) {
++                        current
++                          .chain()
++                          .focus()
++                          .insertContent({ type: 'wikiEmbed', attrs: { raw: `![[${rel}]]` } })
++                          .run()
++                      }
++                    }
++                  })()
++                }}
+               >
+                 <div className="doc-page" style={{ zoom: zoom / 100 }}>
+                   {fmOpen && <FrontmatterPanel value={fmText} onChange={onFrontmatterChange} />}
 diff --git a/apps/markdown/src/renderer/ai-visibility.tsx b/apps/markdown/src/renderer/ai-visibility.tsx
 index 4630959..c42c843 100644
 --- a/apps/markdown/src/renderer/ai-visibility.tsx
@@ -462,8 +986,21 @@ index 6a83202..2758a52 100644
          <RibbonExpandButton state={collapse} label={t('ribbonExpand')} />
        </div>
  
+diff --git a/apps/markdown/src/renderer/components/SlashMenu.tsx b/apps/markdown/src/renderer/components/SlashMenu.tsx
+index 8816996..b341ef7 100644
+--- a/apps/markdown/src/renderer/components/SlashMenu.tsx
++++ b/apps/markdown/src/renderer/components/SlashMenu.tsx
+@@ -72,7 +72,7 @@ export const SlashMenu = forwardRef<SlashMenuHandle, Props>(function SlashMenu(
+             onMouseEnter={() => setIndex(i)}
+             onClick={() => state.command(item)}
+           >
+-            {t(item.labelKey)}
++            {item.label ?? t(item.labelKey)}
+           </button>
+         ))
+       )}
 diff --git a/apps/markdown/src/renderer/editor/blockDragHandle.ts b/apps/markdown/src/renderer/editor/blockDragHandle.ts
-index 65ca4d7..678e75d 100644
+index 65ca4d7..5cf4441 100644
 --- a/apps/markdown/src/renderer/editor/blockDragHandle.ts
 +++ b/apps/markdown/src/renderer/editor/blockDragHandle.ts
 @@ -1,18 +1,21 @@
@@ -494,7 +1031,7 @@ index 65ca4d7..678e75d 100644
   */
  export const BlockDragHandle = Extension.create({
    name: 'blockDragHandle',
-@@ -23,20 +26,279 @@ export const BlockDragHandle = Extension.create({
+@@ -23,20 +26,316 @@ export const BlockDragHandle = Extension.create({
  })
  
  const LIST_ITEM_NODES = new Set(['listItem', 'taskItem'])
@@ -584,48 +1121,87 @@ index 65ca4d7..678e75d 100644
  /**
 - * The block under the pointer: the list item when the pointer is inside a list
 - * (one bullet = one block), otherwise the top-level block.
-+ * The block under the pointer: the innermost list item when inside a list,
-+ * otherwise the top-level block. Falls back to bounding-box hit-testing for
-+ * left gutter margins and non-text blocks (hr, codeBlock chrome, tables).
++ * The block under the pointer: the innermost list item / task item when inside
++ * a list (including nested sub-lists and checkboxes), otherwise the top-level
++ * block. Uses DOM ancestor matching + vertical hit-testing so every list item,
++ * checkbox, and nested item is recognized independently even from the left gutter.
   */
- function blockPosAt(view: EditorView, coords: { left: number; top: number }): number | null {
+-function blockPosAt(view: EditorView, coords: { left: number; top: number }): number | null {
 -  const found = view.posAtCoords(coords)
 -  if (!found) return null
 -  const $pos = view.state.doc.resolve(found.inside >= 0 ? found.inside : found.pos)
 -  if ($pos.depth === 0) return found.inside >= 0 ? found.inside : null
 -  for (let depth = $pos.depth; depth >= 1; depth--) {
 -    if (LIST_ITEM_NODES.has($pos.node(depth).type.name)) return $pos.before(depth)
-+  const editorRect = view.dom.getBoundingClientRect()
-+  const probeLeft =
-+    editorRect.width > 0 && coords.left < editorRect.left + 8
-+      ? editorRect.left + Math.min(24, editorRect.width / 2)
-+      : coords.left
-+
-+  const found = view.posAtCoords({ left: probeLeft, top: coords.top })
-+  if (found) {
-+    const $pos = view.state.doc.resolve(found.inside >= 0 ? found.inside : found.pos)
-+    if ($pos.depth === 0) {
-+      if (found.inside >= 0 && view.state.doc.nodeAt(found.inside)) return found.inside
-+    } else {
-+      for (let depth = $pos.depth; depth >= 1; depth--) {
-+        if (LIST_ITEM_NODES.has($pos.node(depth).type.name)) return $pos.before(depth)
++function blockPosAt(
++  view: EditorView,
++  coords: { left: number; top: number },
++  target?: EventTarget | null,
++): number | null {
++  // 1. Direct DOM match when hovering inside a list item or checkbox (handles <input>/<label> too)
++  if (target instanceof Element && view.dom.contains(target)) {
++    const li = target.closest('li')
++    if (li && view.dom.contains(li)) {
++      try {
++        const innerPos = view.posAtDOM(li, 0)
++        const $pos = view.state.doc.resolve(innerPos)
++        for (let depth = $pos.depth; depth >= 1; depth--) {
++          if (LIST_ITEM_NODES.has($pos.node(depth).type.name)) return $pos.before(depth)
++        }
++      } catch {
++        /* fall through to coordinate lookup */
 +      }
-+      return $pos.before(1)
++    }
+   }
+-  return $pos.before(1)
++
++  const editorRect = view.dom.getBoundingClientRect()
++  const inLeftGutter = editorRect.width > 0 && coords.left < editorRect.left + 8
++
++  // 2. When pointer is in the left gutter margin, match vertically against all blocks
++  //    (including deeply indented sub-lists and checkboxes) so indented items are never missed.
++  if (!inLeftGutter) {
++    const found = view.posAtCoords({ left: coords.left, top: coords.top })
++    if (found) {
++      const $pos = view.state.doc.resolve(found.inside >= 0 ? found.inside : found.pos)
++      if ($pos.depth === 0) {
++        if (found.inside >= 0) {
++          const hit = view.state.doc.nodeAt(found.inside)
++          if (hit && !LIST_CONTAINER_NODES.has(hit.type.name)) return found.inside
++        }
++      } else {
++        for (let depth = $pos.depth; depth >= 1; depth--) {
++          if (LIST_ITEM_NODES.has($pos.node(depth).type.name)) return $pos.before(depth)
++        }
++        const topNode = $pos.node(1)
++        if (!LIST_CONTAINER_NODES.has(topNode.type.name)) return $pos.before(1)
++      }
 +    }
 +  }
 +
++  // 3. Vertical bounding-box hit-testing: prefer the deepest (innermost) block whose
++  //    own first-line rect or full rect contains coords.top.
 +  const blocks = collectBlocks(view, true)
-+  // Prefer deeper (innermost) block whose vertical rect contains coords.top
 +  let matched: BlockTarget | null = null
 +  let closest: BlockTarget | null = null
 +  let closestDist = Infinity
 +  for (const b of blocks) {
 +    if (b.rect.height === 0 && b.rect.width === 0) continue
-+    if (coords.top >= b.rect.top - 4 && coords.top <= b.rect.bottom + 4) {
++    // For a list item that contains a nested list, check its own primary content box first
++    const ownChild =
++      b.isListItem
++        ? (Array.from(b.dom.children).find(
++            (el) => el.tagName !== 'UL' && el.tagName !== 'OL',
++          ) as HTMLElement | undefined)
++        : undefined
++    const hitRect = ownChild ? ownChild.getBoundingClientRect() : b.rect
++    const top = hitRect.height > 0 ? hitRect.top : b.rect.top
++    const bottom = hitRect.height > 0 ? hitRect.bottom : b.rect.bottom
++    if (coords.top >= top - 4 && coords.top <= bottom + 4) {
 +      if (!matched || b.depth >= matched.depth) matched = b
 +      continue
 +    }
-+    const dist = coords.top < b.rect.top ? b.rect.top - coords.top : coords.top - b.rect.bottom
++    const dist = coords.top < top ? top - coords.top : coords.top - bottom
 +    if (dist < closestDist && dist <= 24) {
 +      closestDist = dist
 +      closest = b
@@ -661,8 +1237,7 @@ index 65ca4d7..678e75d 100644
 +      from = $pos.before($pos.depth)
 +      to = from + parent.nodeSize
 +    }
-   }
--  return $pos.before(1)
++  }
 +  return { from, to }
 +}
 +
@@ -783,17 +1358,17 @@ index 65ca4d7..678e75d 100644
  }
  
  const GRIP_SVG =
-@@ -50,17 +312,53 @@ const PLUS_SVG =
+@@ -50,17 +349,53 @@ const PLUS_SVG =
    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" ' +
    'stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>'
  
 -// .md-gutter-btn height in styles.css — the buttons are centred on the block's
 -// first line by offsetting it by half the difference.
  const HANDLE_HEIGHT = 22
-+const DRAG_THRESHOLD_PX = 5
++const DRAG_THRESHOLD_PX = 4
 +const NEST_INDENT_PX = 28
-+const AUTO_SCROLL_EDGE_PX = 48
-+const AUTO_SCROLL_SPEED_PX = 10
++const AUTO_SCROLL_EDGE_PX = 64
++const AUTO_SCROLL_MAX_SPEED_PX = 18
 +
 +type TurnIntoItem =
 +  | { kind: 'style'; style: BlockStyle; label: string }
@@ -841,7 +1416,7 @@ index 65ca4d7..678e75d 100644
  }
  
  function dragHandlePlugin(editor: Editor): Plugin {
-@@ -78,15 +376,15 @@ function dragHandlePlugin(editor: Editor): Plugin {
+@@ -78,15 +413,15 @@ function dragHandlePlugin(editor: Editor): Plugin {
        plus.type = 'button'
        plus.className = 'md-gutter-btn md-gutter-plus'
        plus.innerHTML = PLUS_SVG
@@ -860,7 +1435,7 @@ index 65ca4d7..678e75d 100644
        grip.setAttribute('aria-label', t('blockGripHint'))
  
        handle.append(plus, grip)
-@@ -95,98 +393,160 @@ function dragHandlePlugin(editor: Editor): Plugin {
+@@ -95,98 +430,164 @@ function dragHandlePlugin(editor: Editor): Plugin {
        menu.className = 'md-block-menu'
        menu.style.display = 'none'
  
@@ -922,13 +1497,17 @@ index 65ca4d7..678e75d 100644
  
 +      let dragSourcePos: number | null = null
 +      let dragSourceDom: HTMLElement | null = null
++      let dragPointerId: number | null = null
 +      let dragStartX = 0
 +      let dragStartY = 0
++      let dragOffsetX = 16
++      let dragOffsetY = 12
 +      let lastClientX = 0
 +      let lastClientY = 0
 +      let isDragging = false
 +      let suppressNextClick = false
 +      let activeDrop: DropTarget | null = null
++      let cachedCandidates: BlockTarget[] | null = null
 +      let autoScrollRaf: number | null = null
 +
 +      const clearHighlight = () => {
@@ -1012,10 +1591,10 @@ index 65ca4d7..678e75d 100644
 +        return target
 +      }
 +
-+      const updateHoverAt = (clientX: number, clientY: number) => {
++      const updateHoverAt = (clientX: number, clientY: number, target?: EventTarget | null) => {
 +        if (!view.editable || isDragging) return
 +        cancelHide()
-+        const pos = blockPosAt(view, { left: clientX, top: clientY })
++        const pos = blockPosAt(view, { left: clientX, top: clientY }, target)
          if (pos === null) return
          const node = view.state.doc.nodeAt(pos)
          if (!node) return hideHandle()
@@ -1057,20 +1636,20 @@ index 65ca4d7..678e75d 100644
 +      }
 +
 +      const onMouseMove = (event: MouseEvent) => {
-+        updateHoverAt(event.clientX, event.clientY)
++        updateHoverAt(event.clientX, event.clientY, event.target)
 +      }
 +
 +      const onPageMouseMove = (event: MouseEvent) => {
 +        const target = event.target as Node
 +        if (handle.contains(target) || menu.contains(target) || submenu.contains(target)) return
-+        updateHoverAt(event.clientX, event.clientY)
++        updateHoverAt(event.clientX, event.clientY, event.target)
        }
  
 -      // hoverPos was computed on a past mousemove — validate before selecting
        const selectHovered = (): NodeSelection | null => {
          const pos = menuPos ?? hoverPos
          if (pos === null || pos >= view.state.doc.content.size) return null
-@@ -198,28 +558,216 @@ function dragHandlePlugin(editor: Editor): Plugin {
+@@ -198,28 +599,289 @@ function dragHandlePlugin(editor: Editor): Plugin {
          }
        }
  
@@ -1091,6 +1670,18 @@ index 65ca4d7..678e75d 100644
 -      // menu opens. Inside a list the new block is another item of that list —
 -      // a paragraph between items would be invalid content for the list.
 -      const onPlusClick = () => {
++      const refreshDragCandidates = (sourcePos: number): BlockTarget[] => {
++        const sourceNode = view.state.doc.nodeAt(sourcePos)
++        if (!sourceNode) return []
++        const sourceEnd = sourcePos + sourceNode.nodeSize
++        const sourceIsListItem = LIST_ITEM_NODES.has(sourceNode.type.name)
++        return collectBlocks(view, sourceIsListItem).filter((b) => {
++          if (b.rect.height === 0 && b.rect.width === 0) return false
++          if (b.pos >= sourcePos && b.pos < sourceEnd) return false
++          return true
++        })
++      }
++
 +      const computeDropTarget = (
 +        sourcePos: number,
 +        clientX: number,
@@ -1098,41 +1689,49 @@ index 65ca4d7..678e75d 100644
 +      ): DropTarget | null => {
 +        const sourceNode = view.state.doc.nodeAt(sourcePos)
 +        if (!sourceNode) return null
-+        const sourceEnd = sourcePos + sourceNode.nodeSize
 +        const sourceIsListItem = LIST_ITEM_NODES.has(sourceNode.type.name)
-+
-+        const candidates = collectBlocks(view, sourceIsListItem).filter((b) => {
-+          if (b.rect.height === 0 && b.rect.width === 0) return false
-+          // Never drop inside self or own descendant
-+          if (b.pos >= sourcePos && b.pos < sourceEnd) return false
-+          return true
-+        })
++        const candidates = cachedCandidates ?? (cachedCandidates = refreshDragCandidates(sourcePos))
 +        if (candidates.length === 0) return null
 +
-+        // Prefer the deepest candidate whose vertical span contains clientY
++        // Prefer the deepest candidate whose own primary content box contains clientY
++        const primaryRect = (b: BlockTarget): DOMRect => {
++          if (!b.isListItem) return b.rect
++          const own = Array.from(b.dom.children).find(
++            (el) => el.tagName !== 'UL' && el.tagName !== 'OL',
++          ) as HTMLElement | undefined
++          const r = own?.getBoundingClientRect()
++          return r && r.height > 0 ? r : b.rect
++        }
++
 +        let chosen: BlockTarget | null = null
++        let chosenRect: DOMRect | null = null
 +        let bestDist = Infinity
 +        for (const b of candidates) {
-+          if (clientY >= b.rect.top && clientY <= b.rect.bottom) {
-+            if (!chosen || b.depth >= chosen.depth) chosen = b
++          const r = primaryRect(b)
++          if (clientY >= r.top && clientY <= r.bottom) {
++            if (!chosen || b.depth >= chosen.depth) {
++              chosen = b
++              chosenRect = r
++            }
 +            continue
 +          }
 +          if (!chosen) {
-+            const dist = Math.min(Math.abs(clientY - b.rect.top), Math.abs(clientY - b.rect.bottom))
++            const dist = Math.min(Math.abs(clientY - r.top), Math.abs(clientY - r.bottom))
 +            if (dist < bestDist) {
 +              bestDist = dist
 +              chosen = b
++              chosenRect = r
 +            }
 +          }
 +        }
-+        if (!chosen) return null
++        if (!chosen || !chosenRect) return null
 +
-+        const mid = (chosen.rect.top + chosen.rect.bottom) / 2
++        const mid = (chosenRect.top + chosenRect.bottom) / 2
 +        if (
 +          sourceIsListItem &&
 +          chosen.isListItem &&
 +          clientY >= mid &&
-+          clientX > chosen.rect.left + NEST_INDENT_PX
++          clientX > chosenRect.left + NEST_INDENT_PX
 +        ) {
 +          return { target: chosen, placement: 'nest', insertPos: chosen.end }
 +        }
@@ -1151,12 +1750,11 @@ index 65ca4d7..678e75d 100644
 +        const scale = page.offsetWidth ? pageRect.width / page.offsetWidth : 1
 +        const edgeY = drop.placement === 'before' ? drop.target.rect.top : drop.target.rect.bottom
 +        const indent = drop.placement === 'nest' ? 24 : 0
-+        const topPx = (edgeY - pageRect.top) / scale + page.scrollTop - 1
++        const topPx = (edgeY - pageRect.top) / scale + page.scrollTop - 1.5
 +        const leftPx = Math.max(0, (drop.target.rect.left - pageRect.left) / scale + indent)
 +        const widthPx = Math.max(40, drop.target.rect.width / scale - indent)
 +        dropLine.style.display = 'block'
-+        dropLine.style.top = `${topPx}px`
-+        dropLine.style.left = `${leftPx}px`
++        dropLine.style.transform = `translate3d(${leftPx}px, ${topPx}px, 0)`
 +        dropLine.style.width = `${widthPx}px`
 +      }
 +
@@ -1174,15 +1772,40 @@ index 65ca4d7..678e75d 100644
 +        if (scroller) {
 +          const rect = scroller.getBoundingClientRect()
 +          let delta = 0
-+          if (lastClientY < rect.top + AUTO_SCROLL_EDGE_PX) delta = -AUTO_SCROLL_SPEED_PX
-+          else if (lastClientY > rect.bottom - AUTO_SCROLL_EDGE_PX) delta = AUTO_SCROLL_SPEED_PX
++          if (lastClientY < rect.top + AUTO_SCROLL_EDGE_PX) {
++            const ratio = Math.min(1, (rect.top + AUTO_SCROLL_EDGE_PX - lastClientY) / AUTO_SCROLL_EDGE_PX)
++            delta = -Math.max(2, Math.round(ratio * ratio * AUTO_SCROLL_MAX_SPEED_PX))
++          } else if (lastClientY > rect.bottom - AUTO_SCROLL_EDGE_PX) {
++            const ratio = Math.min(1, (lastClientY - (rect.bottom - AUTO_SCROLL_EDGE_PX)) / AUTO_SCROLL_EDGE_PX)
++            delta = Math.max(2, Math.round(ratio * ratio * AUTO_SCROLL_MAX_SPEED_PX))
++          }
 +          if (delta !== 0) {
++            const before = scroller.scrollTop
 +            scroller.scrollTop += delta
-+            activeDrop = computeDropTarget(dragSourcePos, lastClientX, lastClientY)
-+            positionDropLine(activeDrop)
++            if (scroller.scrollTop !== before) {
++              cachedCandidates = refreshDragCandidates(dragSourcePos)
++              activeDrop = computeDropTarget(dragSourcePos, lastClientX, lastClientY)
++              positionDropLine(activeDrop)
++            }
 +          }
 +        }
 +        autoScrollRaf = requestAnimationFrame(tickAutoScroll)
++      }
++
++      const buildDragGhost = (dom: HTMLElement | null, node: PmNode | null) => {
++        ghost.replaceChildren()
++        if (dom) {
++          const clone = dom.cloneNode(true) as HTMLElement
++          clone.classList.remove('md-dragging-block', 'md-block-selected')
++          clone.style.margin = '0'
++          clone.style.pointerEvents = 'none'
++          const width = Math.min(Math.max(dom.getBoundingClientRect().width, 180), 540)
++          ghost.style.width = `${width}px`
++          ghost.append(clone)
++        } else if (node) {
++          ghost.style.width = 'auto'
++          ghost.textContent = ghostPreviewText(node)
++        }
 +      }
 +
 +      const endDrag = (commit: boolean) => {
@@ -1191,6 +1814,14 @@ index 65ca4d7..678e75d 100644
 +        window.removeEventListener('pointerup', onDragPointerUp, true)
 +        window.removeEventListener('pointercancel', onDragPointerCancel, true)
 +        window.removeEventListener('keydown', onDragKeyDown, true)
++        if (dragPointerId !== null) {
++          try {
++            if (grip.hasPointerCapture?.(dragPointerId)) grip.releasePointerCapture(dragPointerId)
++          } catch {
++            /* pointer already released */
++          }
++          dragPointerId = null
++        }
 +
 +        const fromPos = dragSourcePos
 +        const drop = activeDrop
@@ -1200,9 +1831,11 @@ index 65ca4d7..678e75d 100644
 +        dragSourceDom = null
 +        dragSourcePos = null
 +        activeDrop = null
++        cachedCandidates = null
 +        isDragging = false
 +        dropLine.style.display = 'none'
 +        ghost.style.display = 'none'
++        ghost.replaceChildren()
 +        document.body.classList.remove('md-is-dragging')
 +
 +        if (wasDragging) {
@@ -1211,7 +1844,15 @@ index 65ca4d7..678e75d 100644
 +            suppressNextClick = false
 +          }, 0)
 +          if (commit && fromPos !== null && drop) {
-+            moveBlockToTarget(view, fromPos, drop)
++            if (moveBlockToTarget(view, fromPos, drop)) {
++              const $sel = view.state.selection.$from
++              const landedPos = $sel.depth >= 1 ? $sel.before($sel.depth) : 0
++              const landedDom = view.nodeDOM(landedPos)
++              if (landedDom instanceof HTMLElement) {
++                landedDom.classList.add('md-block-just-moved')
++                window.setTimeout(() => landedDom.classList.remove('md-block-just-moved'), 380)
++              }
++            }
 +            view.focus()
 +          }
 +        }
@@ -1230,18 +1871,22 @@ index 65ca4d7..678e75d 100644
 +          const dom = view.nodeDOM(dragSourcePos)
 +          if (dom instanceof HTMLElement) {
 +            dragSourceDom = dom
++            const r = dom.getBoundingClientRect()
++            dragOffsetX = Math.max(-16, Math.min(24, event.clientX - r.left))
++            dragOffsetY = Math.max(8, Math.min(24, event.clientY - r.top))
++            buildDragGhost(dom, view.state.doc.nodeAt(dragSourcePos))
 +            dom.classList.add('md-dragging-block')
++          } else {
++            dragOffsetX = -14
++            dragOffsetY = -10
++            buildDragGhost(null, view.state.doc.nodeAt(dragSourcePos))
 +          }
-+          const node = view.state.doc.nodeAt(dragSourcePos)
-+          if (node) {
-+            ghost.textContent = ghostPreviewText(node)
-+            ghost.style.display = 'block'
-+          }
++          cachedCandidates = refreshDragCandidates(dragSourcePos)
++          ghost.style.display = 'block'
 +          autoScrollRaf = requestAnimationFrame(tickAutoScroll)
 +        }
 +        event.preventDefault()
-+        ghost.style.left = `${event.clientX + 14}px`
-+        ghost.style.top = `${event.clientY + 10}px`
++        ghost.style.transform = `translate3d(${event.clientX - dragOffsetX}px, ${event.clientY - dragOffsetY}px, 0) scale(1.01)`
 +        activeDrop = computeDropTarget(dragSourcePos, event.clientX, event.clientY)
 +        positionDropLine(activeDrop)
 +      }
@@ -1261,12 +1906,19 @@ index 65ca4d7..678e75d 100644
 +        if (pos === null || !view.state.doc.nodeAt(pos)) return
 +        event.preventDefault()
 +        dragSourcePos = pos
++        dragPointerId = event.pointerId
 +        dragStartX = event.clientX
 +        dragStartY = event.clientY
 +        lastClientX = event.clientX
 +        lastClientY = event.clientY
 +        isDragging = false
 +        activeDrop = null
++        cachedCandidates = null
++        try {
++          grip.setPointerCapture?.(event.pointerId)
++        } catch {
++          /* jsdom or synthetic event */
++        }
 +        window.addEventListener('pointermove', onDragPointerMove, true)
 +        window.addEventListener('pointerup', onDragPointerUp, true)
 +        window.addEventListener('pointercancel', onDragPointerCancel, true)
@@ -1305,7 +1957,7 @@ index 65ca4d7..678e75d 100644
          const block =
            node && LIST_ITEM_NODES.has(node.type.name)
              ? node.type.create(
-@@ -227,131 +775,209 @@ function dragHandlePlugin(editor: Editor): Plugin {
+@@ -227,131 +889,232 @@ function dragHandlePlugin(editor: Editor): Plugin {
                  editor.schema.nodes.paragraph!.create(),
                )
              : editor.schema.nodes.paragraph!.create()
@@ -1435,9 +2087,32 @@ index 65ca4d7..678e75d 100644
 +        turnIntoBtn.addEventListener('mouseenter', () => openTurnIntoSubmenu(turnIntoBtn))
 +        turnIntoBtn.addEventListener('click', () => openTurnIntoSubmenu(turnIntoBtn))
 +
++        const targetNode = view.state.doc.nodeAt(menuPos)
++        const listItemType =
++          targetNode && LIST_ITEM_NODES.has(targetNode.type.name) ? targetNode.type.name : null
++
++        const levelButtons: HTMLButtonElement[] = []
++        if (listItemType) {
++          // Temporarily check indent/outdent availability using the item's inner text position
++          const indentBtn = makeItem(
++            '수준 낮추기 (들여쓰기)',
++            menuAction(() => {
++              editor.chain().focus().sinkListItem(listItemType).run()
++            }, true),
++          )
++          const outdentBtn = makeItem(
++            '수준 올리기 (내어쓰기)',
++            menuAction(() => {
++              editor.chain().focus().liftListItem(listItemType).run()
++            }, true),
++          )
++          levelButtons.push(indentBtn, outdentBtn)
++        }
++
 +        menu.replaceChildren(
 +          makeItem(t('blockAddBelow'), () => insertBlockFromPlus(false)),
 +          turnIntoBtn,
++          ...levelButtons,
 +          makeItem(
 +            t('blockDuplicate'),
 +            menuAction(() => void uiOp(editor, { op: 'duplicateBlocks', target: 'selection' })),
@@ -1576,6 +2251,486 @@ index 65ca4d7..678e75d 100644
            if (containing && containingChanged) containing.style.position = containingWas
          },
        }
+diff --git a/apps/markdown/src/renderer/editor/embedPreview.ts b/apps/markdown/src/renderer/editor/embedPreview.ts
+new file mode 100644
+index 0000000..e93a924
+--- /dev/null
++++ b/apps/markdown/src/renderer/editor/embedPreview.ts
+@@ -0,0 +1,291 @@
++// Added for MangoMD: Obsidian-style embedded PDF preview, text preview, and attachment cards for ![[...]].
++
++function formatBytes(bytes: number): string {
++  if (bytes < 1024) return `${bytes} B`
++  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
++  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
++}
++
++function fileBadge(ext: string): { label: string; tone: string } {
++  const clean = ext.replace(/^\./, '').toUpperCase() || 'FILE'
++  switch (clean) {
++    case 'PDF':
++      return { label: 'PDF', tone: 'pdf' }
++    case 'HWPX':
++    case 'HWP':
++      return { label: clean, tone: 'hwp' }
++    case 'XLSX':
++    case 'XLS':
++    case 'CSV':
++    case 'ODS':
++      return { label: clean, tone: 'sheet' }
++    case 'DOCX':
++    case 'DOC':
++    case 'ODT':
++      return { label: clean, tone: 'doc' }
++    case 'PPTX':
++    case 'PPT':
++    case 'ODP':
++      return { label: clean, tone: 'slide' }
++    case 'ZIP':
++    case '7Z':
++    case 'RAR':
++      return { label: clean, tone: 'archive' }
++    default:
++      return { label: clean.slice(0, 6), tone: 'generic' }
++  }
++}
++
++function parsePageFragment(fragment: string): number {
++  const m = /^page=(\d+)$/i.exec(fragment.trim())
++  return m ? Math.max(1, Number(m[1])) : 1
++}
++
++export function createPdfEmbedWidget(opts: {
++  filePath: string
++  label: string
++  fragment: string
++  heightPx: number | null
++  onOpen: () => void
++}): HTMLElement {
++  const height = Math.max(180, Math.min(opts.heightPx ?? 420, 960))
++  const box = document.createElement('div')
++  box.className = 'wiki-embed-pdf-box'
++  box.setAttribute('contenteditable', 'false')
++
++  const header = document.createElement('div')
++  header.className = 'wiki-embed-header'
++
++  const badge = document.createElement('span')
++  badge.className = 'wiki-embed-badge badge-pdf'
++  badge.textContent = 'PDF'
++
++  const title = document.createElement('span')
++  title.className = 'wiki-embed-title'
++  title.textContent = opts.label.replace(/^.*\//, '')
++
++  const controls = document.createElement('div')
++  controls.className = 'wiki-embed-controls'
++
++  const prevBtn = document.createElement('button')
++  prevBtn.type = 'button'
++  prevBtn.className = 'wiki-embed-btn'
++  prevBtn.textContent = '‹'
++  prevBtn.title = '이전 페이지'
++  prevBtn.disabled = true
++
++  const pageLabel = document.createElement('span')
++  pageLabel.className = 'wiki-embed-page'
++  pageLabel.textContent = '불러오는 중…'
++
++  const nextBtn = document.createElement('button')
++  nextBtn.type = 'button'
++  nextBtn.className = 'wiki-embed-btn'
++  nextBtn.textContent = '›'
++  nextBtn.title = '다음 페이지'
++  nextBtn.disabled = true
++
++  const openBtn = document.createElement('button')
++  openBtn.type = 'button'
++  openBtn.className = 'wiki-embed-open'
++  openBtn.textContent = '열기 ↗'
++  openBtn.addEventListener('click', (e) => {
++    e.preventDefault()
++    e.stopPropagation()
++    opts.onOpen()
++  })
++
++  controls.append(prevBtn, pageLabel, nextBtn, openBtn)
++  header.append(badge, title, controls)
++
++  const viewportEl = document.createElement('div')
++  viewportEl.className = 'wiki-embed-pdf-viewport'
++  viewportEl.style.height = `${height}px`
++
++  const canvas = document.createElement('canvas')
++  canvas.className = 'wiki-embed-pdf-canvas'
++  viewportEl.append(canvas)
++
++  box.append(header, viewportEl)
++
++  void (async () => {
++    try {
++      const data = await window.markdownApi?.readEmbedFile?.(opts.filePath, true)
++      if (!data?.base64) {
++        pageLabel.textContent = '미리보기 불가'
++        return
++      }
++      title.textContent = data.name
++      const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
++      const { default: workerUrl } = await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')
++      pdfjs.GlobalWorkerOptions.workerSrc = workerUrl
++      const bytes = Uint8Array.from(atob(data.base64), (c) => c.charCodeAt(0))
++      const pdf = await pdfjs.getDocument({ data: bytes, useWasm: false }).promise
++      let currentPage = Math.min(parsePageFragment(opts.fragment), pdf.numPages)
++      let renderSeq = 0
++
++      const renderPage = async (pageNum: number) => {
++        const mySeq = ++renderSeq
++        currentPage = Math.max(1, Math.min(pageNum, pdf.numPages))
++        pageLabel.textContent = `${currentPage} / ${pdf.numPages}`
++        prevBtn.disabled = currentPage <= 1
++        nextBtn.disabled = currentPage >= pdf.numPages
++        const page = await pdf.getPage(currentPage)
++        if (mySeq !== renderSeq) return
++        const unscaled = page.getViewport({ scale: 1 })
++        const availWidth = Math.max(320, (viewportEl.clientWidth || 640) - 24)
++        const cssScale = Math.min(1.6, availWidth / unscaled.width)
++        const dpr = Math.min(window.devicePixelRatio || 1, 2)
++        const viewport = page.getViewport({ scale: cssScale * dpr })
++        canvas.width = Math.ceil(viewport.width)
++        canvas.height = Math.ceil(viewport.height)
++        canvas.style.width = `${Math.ceil(unscaled.width * cssScale)}px`
++        canvas.style.height = `${Math.ceil(unscaled.height * cssScale)}px`
++        await page.render({ canvas, viewport }).promise
++      }
++
++      prevBtn.addEventListener('click', (e) => {
++        e.preventDefault()
++        e.stopPropagation()
++        if (currentPage > 1) void renderPage(currentPage - 1)
++      })
++      nextBtn.addEventListener('click', (e) => {
++        e.preventDefault()
++        e.stopPropagation()
++        if (currentPage < pdf.numPages) void renderPage(currentPage + 1)
++      })
++
++      await renderPage(currentPage)
++    } catch {
++      pageLabel.textContent = '미리보기 오류'
++    }
++  })()
++
++  return box
++}
++
++export function createTextEmbedWidget(opts: {
++  filePath: string
++  label: string
++  heightPx: number | null
++  onOpen: () => void
++}): HTMLElement {
++  const height = Math.max(120, Math.min(opts.heightPx ?? 220, 640))
++  const ext = opts.filePath.slice(opts.filePath.lastIndexOf('.')).toLowerCase()
++  const b = fileBadge(ext)
++
++  const box = document.createElement('div')
++  box.className = 'wiki-embed-text-box'
++  box.setAttribute('contenteditable', 'false')
++
++  const header = document.createElement('div')
++  header.className = 'wiki-embed-header'
++
++  const badge = document.createElement('span')
++  badge.className = `wiki-embed-badge badge-${b.tone}`
++  badge.textContent = b.label
++
++  const title = document.createElement('span')
++  title.className = 'wiki-embed-title'
++  title.textContent = opts.label.replace(/^.*\//, '')
++
++  const meta = document.createElement('span')
++  meta.className = 'wiki-embed-page'
++
++  const openBtn = document.createElement('button')
++  openBtn.type = 'button'
++  openBtn.className = 'wiki-embed-open'
++  openBtn.textContent = '열기 ↗'
++  openBtn.addEventListener('click', (e) => {
++    e.preventDefault()
++    e.stopPropagation()
++    opts.onOpen()
++  })
++
++  const controls = document.createElement('div')
++  controls.className = 'wiki-embed-controls'
++  controls.append(meta, openBtn)
++  header.append(badge, title, controls)
++
++  const pre = document.createElement('pre')
++  pre.className = 'wiki-embed-text-body'
++  pre.style.maxHeight = `${height}px`
++  pre.textContent = '불러오는 중…'
++
++  box.append(header, pre)
++
++  void (async () => {
++    try {
++      const data = await window.markdownApi?.readEmbedFile?.(opts.filePath, true)
++      if (!data) {
++        pre.textContent = '미리보기를 불러올 수 없습니다.'
++        return
++      }
++      title.textContent = data.name
++      meta.textContent = formatBytes(data.size)
++      pre.textContent = data.text ?? '(미리보기 크기 초과 — 열기 버튼으로 확인하세요)'
++    } catch {
++      pre.textContent = '미리보기를 불러올 수 없습니다.'
++    }
++  })()
++
++  return box
++}
++
++export function createFileCardWidget(opts: {
++  filePath: string
++  label: string
++  onOpen: () => void
++}): HTMLElement {
++  const ext = opts.filePath.slice(opts.filePath.lastIndexOf('.')).toLowerCase()
++  const b = fileBadge(ext)
++
++  const card = document.createElement('div')
++  card.className = 'wiki-embed-file-card'
++  card.setAttribute('contenteditable', 'false')
++  card.setAttribute('role', 'button')
++  card.tabIndex = 0
++
++  const badge = document.createElement('span')
++  badge.className = `wiki-embed-badge badge-${b.tone}`
++  badge.textContent = b.label
++
++  const info = document.createElement('div')
++  info.className = 'wiki-embed-file-info'
++
++  const nameEl = document.createElement('span')
++  nameEl.className = 'wiki-embed-title'
++  nameEl.textContent = opts.label.replace(/^.*\//, '')
++
++  const sizeEl = document.createElement('span')
++  sizeEl.className = 'wiki-embed-file-size'
++  sizeEl.textContent = '첨부파일'
++
++  info.append(nameEl, sizeEl)
++
++  const openEl = document.createElement('span')
++  openEl.className = 'wiki-embed-open'
++  openEl.textContent = '열기 ↗'
++
++  card.append(badge, info, openEl)
++
++  const triggerOpen = (e: Event) => {
++    e.preventDefault()
++    e.stopPropagation()
++    opts.onOpen()
++  }
++  card.addEventListener('click', triggerOpen)
++  card.addEventListener('keydown', (e) => {
++    if (e.key === 'Enter' || e.key === ' ') triggerOpen(e)
++  })
++
++  void (async () => {
++    const data = await window.markdownApi?.readEmbedFile?.(opts.filePath, false).catch(() => null)
++    if (data) {
++      nameEl.textContent = data.name
++      sizeEl.textContent = formatBytes(data.size)
++    }
++  })()
++
++  return card
++}
+diff --git a/apps/markdown/src/renderer/editor/slashCommand.ts b/apps/markdown/src/renderer/editor/slashCommand.ts
+index 2f131e6..3d979e4 100644
+--- a/apps/markdown/src/renderer/editor/slashCommand.ts
++++ b/apps/markdown/src/renderer/editor/slashCommand.ts
+@@ -13,6 +13,8 @@ import { uiOp, type MdOp } from './ops'
+ export interface SlashItem {
+   id: string
+   labelKey: StringKey
++  /** optional literal label override */
++  label?: string
+   /** extra match terms besides id and the localized label */
+   keywords: string[]
+   run: (editor: Editor, range: Range) => void
+@@ -44,7 +46,10 @@ function clear(editor: Editor, range: Range): void {
+   editor.chain().focus().deleteRange(range).run()
+ }
+ 
+-export function buildSlashItems(extra?: { insertImage?: () => void }): SlashItem[] {
++export function buildSlashItems(extra?: {
++  insertImage?: () => void
++  insertAttachment?: () => void
++}): SlashItem[] {
+   const items: SlashItem[] = [
+     {
+       id: 'paragraph',
+@@ -154,6 +159,18 @@ export function buildSlashItems(extra?: { insertImage?: () => void }): SlashItem
+       },
+     })
+   }
++  if (extra?.insertAttachment) {
++    items.push({
++      id: 'file',
++      labelKey: 'insertImage',
++      label: '파일 첨부 (PDF·HWPX·XLSX 등)',
++      keywords: ['file', 'attach', 'attachment', 'pdf', 'hwpx', 'xlsx', 'docx', '파일', '첨부'],
++      run: (e, r) => {
++        clear(e, r)
++        extra.insertAttachment!()
++      },
++    })
++  }
+   return items
+ }
+ 
+@@ -163,7 +180,7 @@ export function filterSlashItems(items: SlashItem[], query: string): SlashItem[]
+   return items.filter(
+     (item) =>
+       item.id.includes(q) ||
+-      t(item.labelKey).toLowerCase().includes(q) ||
++      (item.label ?? t(item.labelKey)).toLowerCase().includes(q) ||
+       item.keywords.some((k) => k.includes(q)),
+   )
+ }
+diff --git a/apps/markdown/src/renderer/editor/wikiEmbed.ts b/apps/markdown/src/renderer/editor/wikiEmbed.ts
+index d4e3e6c..52c9bd6 100644
+--- a/apps/markdown/src/renderer/editor/wikiEmbed.ts
++++ b/apps/markdown/src/renderer/editor/wikiEmbed.ts
+@@ -45,6 +45,25 @@ export function isImagePath(path: string): boolean {
+   return IMAGE_EXTS.has(path.slice(dot).toLowerCase())
+ }
+ 
++const TEXT_PREVIEW_EXTS = new Set(['.txt', '.csv', '.json', '.tsv', '.log'])
++const MARKDOWN_EXTS = new Set(['.md', '.markdown'])
++
++export function isPdfPath(path: string): boolean {
++  return path.toLowerCase().endsWith('.pdf')
++}
++
++export function isTextPreviewPath(path: string): boolean {
++  const dot = path.lastIndexOf('.')
++  if (dot < 0) return false
++  return TEXT_PREVIEW_EXTS.has(path.slice(dot).toLowerCase())
++}
++
++export function isMarkdownPath(path: string): boolean {
++  const dot = path.lastIndexOf('.')
++  if (dot < 0) return false
++  return MARKDOWN_EXTS.has(path.slice(dot).toLowerCase())
++}
++
+ /** an embed's target without the brackets and bang: `Note#Heading|200` */
+ export function embedInner(raw: string): string {
+   const match = WIKI_EMBED_RE.exec(raw)
+diff --git a/apps/markdown/src/renderer/editor/wikilink.ts b/apps/markdown/src/renderer/editor/wikilink.ts
+index 335309e..c3d3bd8 100644
+--- a/apps/markdown/src/renderer/editor/wikilink.ts
++++ b/apps/markdown/src/renderer/editor/wikilink.ts
+@@ -5,7 +5,20 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
+ import type { EditorView } from '@tiptap/pm/view'
+ import type { Node as PmNode } from '@tiptap/pm/model'
+ import type { WikiLinkResolved } from '../../shared/ipc'
+-import { collectWikiEmbedTargets, embedWidth, isImagePath, wikiEmbedSpans } from './wikiEmbed'
++import {
++  collectWikiEmbedTargets,
++  embedWidth,
++  isImagePath,
++  isMarkdownPath,
++  isPdfPath,
++  isTextPreviewPath,
++  wikiEmbedSpans,
++} from './wikiEmbed'
++import {
++  createFileCardWidget,
++  createPdfEmbedWidget,
++  createTextEmbedWidget,
++} from './embedPreview'
+ import { resolveImageSrc } from './localImage'
+ 
+ /**
+@@ -306,10 +319,14 @@ export const WikiLinkResolve = Extension.create<WikiLinkOptions>({
+         // which would show an empty box. `blocked` holds the ones the browser
+         // refused, so the embed falls back to its card instead.
+         const picture = found && isImagePath(answer!.path) && !blocked.has(span.inner)
++        const pdfEmbed = found && !picture && isPdfPath(answer!.path)
++        const textEmbed = found && !picture && !pdfEmbed && isTextPreviewPath(answer!.path)
++        const fileCard = found && !picture && !pdfEmbed && !textEmbed && !isMarkdownPath(answer!.path)
++        const hasWidget = picture || pdfEmbed || textEmbed || fileCard
+         embedDecorations.push(
+           Decoration.node(span.from, span.to, {
+             class: `${found ? 'wiki-embed-resolved' : 'wiki-embed-unresolved'}${
+-              picture ? ' wiki-embed-image' : ''
++              hasWidget ? ' wiki-embed-image' : ''
+             }`,
+             'data-wiki-target': span.inner,
+             'data-wiki-embed': '1',
+@@ -339,6 +356,57 @@ export const WikiLinkResolve = Extension.create<WikiLinkOptions>({
+               { side: 10 },
+             ),
+           )
++        } else if (pdfEmbed) {
++          const heightPx = embedWidth(`![[${span.inner}]]`)
++          const filePath = answer!.path
++          const fragment = answer!.fragment
++          const label = wikiTargetOf(span.inner)
++          embedDecorations.push(
++            Decoration.widget(
++              span.to,
++              () =>
++                createPdfEmbedWidget({
++                  filePath,
++                  label,
++                  fragment,
++                  heightPx,
++                  onOpen: () => options.onOpen(filePath, fragment),
++                }),
++              { side: 10 },
++            ),
++          )
++        } else if (textEmbed) {
++          const heightPx = embedWidth(`![[${span.inner}]]`)
++          const filePath = answer!.path
++          const label = wikiTargetOf(span.inner)
++          embedDecorations.push(
++            Decoration.widget(
++              span.to,
++              () =>
++                createTextEmbedWidget({
++                  filePath,
++                  label,
++                  heightPx,
++                  onOpen: () => options.onOpen(filePath, ''),
++                }),
++              { side: 10 },
++            ),
++          )
++        } else if (fileCard) {
++          const filePath = answer!.path
++          const label = wikiTargetOf(span.inner)
++          embedDecorations.push(
++            Decoration.widget(
++              span.to,
++              () =>
++                createFileCardWidget({
++                  filePath,
++                  label,
++                  onOpen: () => options.onOpen(filePath, ''),
++                }),
++              { side: 10 },
++            ),
++          )
+         }
+       }
+       view.dispatch(
 diff --git a/apps/markdown/src/renderer/index.html b/apps/markdown/src/renderer/index.html
 index f54d379..9c80137 100644
 --- a/apps/markdown/src/renderer/index.html
@@ -1597,10 +2752,163 @@ index f54d379..9c80137 100644
    <body>
      <div id="root"></div>
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..6083088 100644
+index 3226442..7864271 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
-@@ -632,6 +632,24 @@ html.markdown-graph-open .ribbon-tabs {
+@@ -526,6 +526,152 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
+   border: 1px solid var(--border);
+ }
+ 
++.wiki-embed-pdf-box,
++.wiki-embed-text-box {
++  display: block;
++  margin: 10px 0;
++  border: 1px solid var(--border-strong, #d5d8de);
++  border-radius: 10px;
++  overflow: hidden;
++  background: var(--surface, #ffffff);
++  box-shadow: 0 2px 8px var(--md-shadow-soft);
++}
++
++.wiki-embed-header {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  padding: 7px 12px;
++  background: var(--md-code-bg, #f6f8fa);
++  border-bottom: 1px solid var(--border, #e5e7eb);
++  font-size: 13px;
++}
++
++.wiki-embed-title {
++  font-weight: 600;
++  color: var(--text, #222222);
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++  flex: 1;
++  min-width: 0;
++}
++
++.wiki-embed-controls {
++  display: flex;
++  align-items: center;
++  gap: 6px;
++  flex: none;
++}
++
++.wiki-embed-page {
++  font-size: 12px;
++  color: var(--text-muted, #666666);
++  min-width: 44px;
++  text-align: center;
++}
++
++.wiki-embed-btn,
++.wiki-embed-open {
++  border: 1px solid var(--border-strong, #d0d5dd);
++  border-radius: 6px;
++  background: var(--surface, #ffffff);
++  color: var(--text, #222222);
++  font-size: 12px;
++  font-weight: 600;
++  padding: 2px 8px;
++  cursor: pointer;
++}
++
++.wiki-embed-btn:hover:not(:disabled),
++.wiki-embed-open:hover {
++  background: var(--hover, #eef2f7);
++}
++
++.wiki-embed-btn:disabled {
++  opacity: 0.4;
++  cursor: default;
++}
++
++.wiki-embed-pdf-viewport {
++  overflow: auto;
++  padding: 12px;
++  background: var(--md-code-bg, #f0f2f5);
++  display: flex;
++  justify-content: center;
++  align-items: flex-start;
++}
++
++.wiki-embed-pdf-canvas {
++  display: block;
++  background: #ffffff;
++  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.16);
++  border-radius: 3px;
++}
++
++.wiki-embed-text-body {
++  margin: 0;
++  padding: 12px 14px;
++  overflow: auto;
++  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
++  font-size: 12.5px;
++  line-height: 1.55;
++  white-space: pre-wrap;
++  word-break: break-word;
++  color: var(--text, #222222);
++}
++
++.wiki-embed-file-card {
++  display: flex;
++  align-items: center;
++  gap: 12px;
++  margin: 8px 0;
++  padding: 10px 14px;
++  border: 1px solid var(--border-strong, #d5d8de);
++  border-radius: 10px;
++  background: var(--surface, #ffffff);
++  cursor: pointer;
++  transition: background 0.12s ease, border-color 0.12s ease;
++}
++
++.wiki-embed-file-card:hover {
++  background: var(--hover, #f5f7fa);
++  border-color: var(--accent);
++}
++
++.wiki-embed-file-info {
++  display: flex;
++  flex-direction: column;
++  min-width: 0;
++  flex: 1;
++}
++
++.wiki-embed-file-size {
++  font-size: 12px;
++  color: var(--text-muted, #666666);
++}
++
++.wiki-embed-badge {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  padding: 2px 7px;
++  border-radius: 5px;
++  font-size: 11px;
++  font-weight: 700;
++  letter-spacing: 0.02em;
++  color: #ffffff;
++  flex: none;
++}
++
++.wiki-embed-badge.badge-pdf { background: #dc2626; }
++.wiki-embed-badge.badge-hwp { background: #0284c7; }
++.wiki-embed-badge.badge-sheet { background: #16a34a; }
++.wiki-embed-badge.badge-doc { background: #2563eb; }
++.wiki-embed-badge.badge-slide { background: #ea580c; }
++.wiki-embed-badge.badge-archive { background: #64748b; }
++.wiki-embed-badge.badge-generic { background: #475569; }
++
+ .wiki-suggest-item {
+   display: flex;
+   align-items: baseline;
+@@ -632,6 +778,24 @@ html.markdown-graph-open .ribbon-tabs {
    -webkit-app-region: no-drag;
  }
  
@@ -1625,7 +2933,7 @@ index 3226442..6083088 100644
  /* the toolbar row below the QAT row (old single-row ribbon) */
  .ribbon-body {
    display: flex;
-@@ -2842,6 +2860,73 @@ html.markdown-graph-open .ribbon-tabs {
+@@ -2842,6 +3006,94 @@ html.markdown-graph-open .ribbon-tabs {
    display: flex;
    align-items: center;
    gap: 0;
@@ -1633,7 +2941,22 @@ index 3226442..6083088 100644
 +}
 +
 +.md-dragging-block {
-+  opacity: 0.4;
++  opacity: 0.28;
++  transition: opacity 120ms ease;
++}
++
++.md-block-just-moved {
++  animation: mdBlockLand 380ms ease-out;
++}
++
++@keyframes mdBlockLand {
++  0% {
++    background: var(--accent-soft);
++    border-radius: 5px;
++  }
++  100% {
++    background: transparent;
++  }
 +}
 +
 +.md-block-selected {
@@ -1656,20 +2979,20 @@ index 3226442..6083088 100644
 +
 +.md-drag-ghost {
 +  position: fixed;
++  top: 0;
++  left: 0;
 +  z-index: 9999;
 +  pointer-events: none;
-+  max-width: 280px;
-+  padding: 5px 10px;
-+  border-radius: 7px;
++  max-height: 160px;
++  padding: 6px 12px;
++  border-radius: 8px;
 +  background: var(--surface, #ffffff);
 +  color: var(--text, #222222);
-+  border: 1px solid var(--border-strong, #d0d5dd);
-+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
-+  font-size: 13px;
-+  opacity: 0.92;
-+  white-space: nowrap;
++  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
++  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
++  opacity: 0.88;
 +  overflow: hidden;
-+  text-overflow: ellipsis;
++  will-change: transform;
 +}
 +
 +body.md-is-dragging,
@@ -1680,11 +3003,17 @@ index 3226442..6083088 100644
 +
 +.md-drop-indicator {
 +  position: absolute;
++  top: 0;
++  left: 0;
 +  z-index: 35;
 +  height: 3px;
 +  border-radius: 2px;
 +  background: var(--accent);
 +  pointer-events: none;
++  will-change: transform, width;
++  transition:
++    transform 85ms cubic-bezier(0.2, 0, 0, 1),
++    width 85ms cubic-bezier(0.2, 0, 0, 1);
 +}
 +
 +.md-drop-indicator::before {
@@ -1700,10 +3029,20 @@ index 3226442..6083088 100644
  
  .md-gutter-btn {
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
-index 672ab54..d00dcb0 100644
+index 672ab54..126a3e0 100644
 --- a/apps/markdown/src/shared/ipc.ts
 +++ b/apps/markdown/src/shared/ipc.ts
-@@ -75,6 +75,7 @@ export const MARKDOWN_CHANNELS = {
+@@ -52,6 +52,9 @@ export const MARKDOWN_CHANNELS = {
+   saveImage: 'markdown:save-image',
+   readImage: 'markdown:read-image',
+   saveImageAs: 'markdown:save-image-as',
++  pickAttachment: 'markdown:pick-attachment',
++  copyAttachment: 'markdown:copy-attachment',
++  readEmbedFile: 'markdown:read-embed-file',
+   getImageHost: 'markdown:get-image-host',
+   setImageHost: 'markdown:set-image-host',
+   getMarkdownTheme: 'markdown:get-theme',
+@@ -75,6 +78,7 @@ export const MARKDOWN_CHANNELS = {
    getLanguage: 'app:get-language',
    languageChanged: 'app:language-changed',
    getTheme: 'app:get-theme',
@@ -1711,7 +3050,25 @@ index 672ab54..d00dcb0 100644
    themeChanged: 'app:theme-changed',
    getDocumentTheme: 'app:get-document-theme',
    documentThemeChanged: 'app:document-theme-changed',
-@@ -631,6 +632,7 @@ export interface MarkdownApi {
+@@ -600,6 +604,17 @@ export interface MarkdownApi {
+   readImage(src: string): Promise<ImageData | null>
+   /** Save a displayed image (md-asset://, data: or remote URL) through a Save dialog */
+   saveImageAs(src: string): Promise<{ ok: boolean; path?: string; error?: string }>
++  /** Pick an attachment file (PDF, HWPX, XLSX, etc.) and copy into assets/ next to the open document */
++  pickAttachment?(): Promise<string | null>
++  /** Copy a dropped local attachment file into assets/ next to the open document */
++  copyAttachment?(sourcePath: string): Promise<string | null>
++  /** Read metadata and optional preview payload (PDF base64 or text snippet) for a resolved wiki embed */
++  readEmbedFile?(
++    targetPath: string,
++    includeData?: boolean,
++  ): Promise<{ name: string; size: number; ext: string; base64?: string; text?: string } | null>
++  /** Resolve OS path for a dropped File object (Electron webUtils) */
++  getPathForFile?(file: File): string
+   /** Native context menu "View Image" → renderer opens the viewer */
+   onViewImage(handler: (src: string) => void): () => void
+   /** Shell menu export → renderer serializes and calls exportDocx/exportPdf */
+@@ -631,6 +646,7 @@ export interface MarkdownApi {
    getLanguage(): Promise<Lang>
    onLanguageChanged(handler: (lang: Lang) => void): () => void
    getTheme(): Promise<UiTheme>
@@ -1719,21 +3076,98 @@ index 672ab54..d00dcb0 100644
    onThemeChanged(handler: (theme: UiTheme) => void): () => void
    getDocumentTheme(): Promise<DocTheme>
    onDocumentThemeChanged(handler: (theme: DocTheme) => void): () => void
+diff --git a/apps/markdown/tests/asset-relocate.test.ts b/apps/markdown/tests/asset-relocate.test.ts
+new file mode 100644
+index 0000000..c5aa795
+--- /dev/null
++++ b/apps/markdown/tests/asset-relocate.test.ts
+@@ -0,0 +1,69 @@
++import { existsSync } from 'node:fs'
++import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
++import { tmpdir } from 'node:os'
++import { join } from 'node:path'
++import { afterEach, describe, expect, it } from 'vitest'
++import {
++  findRelocatableAssets,
++  recordAssetLocation,
++  recordDocumentAssets,
++  relocateAssets,
++} from '../src/main/asset-relocate'
++
++const dirs: string[] = []
++afterEach(async () => {
++  for (const d of dirs.splice(0)) {
++    await rm(d, { recursive: true, force: true })
++  }
++})
++
++describe('asset relocation after moving a .md file in Explorer', () => {
++  it('finds missing assets from previous folder and copies or moves them cleanly', async () => {
++    const root = await mkdtemp(join(tmpdir(), 'mangomd-relocate-'))
++    dirs.push(root)
++    const userData = join(root, 'userData')
++    const oldFolder = join(root, 'folder-a')
++    const newFolder = join(root, 'folder-b')
++    const thirdFolder = join(root, 'folder-c')
++    await mkdir(join(oldFolder, 'assets'), { recursive: true })
++    await mkdir(newFolder, { recursive: true })
++    await mkdir(thirdFolder, { recursive: true })
++
++    const oldDoc = join(oldFolder, '보고서.md')
++    const imgBytes = Buffer.from('fake-png-bytes')
++    await writeFile(join(oldFolder, 'assets', 'chart-1.png'), imgBytes)
++    await recordAssetLocation(userData, oldDoc, 'assets/chart-1.png')
++
++    const mdText = '# 보고서\n\n![차트](assets/chart-1.png)\n'
++    await recordDocumentAssets(userData, oldDoc, mdText)
++
++    // User moves and renames the .md file alone to folder-b
++    const movedDoc = join(newFolder, '최종보고서.md')
++    await writeFile(movedDoc, mdText, 'utf8')
++
++    const found = await findRelocatableAssets(userData, movedDoc, mdText)
++    expect(found).toHaveLength(1)
++    expect(found[0]!.name).toBe('chart-1.png')
++    expect(found[0]!.sourceDir).toBe(join(oldFolder, 'assets'))
++
++    // Copy mode preserves original and creates new assets/
++    const copyRes = await relocateAssets(userData, movedDoc, found, 'copy')
++    expect(copyRes).toEqual({ relocated: 1, errors: [] })
++    expect(existsSync(join(newFolder, 'assets', 'chart-1.png'))).toBe(true)
++    expect(existsSync(join(oldFolder, 'assets', 'chart-1.png'))).toBe(true)
++    expect(await readFile(join(newFolder, 'assets', 'chart-1.png'))).toEqual(imgBytes)
++
++    // Move mode relocates from folder-b to folder-c and removes empty folder-b/assets
++    const movedDoc2 = join(thirdFolder, '보관보고서.md')
++    await writeFile(movedDoc2, mdText, 'utf8')
++    const found2 = await findRelocatableAssets(userData, movedDoc2, mdText)
++    expect(found2).toHaveLength(1)
++    expect(found2[0]!.sourceDir).toBe(join(newFolder, 'assets'))
++
++    const moveRes = await relocateAssets(userData, movedDoc2, found2, 'move')
++    expect(moveRes).toEqual({ relocated: 1, errors: [] })
++    expect(existsSync(join(thirdFolder, 'assets', 'chart-1.png'))).toBe(true)
++    expect(existsSync(join(newFolder, 'assets', 'chart-1.png'))).toBe(false)
++    expect(existsSync(join(newFolder, 'assets'))).toBe(false)
++  })
++})
 diff --git a/apps/markdown/tests/block-gutter.test.ts b/apps/markdown/tests/block-gutter.test.ts
-index 113ee12..1f7dbed 100644
+index 113ee12..3ef7654 100644
 --- a/apps/markdown/tests/block-gutter.test.ts
 +++ b/apps/markdown/tests/block-gutter.test.ts
-@@ -130,7 +130,8 @@ describe('block gutter placement', () => {
+@@ -130,7 +130,10 @@ describe('block gutter placement', () => {
      const menu = page.querySelector<HTMLElement>('.md-block-menu')!
      expect(menu.style.display).toBe('block')
      const rows = [...menu.querySelectorAll('button')].map((b) => b.textContent)
 -    expect(rows.length).toBe(5)
-+    expect(rows.length).toBe(7)
++    expect(rows.length).toBe(9)
 +    expect(rows.some((r) => r?.includes('전환'))).toBe(true)
++    expect(rows.some((r) => r?.includes('수준 낮추기'))).toBe(true)
++    expect(rows.some((r) => r?.includes('수준 올리기'))).toBe(true)
  
      // "+" from the menu inserts another item of the same list, then types "/"
      const handle = page.querySelector<HTMLElement>('.md-block-gutter')!
-@@ -151,4 +152,108 @@ describe('block gutter placement', () => {
+@@ -151,4 +154,108 @@ describe('block gutter placement', () => {
  
      wrapper.remove()
    })
