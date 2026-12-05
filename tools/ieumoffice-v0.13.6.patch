@@ -462,6 +462,1120 @@ index 6a83202..2758a52 100644
          <RibbonExpandButton state={collapse} label={t('ribbonExpand')} />
        </div>
  
+diff --git a/apps/markdown/src/renderer/editor/blockDragHandle.ts b/apps/markdown/src/renderer/editor/blockDragHandle.ts
+index 65ca4d7..678e75d 100644
+--- a/apps/markdown/src/renderer/editor/blockDragHandle.ts
++++ b/apps/markdown/src/renderer/editor/blockDragHandle.ts
+@@ -1,18 +1,21 @@
++// Modified for MangoMD: Notion-style block gutter (+/⋮⋮), Turn-into flyout, nested list & block drag-and-drop.
+ import { Extension } from '@tiptap/core'
+ import type { Editor } from '@tiptap/core'
++import type { Node as PmNode } from '@tiptap/pm/model'
+ import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
+ import type { EditorView } from '@tiptap/pm/view'
+ import { installPopoverDismiss } from '@genoffice/ui'
+ import { t } from '../i18n/locale'
++import { applyBlockStyle, toggleList, type BlockStyle } from './formatting'
+ import { moveSelectedBlocks, uiOp } from './ops'
++import type { ListKind } from './ops'
+ 
+ /**
+- * Notion-style block gutter: a `+` (insert below, opens the slash menu) and a
+- * grip that follows the hovered block. A list item counts as a block of its
+- * own, so the gutter sits beside the bullet the pointer is on. Dragging the
+- * grip hands the block to ProseMirror's native drag machinery; clicking it
+- * opens a small block menu (duplicate / move / delete — backed by the
+- * BlockKeymap commands).
++ * Notion-style block gutter: a `+` (insert below or above with Alt, opens the
++ * slash menu) and a 6-dot grip that follows the hovered block. Dragging the
++ * grip reorders blocks (including nesting list items) with a live drop
++ * indicator, ghost preview and auto-scroll; clicking it highlights the block
++ * and opens a Notion-style block menu with a "Turn into" flyout submenu.
+  */
+ export const BlockDragHandle = Extension.create({
+   name: 'blockDragHandle',
+@@ -23,20 +26,279 @@ export const BlockDragHandle = Extension.create({
+ })
+ 
+ const LIST_ITEM_NODES = new Set(['listItem', 'taskItem'])
++const LIST_CONTAINER_NODES = new Set(['bulletList', 'orderedList', 'taskList'])
++const NON_TEXT_BLOCK_TAGS = new Set(['HR', 'TABLE', 'PRE', 'FIGURE', 'IMG'])
++
++export interface BlockTarget {
++  pos: number
++  end: number
++  isListItem: boolean
++  listPos: number | null
++  depth: number
++  dom: HTMLElement
++  rect: DOMRect
++}
++
++export interface DropTarget {
++  target: BlockTarget
++  placement: 'before' | 'after' | 'nest'
++  insertPos: number
++}
++
++/** Collect direct top-level blocks (and recursively list items when requested) with live DOM rects. */
++function collectBlocks(view: EditorView, includeListItems: boolean): BlockTarget[] {
++  const result: BlockTarget[] = []
++
++  const walkList = (listNode: PmNode, listPos: number, depth: number) => {
++    let itemOffset = listPos + 1
++    for (let j = 0; j < listNode.childCount; j++) {
++      const item = listNode.child(j)
++      const itemPos = itemOffset
++      const itemEnd = itemPos + item.nodeSize
++      itemOffset = itemEnd
++      if (!LIST_ITEM_NODES.has(item.type.name)) continue
++      const dom = view.nodeDOM(itemPos)
++      if (dom instanceof HTMLElement) {
++        result.push({
++          pos: itemPos,
++          end: itemEnd,
++          isListItem: true,
++          listPos,
++          depth,
++          dom,
++          rect: dom.getBoundingClientRect(),
++        })
++      }
++      // Recurse into nested lists inside this list item
++      let childOffset = itemPos + 1
++      for (let k = 0; k < item.childCount; k++) {
++        const sub = item.child(k)
++        const subPos = childOffset
++        childOffset += sub.nodeSize
++        if (LIST_CONTAINER_NODES.has(sub.type.name)) {
++          walkList(sub, subPos, depth + 1)
++        }
++      }
++    }
++  }
++
++  const doc = view.state.doc
++  let offset = 0
++  for (let i = 0; i < doc.childCount; i++) {
++    const child = doc.child(i)
++    const pos = offset
++    const end = pos + child.nodeSize
++    offset = end
++    if (includeListItems && LIST_CONTAINER_NODES.has(child.type.name)) {
++      walkList(child, pos, 1)
++      continue
++    }
++    const dom = view.nodeDOM(pos)
++    if (dom instanceof HTMLElement) {
++      result.push({
++        pos,
++        end,
++        isListItem: false,
++        listPos: null,
++        depth: 0,
++        dom,
++        rect: dom.getBoundingClientRect(),
++      })
++    }
++  }
++  return result
++}
+ 
+ /**
+- * The block under the pointer: the list item when the pointer is inside a list
+- * (one bullet = one block), otherwise the top-level block.
++ * The block under the pointer: the innermost list item when inside a list,
++ * otherwise the top-level block. Falls back to bounding-box hit-testing for
++ * left gutter margins and non-text blocks (hr, codeBlock chrome, tables).
+  */
+ function blockPosAt(view: EditorView, coords: { left: number; top: number }): number | null {
+-  const found = view.posAtCoords(coords)
+-  if (!found) return null
+-  const $pos = view.state.doc.resolve(found.inside >= 0 ? found.inside : found.pos)
+-  if ($pos.depth === 0) return found.inside >= 0 ? found.inside : null
+-  for (let depth = $pos.depth; depth >= 1; depth--) {
+-    if (LIST_ITEM_NODES.has($pos.node(depth).type.name)) return $pos.before(depth)
++  const editorRect = view.dom.getBoundingClientRect()
++  const probeLeft =
++    editorRect.width > 0 && coords.left < editorRect.left + 8
++      ? editorRect.left + Math.min(24, editorRect.width / 2)
++      : coords.left
++
++  const found = view.posAtCoords({ left: probeLeft, top: coords.top })
++  if (found) {
++    const $pos = view.state.doc.resolve(found.inside >= 0 ? found.inside : found.pos)
++    if ($pos.depth === 0) {
++      if (found.inside >= 0 && view.state.doc.nodeAt(found.inside)) return found.inside
++    } else {
++      for (let depth = $pos.depth; depth >= 1; depth--) {
++        if (LIST_ITEM_NODES.has($pos.node(depth).type.name)) return $pos.before(depth)
++      }
++      return $pos.before(1)
++    }
++  }
++
++  const blocks = collectBlocks(view, true)
++  // Prefer deeper (innermost) block whose vertical rect contains coords.top
++  let matched: BlockTarget | null = null
++  let closest: BlockTarget | null = null
++  let closestDist = Infinity
++  for (const b of blocks) {
++    if (b.rect.height === 0 && b.rect.width === 0) continue
++    if (coords.top >= b.rect.top - 4 && coords.top <= b.rect.bottom + 4) {
++      if (!matched || b.depth >= matched.depth) matched = b
++      continue
++    }
++    const dist = coords.top < b.rect.top ? b.rect.top - coords.top : coords.top - b.rect.bottom
++    if (dist < closestDist && dist <= 24) {
++      closestDist = dist
++      closest = b
++    }
++  }
++  return matched ? matched.pos : closest ? closest.pos : null
++}
++
++/** Adapt a listItem/taskItem node to match a target list container's expected item type. */
++function adaptListItem(view: EditorView, item: PmNode, targetListTypeName: string): PmNode {
++  const wantTask = targetListTypeName === 'taskList'
++  if (wantTask && item.type.name !== 'taskItem' && view.state.schema.nodes.taskItem) {
++    return view.state.schema.nodes.taskItem.create({ checked: false }, item.content)
++  }
++  if (!wantTask && item.type.name !== 'listItem' && view.state.schema.nodes.listItem) {
++    return view.state.schema.nodes.listItem.create(null, item.content)
++  }
++  return item
++}
++
++/** Find the enclosing list range to delete when removing the last item of a list. */
++function deleteRangeForListItem(
++  doc: PmNode,
++  sourcePos: number,
++  sourceEnd: number,
++): { from: number; to: number } {
++  let from = sourcePos
++  let to = sourceEnd
++  const $pos = doc.resolve(sourcePos)
++  if ($pos.depth >= 1) {
++    const parent = $pos.node($pos.depth)
++    if (LIST_CONTAINER_NODES.has(parent.type.name) && parent.childCount === 1) {
++      from = $pos.before($pos.depth)
++      to = from + parent.nodeSize
++    }
+   }
+-  return $pos.before(1)
++  return { from, to }
++}
++
++/**
++ * Move a block atomically in ProseMirror:
++ * - Top-level block ↔ top-level block
++ * - List item ↔ same list / another list / nested inside another list item / out to top-level
++ */
++export function moveBlockToTarget(
++  view: EditorView,
++  sourcePos: number,
++  drop: DropTarget,
++): boolean {
++  const doc = view.state.doc
++  const sourceNode = doc.nodeAt(sourcePos)
++  if (!sourceNode) return false
++  const sourceEnd = sourcePos + sourceNode.nodeSize
++  const $source = doc.resolve(sourcePos)
++  const sourceIsListItem = LIST_ITEM_NODES.has(sourceNode.type.name)
++  const sourceListPos = sourceIsListItem && $source.depth >= 1 ? $source.before($source.depth) : null
++  const sourceListNode = sourceListPos !== null ? doc.nodeAt(sourceListPos) : null
++
++  // Prevent dropping a block into itself or its own descendant
++  if (drop.target.pos >= sourcePos && drop.target.pos < sourceEnd) return false
++
++  let tr = view.state.tr
++
++  // Case 1: Nest a list item inside a target list item as a child item
++  if (sourceIsListItem && drop.placement === 'nest' && drop.target.isListItem && sourceListNode) {
++    const del = deleteRangeForListItem(doc, sourcePos, sourceEnd)
++    if (drop.target.pos >= del.from && drop.target.pos < del.to) return false
++    tr = tr.delete(del.from, del.to)
++    const mappedTargetPos = tr.mapping.map(drop.target.pos)
++    const targetNode = tr.doc.nodeAt(mappedTargetPos)
++    if (!targetNode || !LIST_ITEM_NODES.has(targetNode.type.name)) return false
++
++    const lastChild = targetNode.lastChild
++    if (lastChild && LIST_CONTAINER_NODES.has(lastChild.type.name)) {
++      const adapted = adaptListItem(view, sourceNode, lastChild.type.name)
++      const insertAt = mappedTargetPos + targetNode.nodeSize - 2
++      tr = tr.insert(insertAt, adapted)
++      tr = tr.setSelection(TextSelection.near(tr.doc.resolve(insertAt + 1)))
++    } else {
++      const targetListNode =
++        drop.target.listPos !== null ? doc.nodeAt(drop.target.listPos) : sourceListNode
++      const listType = targetListNode?.type ?? sourceListNode.type
++      const adapted = adaptListItem(view, sourceNode, listType.name)
++      const nestedList = listType.create(null, adapted)
++      const insertAt = mappedTargetPos + targetNode.nodeSize - 1
++      tr = tr.insert(insertAt, nestedList)
++      tr = tr.setSelection(TextSelection.near(tr.doc.resolve(insertAt + 2)))
++    }
++    view.dispatch(tr.scrollIntoView())
++    return true
++  }
++
++  const insertPos = drop.insertPos
++  if (insertPos >= sourcePos && insertPos <= sourceEnd) return false
++
++  // Case 2: Reorder list item within the same list or across different lists
++  if (sourceIsListItem && drop.target.isListItem && drop.target.listPos !== null) {
++    const targetListNode = doc.nodeAt(drop.target.listPos)
++    if (!targetListNode) return false
++    const adapted = adaptListItem(view, sourceNode, targetListNode.type.name)
++    const sameList = sourceListPos === drop.target.listPos
++    if (sameList) {
++      if (insertPos < sourcePos) {
++        tr = tr.delete(sourcePos, sourceEnd)
++        tr = tr.insert(insertPos, adapted)
++        tr = tr.setSelection(TextSelection.near(tr.doc.resolve(insertPos + 1)))
++      } else {
++        const mapped = insertPos - sourceNode.nodeSize
++        tr = tr.delete(sourcePos, sourceEnd)
++        tr = tr.insert(mapped, adapted)
++        tr = tr.setSelection(TextSelection.near(tr.doc.resolve(mapped + 1)))
++      }
++    } else {
++      const del = deleteRangeForListItem(doc, sourcePos, sourceEnd)
++      if (insertPos >= del.from && insertPos <= del.to) return false
++      tr = tr.delete(del.from, del.to)
++      const mappedInsert = tr.mapping.map(insertPos)
++      tr = tr.insert(mappedInsert, adapted)
++      tr = tr.setSelection(TextSelection.near(tr.doc.resolve(mappedInsert + 1)))
++    }
++    view.dispatch(tr.scrollIntoView())
++    return true
++  }
++
++  // Case 3: Move a list item out to top-level (wrap in a single-item list of same type)
++  if (sourceIsListItem && !drop.target.isListItem && sourceListNode) {
++    const wrapped = sourceListNode.type.create(sourceListNode.attrs, sourceNode)
++    const del = deleteRangeForListItem(doc, sourcePos, sourceEnd)
++    if (insertPos >= del.from && insertPos <= del.to) return false
++    tr = tr.delete(del.from, del.to)
++    const mappedInsert = tr.mapping.map(insertPos)
++    tr = tr.insert(mappedInsert, wrapped)
++    tr = tr.setSelection(TextSelection.near(tr.doc.resolve(mappedInsert + 2)))
++    view.dispatch(tr.scrollIntoView())
++    return true
++  }
++
++  // Case 4: Reorder top-level blocks
++  if (!sourceIsListItem && !drop.target.isListItem) {
++    tr = tr.delete(sourcePos, sourceEnd)
++    const mappedInsert = tr.mapping.map(insertPos)
++    tr = tr.insert(mappedInsert, sourceNode)
++    const selPos = Math.min(mappedInsert + 1, tr.doc.content.size)
++    try {
++      tr = tr.setSelection(TextSelection.near(tr.doc.resolve(selPos)))
++    } catch {
++      /* non-text leaf block (e.g. hr) */
++    }
++    view.dispatch(tr.scrollIntoView())
++    return true
++  }
++
++  return false
+ }
+ 
+ const GRIP_SVG =
+@@ -50,17 +312,53 @@ const PLUS_SVG =
+   '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" ' +
+   'stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>'
+ 
+-// .md-gutter-btn height in styles.css — the buttons are centred on the block's
+-// first line by offsetting it by half the difference.
+ const HANDLE_HEIGHT = 22
++const DRAG_THRESHOLD_PX = 5
++const NEST_INDENT_PX = 28
++const AUTO_SCROLL_EDGE_PX = 48
++const AUTO_SCROLL_SPEED_PX = 10
++
++type TurnIntoItem =
++  | { kind: 'style'; style: BlockStyle; label: string }
++  | { kind: 'list'; list: ListKind; label: string }
++
++const TURN_INTO_ITEMS: readonly TurnIntoItem[] = [
++  { kind: 'style', style: 'paragraph', label: '본문' },
++  { kind: 'style', style: 'h1', label: '제목 1' },
++  { kind: 'style', style: 'h2', label: '제목 2' },
++  { kind: 'style', style: 'h3', label: '제목 3' },
++  { kind: 'list', list: 'bullet', label: '글머리 기호 목록' },
++  { kind: 'list', list: 'ordered', label: '번호 매기기 목록' },
++  { kind: 'list', list: 'task', label: '할 일 목록' },
++  { kind: 'style', style: 'quote', label: '인용' },
++  { kind: 'style', style: 'codeBlock', label: '코드 블록' },
++]
+ 
+ /** Line box of a block's first line, in layout pixels. */
+ function firstLineHeight(el: HTMLElement): number {
++  if (NON_TEXT_BLOCK_TAGS.has(el.tagName)) return HANDLE_HEIGHT
+   const style = getComputedStyle(el)
+   const lineHeight = Number.parseFloat(style.lineHeight)
+-  if (Number.isFinite(lineHeight) && lineHeight > 0) return lineHeight
++  if (Number.isFinite(lineHeight) && lineHeight > 0) return Math.min(lineHeight, 48)
+   const fontSize = Number.parseFloat(style.fontSize)
+-  return Number.isFinite(fontSize) && fontSize > 0 ? fontSize * 1.4 : HANDLE_HEIGHT
++  return Number.isFinite(fontSize) && fontSize > 0 ? Math.min(fontSize * 1.4, 48) : HANDLE_HEIGHT
++}
++
++function ghostPreviewText(node: PmNode): string {
++  const raw = node.textContent.replace(/\s+/g, ' ').trim()
++  if (raw) return raw.length > 44 ? raw.slice(0, 44) + '…' : raw
++  switch (node.type.name) {
++    case 'horizontalRule':
++      return '구분선'
++    case 'image':
++      return '이미지'
++    case 'table':
++      return '표'
++    case 'codeBlock':
++      return '코드 블록'
++    default:
++      return '빈 블록'
++  }
+ }
+ 
+ function dragHandlePlugin(editor: Editor): Plugin {
+@@ -78,15 +376,15 @@ function dragHandlePlugin(editor: Editor): Plugin {
+       plus.type = 'button'
+       plus.className = 'md-gutter-btn md-gutter-plus'
+       plus.innerHTML = PLUS_SVG
+-      plus.dataset.tip = t('blockAddBelow')
++      plus.dataset.tip = `${t('blockAddBelow')} (Alt+클릭: 위에 추가)`
+       plus.setAttribute('aria-label', t('blockAddBelow'))
+ 
+       const grip = document.createElement('button')
+       grip.type = 'button'
+       grip.className = 'md-gutter-btn md-gutter-grip'
+-      grip.draggable = true
++      grip.draggable = false
+       grip.innerHTML = GRIP_SVG
+-      grip.dataset.tip = t('blockGripHint')
++      grip.dataset.tip = '드래그하여 이동 · 클릭하여 메뉴 열기'
+       grip.setAttribute('aria-label', t('blockGripHint'))
+ 
+       handle.append(plus, grip)
+@@ -95,98 +393,160 @@ function dragHandlePlugin(editor: Editor): Plugin {
+       menu.className = 'md-block-menu'
+       menu.style.display = 'none'
+ 
+-      if (container) container.append(handle, menu)
++      const submenu = document.createElement('div')
++      submenu.className = 'md-block-menu md-block-submenu'
++      submenu.style.display = 'none'
++
++      const dropLine = document.createElement('div')
++      dropLine.className = 'md-drop-indicator'
++      dropLine.style.display = 'none'
++      dropLine.setAttribute('contenteditable', 'false')
++
++      const ghost = document.createElement('div')
++      ghost.className = 'md-drag-ghost'
++      ghost.style.display = 'none'
++      ghost.setAttribute('contenteditable', 'false')
++
++      if (container) container.append(handle, menu, submenu, dropLine)
++      document.body.append(ghost)
+ 
+-      // TipTap's React EditorContent adopts the editor after its view exists: it
+-      // moves every child of the element the view was built in into its own div
+-      // (EditorContent.init) and only then calls setOptions({ element }). The
+-      // parent captured above is thrown away by that move, so measuring against
+-      // its rect (0,0) put the gutter in the middle of the page. The gutter is
+-      // moved into the live page (the element that owns the document's side
+-      // margin, `.doc-page`) on the first hover and measured against it, so the
+-      // `left`/`top` we write are relative to the element we measured.
+       let containing: HTMLElement | null = null
+       let containingWas = ''
+       let containingChanged = false
+-
+-      const containingBlock = (): HTMLElement | null => {
+-        const parent = handle.parentElement
+-        // a plain wrapper (tests, embeds) falls back to whatever holds the gutter
+-        const target = (handle.closest('.doc-page') as HTMLElement | null) ?? parent
+-        if (!target) return null
+-        if (target !== parent) target.append(handle, menu)
+-        if (target === containing) return target
+-        if (containing && containingChanged) containing.style.position = containingWas
+-        containing = target
+-        containingChanged = false
+-        const position = getComputedStyle(target).position
+-        if (!position || position === 'static') {
+-          containingWas = target.style.position
+-          containingChanged = true
+-          target.style.position = 'relative'
+-        }
+-        return target
+-      }
++      let boundPage: HTMLElement | null = null
+ 
+       let hoverPos: number | null = null
+       let menuPos: number | null = null
++      let highlightedDom: HTMLElement | null = null
+       let lineHeightPos = -1
+       let lineHeightPx = HANDLE_HEIGHT
+ 
++      let dragSourcePos: number | null = null
++      let dragSourceDom: HTMLElement | null = null
++      let dragStartX = 0
++      let dragStartY = 0
++      let lastClientX = 0
++      let lastClientY = 0
++      let isDragging = false
++      let suppressNextClick = false
++      let activeDrop: DropTarget | null = null
++      let autoScrollRaf: number | null = null
++
++      const clearHighlight = () => {
++        highlightedDom?.classList.remove('md-block-selected')
++        highlightedDom = null
++      }
++
+       const hideHandle = () => {
++        if (isDragging) return
+         handle.style.display = 'none'
+         hoverPos = null
+       }
+ 
+-      // Unified dismissal (outside press / window blur / shell chrome press);
+-      // installed on open, torn down here so it runs exactly once per open —
+-      // every close path (item click, scroll, doc change, destroy, the
+-      // installer's own close) funnels through hideMenu.
+       let offDismiss: (() => void) | null = null
++      let submenuTimer: number | null = null
++
++      const cancelSubmenuTimer = () => {
++        if (submenuTimer !== null) window.clearTimeout(submenuTimer)
++        submenuTimer = null
++      }
++
++      const hideSubmenu = () => {
++        cancelSubmenuTimer()
++        submenu.style.display = 'none'
++      }
+ 
+       const hideMenu = () => {
++        hideSubmenu()
+         menu.style.display = 'none'
+         menuPos = null
++        clearHighlight()
+         offDismiss?.()
+         offDismiss = null
+       }
+ 
+-      const onMouseMove = (event: MouseEvent) => {
+-        if (!view.editable) return
+-        const pos = blockPosAt(view, { left: event.clientX, top: event.clientY })
++      let hideTimer: number | null = null
++      const cancelHide = () => {
++        if (hideTimer !== null) window.clearTimeout(hideTimer)
++        hideTimer = null
++      }
++      const scheduleHide = () => {
++        if (isDragging) return
++        cancelHide()
++        hideTimer = window.setTimeout(() => {
++          hideTimer = null
++          if (menu.style.display !== 'block' && !isDragging) hideHandle()
++        }, 320)
++      }
++
++      const containingBlock = (): HTMLElement | null => {
++        const parent = handle.parentElement
++        const target = (handle.closest('.doc-page') as HTMLElement | null) ?? parent
++        if (!target) return null
++        if (target !== parent) target.append(handle, menu, submenu, dropLine)
++        if (target === containing) return target
++        if (containing && containingChanged) containing.style.position = containingWas
++        if (boundPage) {
++          boundPage.removeEventListener('mousemove', onPageMouseMove)
++          boundPage.removeEventListener('mouseleave', scheduleHide)
++          boundPage.removeEventListener('mouseenter', cancelHide)
++        }
++        containing = target
++        containingChanged = false
++        const position = getComputedStyle(target).position
++        if (!position || position === 'static') {
++          containingWas = target.style.position
++          containingChanged = true
++          target.style.position = 'relative'
++        }
++        boundPage = target
++        boundPage.addEventListener('mousemove', onPageMouseMove)
++        boundPage.addEventListener('mouseleave', scheduleHide)
++        boundPage.addEventListener('mouseenter', cancelHide)
++        return target
++      }
++
++      const updateHoverAt = (clientX: number, clientY: number) => {
++        if (!view.editable || isDragging) return
++        cancelHide()
++        const pos = blockPosAt(view, { left: clientX, top: clientY })
+         if (pos === null) return
+         const node = view.state.doc.nodeAt(pos)
+         if (!node) return hideHandle()
+         const dom = view.nodeDOM(pos)
+         if (!(dom instanceof HTMLElement)) return hideHandle()
+-        const container = containingBlock()
+-        if (!container) return hideHandle()
++        const page = containingBlock()
++        if (!page) return hideHandle()
+         const blockRect = dom.getBoundingClientRect()
+-        const containerRect = container.getBoundingClientRect()
+-        // DOMRect values are viewport pixels, while absolute offsets inside a
+-        // CSS-zoomed page are layout pixels. Convert the deltas back so the
+-        // gutter is scaled exactly once with the rest of the page.
+-        const scale = container.offsetWidth ? containerRect.width / container.offsetWidth : 1
+-        // the mousemove fires far more often than the block under the pointer
+-        // changes, and reading line-height costs a style recalculation
++        const editorRect = view.dom.getBoundingClientRect()
++        const containerRect = page.getBoundingClientRect()
++        const scale = page.offsetWidth ? containerRect.width / page.offsetWidth : 1
+         if (lineHeightPos !== pos) {
+           lineHeightPos = pos
+           lineHeightPx = firstLineHeight(dom)
+         }
+         hoverPos = pos
+         handle.style.display = 'flex'
+-        // top-left of the block, like Notion: the buttons sit beside the first
+-        // line, not in the middle of a multi-line block
+         handle.style.top = `${Math.max(
+           0,
+           (blockRect.top - containerRect.top) / scale +
+-            container.scrollTop +
++            page.scrollTop +
+             (lineHeightPx - HANDLE_HEIGHT) / 2,
+         )}px`
+-        handle.style.left = `${Math.max(0, (blockRect.left - containerRect.left) / scale - 52)}px`
++        const anchorLeft = editorRect.width > 0 ? editorRect.left : blockRect.left
++        handle.style.left = `${Math.max(0, (anchorLeft - containerRect.left) / scale - 52)}px`
++      }
++
++      const onMouseMove = (event: MouseEvent) => {
++        updateHoverAt(event.clientX, event.clientY)
++      }
++
++      const onPageMouseMove = (event: MouseEvent) => {
++        const target = event.target as Node
++        if (handle.contains(target) || menu.contains(target) || submenu.contains(target)) return
++        updateHoverAt(event.clientX, event.clientY)
+       }
+ 
+-      // hoverPos was computed on a past mousemove — validate before selecting
+       const selectHovered = (): NodeSelection | null => {
+         const pos = menuPos ?? hoverPos
+         if (pos === null || pos >= view.state.doc.content.size) return null
+@@ -198,28 +558,216 @@ function dragHandlePlugin(editor: Editor): Plugin {
+         }
+       }
+ 
+-      const onDragStart = (event: DragEvent) => {
+-        hideMenu()
+-        if (!event.dataTransfer) return
+-        const selection = selectHovered()
+-        if (!selection) return event.preventDefault()
+-        view.dispatch(view.state.tr.setSelection(selection))
+-        view.dragging = { slice: selection.content(), move: true }
+-        event.dataTransfer.effectAllowed = 'move'
+-        event.dataTransfer.setData('text/plain', ' ')
+-        const dom = view.nodeDOM(selection.from)
+-        if (dom instanceof HTMLElement) event.dataTransfer.setDragImage(dom, 0, 0)
+-      }
+-
+-      // insert an empty block below the hovered one and type "/" so the slash
+-      // menu opens. Inside a list the new block is another item of that list —
+-      // a paragraph between items would be invalid content for the list.
+-      const onPlusClick = () => {
++      const computeDropTarget = (
++        sourcePos: number,
++        clientX: number,
++        clientY: number,
++      ): DropTarget | null => {
++        const sourceNode = view.state.doc.nodeAt(sourcePos)
++        if (!sourceNode) return null
++        const sourceEnd = sourcePos + sourceNode.nodeSize
++        const sourceIsListItem = LIST_ITEM_NODES.has(sourceNode.type.name)
++
++        const candidates = collectBlocks(view, sourceIsListItem).filter((b) => {
++          if (b.rect.height === 0 && b.rect.width === 0) return false
++          // Never drop inside self or own descendant
++          if (b.pos >= sourcePos && b.pos < sourceEnd) return false
++          return true
++        })
++        if (candidates.length === 0) return null
++
++        // Prefer the deepest candidate whose vertical span contains clientY
++        let chosen: BlockTarget | null = null
++        let bestDist = Infinity
++        for (const b of candidates) {
++          if (clientY >= b.rect.top && clientY <= b.rect.bottom) {
++            if (!chosen || b.depth >= chosen.depth) chosen = b
++            continue
++          }
++          if (!chosen) {
++            const dist = Math.min(Math.abs(clientY - b.rect.top), Math.abs(clientY - b.rect.bottom))
++            if (dist < bestDist) {
++              bestDist = dist
++              chosen = b
++            }
++          }
++        }
++        if (!chosen) return null
++
++        const mid = (chosen.rect.top + chosen.rect.bottom) / 2
++        if (
++          sourceIsListItem &&
++          chosen.isListItem &&
++          clientY >= mid &&
++          clientX > chosen.rect.left + NEST_INDENT_PX
++        ) {
++          return { target: chosen, placement: 'nest', insertPos: chosen.end }
++        }
++        const placement: 'before' | 'after' = clientY < mid ? 'before' : 'after'
++        const insertPos = placement === 'before' ? chosen.pos : chosen.end
++        return { target: chosen, placement, insertPos }
++      }
++
++      const positionDropLine = (drop: DropTarget | null) => {
++        const page = containingBlock()
++        if (!drop || !page) {
++          dropLine.style.display = 'none'
++          return
++        }
++        const pageRect = page.getBoundingClientRect()
++        const scale = page.offsetWidth ? pageRect.width / page.offsetWidth : 1
++        const edgeY = drop.placement === 'before' ? drop.target.rect.top : drop.target.rect.bottom
++        const indent = drop.placement === 'nest' ? 24 : 0
++        const topPx = (edgeY - pageRect.top) / scale + page.scrollTop - 1
++        const leftPx = Math.max(0, (drop.target.rect.left - pageRect.left) / scale + indent)
++        const widthPx = Math.max(40, drop.target.rect.width / scale - indent)
++        dropLine.style.display = 'block'
++        dropLine.style.top = `${topPx}px`
++        dropLine.style.left = `${leftPx}px`
++        dropLine.style.width = `${widthPx}px`
++      }
++
++      const stopAutoScroll = () => {
++        if (autoScrollRaf !== null) cancelAnimationFrame(autoScrollRaf)
++        autoScrollRaf = null
++      }
++
++      const tickAutoScroll = () => {
++        if (!isDragging || dragSourcePos === null) {
++          stopAutoScroll()
++          return
++        }
++        const scroller = view.dom.closest('.editor-scroll') as HTMLElement | null
++        if (scroller) {
++          const rect = scroller.getBoundingClientRect()
++          let delta = 0
++          if (lastClientY < rect.top + AUTO_SCROLL_EDGE_PX) delta = -AUTO_SCROLL_SPEED_PX
++          else if (lastClientY > rect.bottom - AUTO_SCROLL_EDGE_PX) delta = AUTO_SCROLL_SPEED_PX
++          if (delta !== 0) {
++            scroller.scrollTop += delta
++            activeDrop = computeDropTarget(dragSourcePos, lastClientX, lastClientY)
++            positionDropLine(activeDrop)
++          }
++        }
++        autoScrollRaf = requestAnimationFrame(tickAutoScroll)
++      }
++
++      const endDrag = (commit: boolean) => {
++        stopAutoScroll()
++        window.removeEventListener('pointermove', onDragPointerMove, true)
++        window.removeEventListener('pointerup', onDragPointerUp, true)
++        window.removeEventListener('pointercancel', onDragPointerCancel, true)
++        window.removeEventListener('keydown', onDragKeyDown, true)
++
++        const fromPos = dragSourcePos
++        const drop = activeDrop
++        const wasDragging = isDragging
++
++        dragSourceDom?.classList.remove('md-dragging-block')
++        dragSourceDom = null
++        dragSourcePos = null
++        activeDrop = null
++        isDragging = false
++        dropLine.style.display = 'none'
++        ghost.style.display = 'none'
++        document.body.classList.remove('md-is-dragging')
++
++        if (wasDragging) {
++          suppressNextClick = true
++          window.setTimeout(() => {
++            suppressNextClick = false
++          }, 0)
++          if (commit && fromPos !== null && drop) {
++            moveBlockToTarget(view, fromPos, drop)
++            view.focus()
++          }
++        }
++      }
++
++      const onDragPointerMove = (event: PointerEvent) => {
++        if (dragSourcePos === null) return
++        lastClientX = event.clientX
++        lastClientY = event.clientY
++        if (!isDragging) {
++          if (Math.hypot(event.clientX - dragStartX, event.clientY - dragStartY) < DRAG_THRESHOLD_PX)
++            return
++          isDragging = true
++          hideMenu()
++          document.body.classList.add('md-is-dragging')
++          const dom = view.nodeDOM(dragSourcePos)
++          if (dom instanceof HTMLElement) {
++            dragSourceDom = dom
++            dom.classList.add('md-dragging-block')
++          }
++          const node = view.state.doc.nodeAt(dragSourcePos)
++          if (node) {
++            ghost.textContent = ghostPreviewText(node)
++            ghost.style.display = 'block'
++          }
++          autoScrollRaf = requestAnimationFrame(tickAutoScroll)
++        }
++        event.preventDefault()
++        ghost.style.left = `${event.clientX + 14}px`
++        ghost.style.top = `${event.clientY + 10}px`
++        activeDrop = computeDropTarget(dragSourcePos, event.clientX, event.clientY)
++        positionDropLine(activeDrop)
++      }
++
++      const onDragPointerUp = () => endDrag(true)
++      const onDragPointerCancel = () => endDrag(false)
++      const onDragKeyDown = (event: KeyboardEvent) => {
++        if (event.key === 'Escape') {
++          event.preventDefault()
++          endDrag(false)
++        }
++      }
++
++      const onGripPointerDown = (event: PointerEvent) => {
++        if (event.button !== 0 || !view.editable) return
++        const pos = menuPos ?? hoverPos
++        if (pos === null || !view.state.doc.nodeAt(pos)) return
++        event.preventDefault()
++        dragSourcePos = pos
++        dragStartX = event.clientX
++        dragStartY = event.clientY
++        lastClientX = event.clientX
++        lastClientY = event.clientY
++        isDragging = false
++        activeDrop = null
++        window.addEventListener('pointermove', onDragPointerMove, true)
++        window.addEventListener('pointerup', onDragPointerUp, true)
++        window.addEventListener('pointercancel', onDragPointerCancel, true)
++        window.addEventListener('keydown', onDragKeyDown, true)
++      }
++
++      const onButtonMouseDown = (event: MouseEvent) => {
++        event.preventDefault()
++      }
++
++      /**
++       * Notion-style `+` button:
++       * - Alt+Click inserts above the current block.
++       * - Normal Click on an already-empty paragraph opens `/` in place.
++       * - Normal Click on any other block inserts below (same list item type inside lists).
++       */
++      const insertBlockFromPlus = (above = false) => {
+         hideMenu()
+         const selection = selectHovered()
+         if (!selection) return
+-        const after = selection.to
+         const node = view.state.doc.nodeAt(selection.from)
++        if (
++          !above &&
++          node &&
++          node.type.name === 'paragraph' &&
++          node.content.size === 0
++        ) {
++          const tr = view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(selection.from + 1)))
++          view.dispatch(tr)
++          view.focus()
++          editor.commands.insertContent('/')
++          return
++        }
++        const insertAt = above ? selection.from : selection.to
+         const block =
+           node && LIST_ITEM_NODES.has(node.type.name)
+             ? node.type.create(
+@@ -227,131 +775,209 @@ function dragHandlePlugin(editor: Editor): Plugin {
+                 editor.schema.nodes.paragraph!.create(),
+               )
+             : editor.schema.nodes.paragraph!.create()
+-        let tr = view.state.tr.insert(after, block)
+-        tr = tr.setSelection(TextSelection.near(tr.doc.resolve(after + 1)))
++        let tr = view.state.tr.insert(insertAt, block)
++        tr = tr.setSelection(TextSelection.near(tr.doc.resolve(insertAt + 1)))
+         view.dispatch(tr)
+         view.focus()
+         editor.commands.insertContent('/')
+       }
+ 
+-      const menuAction = (run: () => void) => () => {
++      const onPlusClick = (event: MouseEvent) => {
++        insertBlockFromPlus(event.altKey)
++      }
++
++      const menuAction = (run: () => void, textSelect = false) => () => {
++        const pos = menuPos ?? hoverPos
+         const selection = selectHovered()
+         hideMenu()
+-        if (!selection) return
+-        view.dispatch(view.state.tr.setSelection(selection))
++        if (!selection || pos === null) return
++        if (textSelect) {
++          const innerPos = Math.min(pos + 1, view.state.doc.content.size)
++          view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(innerPos))))
++        } else {
++          view.dispatch(view.state.tr.setSelection(selection))
++        }
+         run()
+         view.focus()
+       }
+ 
+-      const MENU_ITEMS: Array<{
+-        labelKey: Parameters<typeof t>[0]
+-        danger?: boolean
+-        run: () => void
+-      }> = [
+-        { labelKey: 'blockAddBelow', run: () => onPlusClick() },
+-        {
+-          labelKey: 'blockDuplicate',
+-          run: () => void uiOp(editor, { op: 'duplicateBlocks', target: 'selection' }),
+-        },
+-        { labelKey: 'blockMoveUp', run: () => void moveSelectedBlocks(editor, -1) },
+-        { labelKey: 'blockMoveDown', run: () => void moveSelectedBlocks(editor, 1) },
+-        {
+-          labelKey: 'blockDelete',
+-          danger: true,
+-          run: () => void uiOp(editor, { op: 'deleteBlocks', target: 'selection' }),
+-        },
+-      ]
+-
+-      const openMenu = () => {
+-        if (hoverPos === null || !container) return
+-        menuPos = hoverPos
+-        menu.replaceChildren(
+-          ...MENU_ITEMS.map((item) => {
++      const openTurnIntoSubmenu = (anchorBtn: HTMLButtonElement) => {
++        cancelSubmenuTimer()
++        const page = containingBlock()
++        if (!page) return
++        submenu.replaceChildren(
++          ...TURN_INTO_ITEMS.map((item) => {
+             const btn = document.createElement('button')
+             btn.type = 'button'
+-            btn.className = `md-block-menu-item${item.danger ? ' danger' : ''}`
+-            btn.textContent = t(item.labelKey)
++            btn.className = 'md-block-menu-item'
++            btn.textContent = item.label
+             btn.addEventListener(
+               'click',
+-              item.labelKey === 'blockAddBelow' ? item.run : menuAction(item.run),
++              menuAction(
++                () => {
++                  if (item.kind === 'style') applyBlockStyle(editor, item.style)
++                  else toggleList(editor, item.list)
++                },
++                true,
++              ),
+             )
+             return btn
+           }),
+         )
++        submenu.style.display = 'block'
++        const menuLeft = parseFloat(menu.style.left) || 0
++        const menuTop = parseFloat(menu.style.top) || 0
++        const menuWidth = menu.offsetWidth || 168
++        const subWidth = submenu.offsetWidth || 160
++        const flipLeft = menuLeft + menuWidth + subWidth + 8 > page.clientWidth && menuLeft >= subWidth
++        submenu.style.left = `${flipLeft ? menuLeft - subWidth - 4 : menuLeft + menuWidth + 4}px`
++        submenu.style.top = `${menuTop + anchorBtn.offsetTop}px`
++      }
++
++      const scheduleHideSubmenu = () => {
++        cancelSubmenuTimer()
++        submenuTimer = window.setTimeout(() => {
++          submenuTimer = null
++          submenu.style.display = 'none'
++        }, 160)
++      }
++
++      const openMenu = () => {
++        if (hoverPos === null || !containingBlock()) return
++        menuPos = hoverPos
++        clearHighlight()
++        const dom = view.nodeDOM(menuPos)
++        if (dom instanceof HTMLElement) {
++          highlightedDom = dom
++          dom.classList.add('md-block-selected')
++        }
++
++        const makeItem = (label: string, onClick: () => void, extraClass = '') => {
++          const btn = document.createElement('button')
++          btn.type = 'button'
++          btn.className = `md-block-menu-item${extraClass ? ' ' + extraClass : ''}`
++          btn.textContent = label
++          btn.addEventListener('click', onClick)
++          btn.addEventListener('mouseenter', scheduleHideSubmenu)
++          return btn
++        }
++
++        const turnIntoBtn = document.createElement('button')
++        turnIntoBtn.type = 'button'
++        turnIntoBtn.className = 'md-block-menu-item md-block-menu-subtrigger'
++        turnIntoBtn.innerHTML = '<span>전환</span><span aria-hidden="true">▸</span>'
++        turnIntoBtn.addEventListener('mouseenter', () => openTurnIntoSubmenu(turnIntoBtn))
++        turnIntoBtn.addEventListener('click', () => openTurnIntoSubmenu(turnIntoBtn))
++
++        menu.replaceChildren(
++          makeItem(t('blockAddBelow'), () => insertBlockFromPlus(false)),
++          turnIntoBtn,
++          makeItem(
++            t('blockDuplicate'),
++            menuAction(() => void uiOp(editor, { op: 'duplicateBlocks', target: 'selection' })),
++          ),
++          makeItem(
++            t('blockMoveUp'),
++            menuAction(() => void moveSelectedBlocks(editor, -1)),
++          ),
++          makeItem(
++            t('blockMoveDown'),
++            menuAction(() => void moveSelectedBlocks(editor, 1)),
++          ),
++          makeItem(
++            '블록 링크 복사',
++            menuAction(() => editor.commands.copyBlockLink(), true),
++          ),
++          makeItem(
++            t('blockDelete'),
++            menuAction(() => void uiOp(editor, { op: 'deleteBlocks', target: 'selection' })),
++            'danger',
++          ),
++        )
+         menu.style.display = 'block'
+         menu.style.top = `${parseFloat(handle.style.top) + 26}px`
+         menu.style.left = handle.style.left
+-        // presses inside the menu or the gutter are the popover's own; anything
+-        // else closes it. Hiding the gutter too matches the old outside-press
+-        // behavior — the editor's mousemove re-syncs it on the next hover.
+         offDismiss ??= installPopoverDismiss(
+           () => {
+             hideMenu()
+             hideHandle()
+           },
+-          { inside: () => [menu, handle] },
++          { inside: () => [menu, submenu, handle] },
+         )
+       }
+ 
+       const onGripClick = () => {
++        if (suppressNextClick) return
+         if (menu.style.display === 'block') hideMenu()
+         else openMenu()
+       }
+ 
+       const onScrollOrLeave = () => {
++        if (isDragging) return
+         hideHandle()
+         hideMenu()
+       }
+ 
+-      // The gutter sits 52px left of the block with a page-background gap in
+-      // between, so reaching it always raises mouseleave on the editor first.
+-      // Hide on a grace period instead of instantly; entering the gutter (or
+-      // coming back into the editor) cancels the pending hide.
+-      let hideTimer: number | null = null
+-      const cancelHide = () => {
+-        if (hideTimer !== null) window.clearTimeout(hideTimer)
+-        hideTimer = null
+-      }
+-      const scheduleHide = () => {
+-        cancelHide()
+-        hideTimer = window.setTimeout(() => {
+-          hideTimer = null
+-          if (menu.style.display !== 'block') hideHandle()
+-        }, 250)
++      const onHandleMouseMove = (event: MouseEvent) => event.stopPropagation()
++      const onEditorOrHandleLeave = (event: MouseEvent) => {
++        if (boundPage && event.relatedTarget instanceof Node && boundPage.contains(event.relatedTarget))
++          return
++        scheduleHide()
+       }
++      const onGripDragStart = (event: DragEvent) => event.preventDefault()
+ 
+-      const onHandleMouseMove = (event: MouseEvent) => event.stopPropagation()
++      submenu.addEventListener('mouseenter', cancelSubmenuTimer)
++      submenu.addEventListener('mouseleave', scheduleHideSubmenu)
+       view.dom.addEventListener('mousemove', onMouseMove)
+       view.dom.addEventListener('mouseenter', cancelHide)
+-      view.dom.addEventListener('mouseleave', scheduleHide)
++      view.dom.addEventListener('mouseleave', onEditorOrHandleLeave)
+       handle.addEventListener('mousemove', onHandleMouseMove)
+       handle.addEventListener('mouseenter', cancelHide)
+-      handle.addEventListener('mouseleave', scheduleHide)
+-      grip.addEventListener('dragstart', onDragStart)
++      handle.addEventListener('mouseleave', onEditorOrHandleLeave)
++      grip.addEventListener('mousedown', onButtonMouseDown)
++      plus.addEventListener('mousedown', onButtonMouseDown)
++      grip.addEventListener('pointerdown', onGripPointerDown)
++      grip.addEventListener('dragstart', onGripDragStart)
+       grip.addEventListener('click', onGripClick)
+       plus.addEventListener('click', onPlusClick)
+       document.addEventListener('scroll', onScrollOrLeave, true)
+ 
+       return {
+         update(_view, prevState) {
+-          // any doc change invalidates the menu's captured position
+-          if (!prevState.doc.eq(view.state.doc)) hideMenu()
++          if (!prevState.doc.eq(view.state.doc)) {
++            hideMenu()
++            lineHeightPos = -1
++          }
+         },
+         destroy() {
++          endDrag(false)
+           cancelHide()
+-          hideMenu() // also tears down the popover-dismiss listeners
++          hideMenu()
++          submenu.removeEventListener('mouseenter', cancelSubmenuTimer)
++          submenu.removeEventListener('mouseleave', scheduleHideSubmenu)
+           view.dom.removeEventListener('mousemove', onMouseMove)
+           view.dom.removeEventListener('mouseenter', cancelHide)
+-          view.dom.removeEventListener('mouseleave', scheduleHide)
++          view.dom.removeEventListener('mouseleave', onEditorOrHandleLeave)
++          if (boundPage) {
++            boundPage.removeEventListener('mousemove', onPageMouseMove)
++            boundPage.removeEventListener('mouseleave', scheduleHide)
++            boundPage.removeEventListener('mouseenter', cancelHide)
++          }
+           handle.removeEventListener('mousemove', onHandleMouseMove)
+           handle.removeEventListener('mouseenter', cancelHide)
+-          handle.removeEventListener('mouseleave', scheduleHide)
+-          grip.removeEventListener('dragstart', onDragStart)
++          handle.removeEventListener('mouseleave', onEditorOrHandleLeave)
++          grip.removeEventListener('mousedown', onButtonMouseDown)
++          plus.removeEventListener('mousedown', onButtonMouseDown)
++          grip.removeEventListener('pointerdown', onGripPointerDown)
++          grip.removeEventListener('dragstart', onGripDragStart)
+           grip.removeEventListener('click', onGripClick)
+           plus.removeEventListener('click', onPlusClick)
+           document.removeEventListener('scroll', onScrollOrLeave, true)
+           handle.remove()
+           menu.remove()
++          submenu.remove()
++          dropLine.remove()
++          ghost.remove()
+           if (containing && containingChanged) containing.style.position = containingWas
+         },
+       }
 diff --git a/apps/markdown/src/renderer/index.html b/apps/markdown/src/renderer/index.html
 index f54d379..9c80137 100644
 --- a/apps/markdown/src/renderer/index.html
@@ -483,7 +1597,7 @@ index f54d379..9c80137 100644
    <body>
      <div id="root"></div>
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..07b7da4 100644
+index 3226442..6083088 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -632,6 +632,24 @@ html.markdown-graph-open .ribbon-tabs {
@@ -511,6 +1625,80 @@ index 3226442..07b7da4 100644
  /* the toolbar row below the QAT row (old single-row ribbon) */
  .ribbon-body {
    display: flex;
+@@ -2842,6 +2860,73 @@ html.markdown-graph-open .ribbon-tabs {
+   display: flex;
+   align-items: center;
+   gap: 0;
++  padding-right: 14px;
++}
++
++.md-dragging-block {
++  opacity: 0.4;
++}
++
++.md-block-selected {
++  background: var(--accent-soft);
++  border-radius: 5px;
++  box-shadow: 0 0 0 3px var(--accent-soft);
++}
++
++.md-block-menu-subtrigger {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++}
++
++.md-block-submenu {
++  z-index: 32;
++  min-width: 158px;
++}
++
++.md-drag-ghost {
++  position: fixed;
++  z-index: 9999;
++  pointer-events: none;
++  max-width: 280px;
++  padding: 5px 10px;
++  border-radius: 7px;
++  background: var(--surface, #ffffff);
++  color: var(--text, #222222);
++  border: 1px solid var(--border-strong, #d0d5dd);
++  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
++  font-size: 13px;
++  opacity: 0.92;
++  white-space: nowrap;
++  overflow: hidden;
++  text-overflow: ellipsis;
++}
++
++body.md-is-dragging,
++body.md-is-dragging * {
++  cursor: grabbing !important;
++  user-select: none !important;
++}
++
++.md-drop-indicator {
++  position: absolute;
++  z-index: 35;
++  height: 3px;
++  border-radius: 2px;
++  background: var(--accent);
++  pointer-events: none;
++}
++
++.md-drop-indicator::before {
++  content: '';
++  position: absolute;
++  left: -4px;
++  top: -3px;
++  width: 9px;
++  height: 9px;
++  border-radius: 50%;
++  background: var(--accent);
+ }
+ 
+ .md-gutter-btn {
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..d00dcb0 100644
 --- a/apps/markdown/src/shared/ipc.ts
@@ -531,6 +1719,129 @@ index 672ab54..d00dcb0 100644
    onThemeChanged(handler: (theme: UiTheme) => void): () => void
    getDocumentTheme(): Promise<DocTheme>
    onDocumentThemeChanged(handler: (theme: DocTheme) => void): () => void
+diff --git a/apps/markdown/tests/block-gutter.test.ts b/apps/markdown/tests/block-gutter.test.ts
+index 113ee12..1f7dbed 100644
+--- a/apps/markdown/tests/block-gutter.test.ts
++++ b/apps/markdown/tests/block-gutter.test.ts
+@@ -130,7 +130,8 @@ describe('block gutter placement', () => {
+     const menu = page.querySelector<HTMLElement>('.md-block-menu')!
+     expect(menu.style.display).toBe('block')
+     const rows = [...menu.querySelectorAll('button')].map((b) => b.textContent)
+-    expect(rows.length).toBe(5)
++    expect(rows.length).toBe(7)
++    expect(rows.some((r) => r?.includes('전환'))).toBe(true)
+ 
+     // "+" from the menu inserts another item of the same list, then types "/"
+     const handle = page.querySelector<HTMLElement>('.md-block-gutter')!
+@@ -151,4 +152,108 @@ describe('block gutter placement', () => {
+ 
+     wrapper.remove()
+   })
++
++  it('reorders top-level blocks and list items atomically via moveBlockToTarget', async () => {
++    const { Editor } = await import('@tiptap/core')
++    const { buildExtensions } = await import('../src/renderer/editor/extensions')
++    const { moveBlockToTarget } = await import('../src/renderer/editor/blockDragHandle')
++
++    const el = document.createElement('div')
++    document.body.appendChild(el)
++    const editor = new Editor({
++      element: el,
++      extensions: buildExtensions({
++        slashController: { onOpen() {}, onUpdate() {}, onKeyDown: () => false, onClose() {} },
++        slashItems: () => [],
++      }),
++      content: '',
++    })
++    editors.push(editor)
++
++    editor.commands.setContent('# First\n\nSecond\n\nThird', { contentType: 'markdown' })
++    const topPositions: Array<{ pos: number; end: number }> = []
++    let off = 0
++    for (let i = 0; i < editor.state.doc.childCount; i++) {
++      const child = editor.state.doc.child(i)
++      topPositions.push({ pos: off, end: off + child.nodeSize })
++      off += child.nodeSize
++    }
++    const dummyRect = rect(0, 0, 100, 20)
++    // Move first block (# First) after third block (Third)
++    const moved = moveBlockToTarget(editor.view, topPositions[0]!.pos, {
++      target: {
++        pos: topPositions[2]!.pos,
++        end: topPositions[2]!.end,
++        isListItem: false,
++        listPos: null,
++        depth: 0,
++        dom: el,
++        rect: dummyRect,
++      },
++      placement: 'after',
++      insertPos: topPositions[2]!.end,
++    })
++    expect(moved).toBe(true)
++    const texts: string[] = []
++    for (let i = 0; i < editor.state.doc.childCount; i++) {
++      const t = editor.state.doc.child(i).textContent
++      if (t) texts.push(t)
++    }
++    expect(texts).toEqual(['Second', 'Third', 'First'])
++
++    // Reorder list items within the same list
++    editor.commands.setContent('- alpha\n- beta\n- gamma', { contentType: 'markdown' })
++    const listPos = 0
++    const list = editor.state.doc.child(0)
++    const itemBounds: Array<{ pos: number; end: number }> = []
++    let itemOff = 1
++    for (let i = 0; i < list.childCount; i++) {
++      const item = list.child(i)
++      itemBounds.push({ pos: itemOff, end: itemOff + item.nodeSize })
++      itemOff += item.nodeSize
++    }
++    // Move third item (gamma) before first item (alpha)
++    const movedItem = moveBlockToTarget(editor.view, itemBounds[2]!.pos, {
++      target: {
++        pos: itemBounds[0]!.pos,
++        end: itemBounds[0]!.end,
++        isListItem: true,
++        listPos,
++        depth: 1,
++        dom: el,
++        rect: dummyRect,
++      },
++      placement: 'before',
++      insertPos: itemBounds[0]!.pos,
++    })
++    expect(movedItem).toBe(true)
++    const listTexts: string[] = []
++    editor.state.doc.child(0).forEach((item) => listTexts.push(item.textContent))
++    expect(listTexts).toEqual(['gamma', 'alpha', 'beta'])
++
++    // Nest second item (alpha) as a child of first item (gamma)
++    const afterList = editor.state.doc.child(0)
++    const firstPos = 1
++    const firstEnd = 1 + afterList.child(0).nodeSize
++    const secondPos = firstEnd
++    const nested = moveBlockToTarget(editor.view, secondPos, {
++      target: {
++        pos: firstPos,
++        end: firstEnd,
++        isListItem: true,
++        listPos: 0,
++        depth: 1,
++        dom: el,
++        rect: dummyRect,
++      },
++      placement: 'nest',
++      insertPos: firstEnd,
++    })
++    expect(nested).toBe(true)
++    expect(editor.state.doc.child(0).childCount).toBe(2)
++    expect(editor.state.doc.child(0).child(0).lastChild?.type.name).toBe('bulletList')
++    expect(editor.state.doc.child(0).child(0).lastChild?.textContent).toBe('alpha')
++
++    el.remove()
++  })
+ })
 diff --git a/apps/shell/mango.config.ts b/apps/shell/mango.config.ts
 new file mode 100644
 index 0000000..9d42730
