@@ -1047,14 +1047,14 @@ index 8816996..862786a 100644
          ))
        )}
 diff --git a/apps/markdown/src/renderer/editor/blockDragHandle.ts b/apps/markdown/src/renderer/editor/blockDragHandle.ts
-index 65ca4d7..852ed98 100644
+index 65ca4d7..664f4d3 100644
 --- a/apps/markdown/src/renderer/editor/blockDragHandle.ts
 +++ b/apps/markdown/src/renderer/editor/blockDragHandle.ts
 @@ -1,18 +1,21 @@
 +// Modified for MangoMD: Notion-style block gutter (+/⋮⋮), Turn-into flyout, nested list & block drag-and-drop.
  import { Extension } from '@tiptap/core'
  import type { Editor } from '@tiptap/core'
-+import type { Node as PmNode } from '@tiptap/pm/model'
++import { Fragment, type Node as PmNode } from '@tiptap/pm/model'
  import { NodeSelection, Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
  import type { EditorView } from '@tiptap/pm/view'
  import { installPopoverDismiss } from '@genoffice/ui'
@@ -1078,7 +1078,7 @@ index 65ca4d7..852ed98 100644
   */
  export const BlockDragHandle = Extension.create({
    name: 'blockDragHandle',
-@@ -23,20 +26,318 @@ export const BlockDragHandle = Extension.create({
+@@ -23,20 +26,339 @@ export const BlockDragHandle = Extension.create({
  })
  
  const LIST_ITEM_NODES = new Set(['listItem', 'taskItem'])
@@ -1225,7 +1225,8 @@ index 65ca4d7..852ed98 100644
 +        if (!LIST_CONTAINER_NODES.has(topNode.type.name)) return $pos.before(1)
 +      }
 +    }
-+  }
+   }
+-  return $pos.before(1)
 +
 +  // 3. Vertical bounding-box hit-testing: prefer the deepest (innermost) block whose
 +  //    own first-line rect or full rect contains coords.top.
@@ -1256,19 +1257,6 @@ index 65ca4d7..852ed98 100644
 +    }
 +  }
 +  return matched ? matched.pos : closest ? closest.pos : null
-+}
-+
-+/** Adapt a listItem/taskItem node to match a target list container's expected item type. */
-+function adaptListItem(view: EditorView, item: PmNode, targetListTypeName: string): PmNode {
-+  const wantTask = targetListTypeName === 'taskList'
-+  if (wantTask && item.type.name !== 'taskItem' && view.state.schema.nodes.taskItem) {
-+    return view.state.schema.nodes.taskItem.create({ checked: false }, item.content)
-+  }
-+  if (!wantTask && item.type.name !== 'listItem' && view.state.schema.nodes.listItem) {
-+    return view.state.schema.nodes.listItem.create(null, item.content)
-   }
--  return $pos.before(1)
-+  return item
 +}
 +
 +/** Find the enclosing list range to delete when removing the last item of a list. */
@@ -1314,7 +1302,7 @@ index 65ca4d7..852ed98 100644
 +
 +  let tr = view.state.tr
 +
-+  // Case 1: Nest a list item inside a target list item as a child item
++  // Case 1: Nest a list item inside a target list item, preserving the dragged item's own list type
 +  if (sourceIsListItem && drop.placement === 'nest' && drop.target.isListItem && sourceListNode) {
 +    const del = deleteRangeForListItem(doc, sourcePos, sourceEnd)
 +    if (drop.target.pos >= del.from && drop.target.pos < del.to) return false
@@ -1324,17 +1312,12 @@ index 65ca4d7..852ed98 100644
 +    if (!targetNode || !LIST_ITEM_NODES.has(targetNode.type.name)) return false
 +
 +    const lastChild = targetNode.lastChild
-+    if (lastChild && LIST_CONTAINER_NODES.has(lastChild.type.name)) {
-+      const adapted = adaptListItem(view, sourceNode, lastChild.type.name)
++    if (lastChild && lastChild.type === sourceListNode.type) {
 +      const insertAt = mappedTargetPos + targetNode.nodeSize - 2
-+      tr = tr.insert(insertAt, adapted)
++      tr = tr.insert(insertAt, sourceNode)
 +      tr = tr.setSelection(TextSelection.near(tr.doc.resolve(insertAt + 1)))
 +    } else {
-+      const targetListNode =
-+        drop.target.listPos !== null ? doc.nodeAt(drop.target.listPos) : sourceListNode
-+      const listType = targetListNode?.type ?? sourceListNode.type
-+      const adapted = adaptListItem(view, sourceNode, listType.name)
-+      const nestedList = listType.create(null, adapted)
++      const nestedList = sourceListNode.type.create(sourceListNode.attrs, sourceNode)
 +      const insertAt = mappedTargetPos + targetNode.nodeSize - 1
 +      tr = tr.insert(insertAt, nestedList)
 +      tr = tr.setSelection(TextSelection.near(tr.doc.resolve(insertAt + 2)))
@@ -1346,31 +1329,69 @@ index 65ca4d7..852ed98 100644
 +  const insertPos = drop.insertPos
 +  if (insertPos >= sourcePos && insertPos <= sourceEnd) return false
 +
-+  // Case 2: Reorder list item within the same list or across different lists
-+  if (sourceIsListItem && drop.target.isListItem && drop.target.listPos !== null) {
++  // Case 2: Reorder list item within the same list or across different lists (preserving own list type)
++  if (sourceIsListItem && drop.target.isListItem && drop.target.listPos !== null && sourceListNode) {
 +    const targetListNode = doc.nodeAt(drop.target.listPos)
 +    if (!targetListNode) return false
-+    const adapted = adaptListItem(view, sourceNode, targetListNode.type.name)
 +    const sameList = sourceListPos === drop.target.listPos
 +    if (sameList) {
 +      if (insertPos < sourcePos) {
 +        tr = tr.delete(sourcePos, sourceEnd)
-+        tr = tr.insert(insertPos, adapted)
++        tr = tr.insert(insertPos, sourceNode)
 +        tr = tr.setSelection(TextSelection.near(tr.doc.resolve(insertPos + 1)))
 +      } else {
 +        const mapped = insertPos - sourceNode.nodeSize
 +        tr = tr.delete(sourcePos, sourceEnd)
-+        tr = tr.insert(mapped, adapted)
++        tr = tr.insert(mapped, sourceNode)
 +        tr = tr.setSelection(TextSelection.near(tr.doc.resolve(mapped + 1)))
 +      }
-+    } else {
++      view.dispatch(tr.scrollIntoView())
++      return true
++    }
++
++    if (sourceListNode.type === targetListNode.type) {
 +      const del = deleteRangeForListItem(doc, sourcePos, sourceEnd)
 +      if (insertPos >= del.from && insertPos <= del.to) return false
 +      tr = tr.delete(del.from, del.to)
 +      const mappedInsert = tr.mapping.map(insertPos)
-+      tr = tr.insert(mappedInsert, adapted)
++      tr = tr.insert(mappedInsert, sourceNode)
 +      tr = tr.setSelection(TextSelection.near(tr.doc.resolve(mappedInsert + 1)))
++      view.dispatch(tr.scrollIntoView())
++      return true
 +    }
++
++    // Different list types (e.g. taskItem moved into orderedList): split target list to preserve source's own type
++    const del = deleteRangeForListItem(doc, sourcePos, sourceEnd)
++    if (insertPos >= del.from && insertPos <= del.to) return false
++    tr = tr.delete(del.from, del.to)
++    const mappedListPos = tr.mapping.map(drop.target.listPos)
++    const mappedInsert = tr.mapping.map(insertPos)
++    const liveList = tr.doc.nodeAt(mappedListPos)
++    if (!liveList || !LIST_CONTAINER_NODES.has(liveList.type.name)) return false
++
++    const wrapped = sourceListNode.type.create(sourceListNode.attrs, sourceNode)
++    const beforeItems: PmNode[] = []
++    const afterItems: PmNode[] = []
++    let cursor = mappedListPos + 1
++    for (let i = 0; i < liveList.childCount; i++) {
++      const child = liveList.child(i)
++      if (cursor < mappedInsert) beforeItems.push(child)
++      else afterItems.push(child)
++      cursor += child.nodeSize
++    }
++    const replacement: PmNode[] = []
++    let focusOffset = mappedListPos
++    if (beforeItems.length > 0) {
++      const beforeList = liveList.type.create(liveList.attrs, Fragment.from(beforeItems))
++      replacement.push(beforeList)
++      focusOffset += beforeList.nodeSize
++    }
++    replacement.push(wrapped)
++    if (afterItems.length > 0) {
++      replacement.push(liveList.type.create(liveList.attrs, Fragment.from(afterItems)))
++    }
++    tr = tr.replaceWith(mappedListPos, mappedListPos + liveList.nodeSize, Fragment.from(replacement))
++    tr = tr.setSelection(TextSelection.near(tr.doc.resolve(focusOffset + 2)))
 +    view.dispatch(tr.scrollIntoView())
 +    return true
 +  }
@@ -1407,7 +1428,7 @@ index 65ca4d7..852ed98 100644
  }
  
  const GRIP_SVG =
-@@ -50,17 +351,53 @@ const PLUS_SVG =
+@@ -50,17 +372,53 @@ const PLUS_SVG =
    '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" ' +
    'stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>'
  
@@ -1465,7 +1486,7 @@ index 65ca4d7..852ed98 100644
  }
  
  function dragHandlePlugin(editor: Editor): Plugin {
-@@ -78,15 +415,15 @@ function dragHandlePlugin(editor: Editor): Plugin {
+@@ -78,15 +436,15 @@ function dragHandlePlugin(editor: Editor): Plugin {
        plus.type = 'button'
        plus.className = 'md-gutter-btn md-gutter-plus'
        plus.innerHTML = PLUS_SVG
@@ -1484,7 +1505,7 @@ index 65ca4d7..852ed98 100644
        grip.setAttribute('aria-label', t('blockGripHint'))
  
        handle.append(plus, grip)
-@@ -95,98 +432,165 @@ function dragHandlePlugin(editor: Editor): Plugin {
+@@ -95,98 +453,165 @@ function dragHandlePlugin(editor: Editor): Plugin {
        menu.className = 'md-block-menu'
        menu.style.display = 'none'
  
@@ -1699,7 +1720,7 @@ index 65ca4d7..852ed98 100644
        const selectHovered = (): NodeSelection | null => {
          const pos = menuPos ?? hoverPos
          if (pos === null || pos >= view.state.doc.content.size) return null
-@@ -198,28 +602,342 @@ function dragHandlePlugin(editor: Editor): Plugin {
+@@ -198,28 +623,351 @@ function dragHandlePlugin(editor: Editor): Plugin {
          }
        }
  
@@ -1723,7 +1744,7 @@ index 65ca4d7..852ed98 100644
 +      const primaryRectOf = (b: BlockTarget): DOMRect => {
 +        if (!b.isListItem) return b.rect
 +        const own = Array.from(b.dom.children).find(
-+          (el) => el.tagName !== 'UL' && el.tagName !== 'OL',
++          (el) => el.tagName !== 'UL' && el.tagName !== 'OL' && el.tagName !== 'LABEL',
 +        ) as HTMLElement | undefined
 +        const r = own?.getBoundingClientRect()
 +        return r && r.height > 0 ? r : b.rect
@@ -1847,13 +1868,22 @@ index 65ca4d7..852ed98 100644
 +          return
 +        }
 +        const pageRect = page.getBoundingClientRect()
++        const editorRect = view.dom.getBoundingClientRect()
 +        const scale = page.offsetWidth ? pageRect.width / page.offsetWidth : 1
 +        const r = drop.target.ownRect ?? drop.target.rect
 +        const edgeY = drop.placement === 'before' ? r.top : r.bottom
-+        const indent = drop.placement === 'nest' ? 24 : 0
++        const nestIndent = drop.placement === 'nest' ? 24 : 0
++        const baseLeft =
++          editorRect.width > 0
++            ? drop.target.isListItem
++              ? Math.max(editorRect.left, drop.target.rect.left)
++              : editorRect.left
++            : drop.target.rect.left
++        const fullRight = editorRect.width > 0 ? editorRect.right : drop.target.rect.right
 +        const topPx = (edgeY - pageRect.top) / scale + page.scrollTop - 1.5
-+        const leftPx = Math.max(0, (r.left - pageRect.left) / scale + indent)
-+        const widthPx = Math.max(40, r.width / scale - indent)
++        const leftPx = Math.max(0, (baseLeft - pageRect.left) / scale + nestIndent)
++        const rightPx = Math.max(leftPx + 80, (fullRight - pageRect.left) / scale)
++        const widthPx = Math.max(80, rightPx - leftPx)
 +        dropLine.style.display = 'block'
 +        dropLine.style.transform = `translate3d(${leftPx}px, ${topPx}px, 0)`
 +        dropLine.style.width = `${widthPx}px`
@@ -2060,7 +2090,7 @@ index 65ca4d7..852ed98 100644
          const block =
            node && LIST_ITEM_NODES.has(node.type.name)
              ? node.type.create(
-@@ -227,131 +945,232 @@ function dragHandlePlugin(editor: Editor): Plugin {
+@@ -227,131 +975,232 @@ function dragHandlePlugin(editor: Editor): Plugin {
                  editor.schema.nodes.paragraph!.create(),
                )
              : editor.schema.nodes.paragraph!.create()
@@ -2812,6 +2842,140 @@ index 0000000..d804721
 +
 +  return card
 +}
+diff --git a/apps/markdown/src/renderer/editor/localImage.ts b/apps/markdown/src/renderer/editor/localImage.ts
+index 04cecd6..8b33b7b 100644
+--- a/apps/markdown/src/renderer/editor/localImage.ts
++++ b/apps/markdown/src/renderer/editor/localImage.ts
+@@ -206,6 +206,129 @@ export const LocalImage = Image.extend({
+     return title ? `[${image}](${href} "${title}")` : `[${image}](${href})`
+   },
+ 
++  addNodeView() {
++    return ({ node, view, getPos }) => {
++      let currentNode = node
++      const wrap = document.createElement('span')
++      wrap.className = 'wiki-embed-img-wrap md-local-img-wrap'
++
++      const img = document.createElement('img')
++      img.className = 'wiki-embed-img'
++      const syncImg = (n: typeof node) => {
++        const rawSrc = String(n.attrs.src ?? '')
++        img.src = resolveImageSrc(rawSrc)
++        img.alt = String(n.attrs.alt ?? '')
++        if (n.attrs.title) img.title = String(n.attrs.title)
++        else img.removeAttribute('title')
++        if (n.attrs.width != null) {
++          img.style.width = `${n.attrs.width}px`
++          img.style.maxWidth = '100%'
++        } else {
++          img.style.width = ''
++          img.style.maxWidth = ''
++        }
++        if (n.attrs.height != null) img.style.height = `${n.attrs.height}px`
++        else img.style.height = ''
++      }
++      syncImg(currentNode)
++
++      img.addEventListener('dblclick', (e) => {
++        e.preventDefault()
++        e.stopPropagation()
++        if (img.currentSrc) {
++          window.dispatchEvent(new CustomEvent(VIEW_IMAGE_EVENT, { detail: { src: img.currentSrc } }))
++        }
++      })
++
++      const bar = document.createElement('span')
++      bar.className = 'wiki-embed-img-bar'
++      bar.setAttribute('contenteditable', 'false')
++
++      const linkBtn = document.createElement('button')
++      linkBtn.type = 'button'
++      linkBtn.className = 'wiki-embed-open'
++      linkBtn.textContent = '링크로 보기'
++      const syncBarVisibility = (n: typeof node) => {
++        const rawSrc = String(n.attrs.src ?? '').replace(/\\/g, '/')
++        const isLocalAsset =
++          rawSrc.startsWith('assets/') || rawSrc.startsWith('./assets/')
++        bar.style.display = isLocalAsset ? '' : 'none'
++      }
++      syncBarVisibility(currentNode)
++
++      linkBtn.addEventListener('click', (e) => {
++        e.preventDefault()
++        e.stopPropagation()
++        const pos = typeof getPos === 'function' ? getPos() : undefined
++        if (typeof pos !== 'number') return
++        const rawSrc = String(currentNode.attrs.src ?? '').replace(/\\/g, '/').replace(/^\.\//, '')
++        const embedType = view.state.schema.nodes.wikiEmbed
++        if (!embedType || !rawSrc) return
++        const embedNode = embedType.create({ raw: `![[${rawSrc}|card]]` })
++        view.dispatch(view.state.tr.replaceWith(pos, pos + currentNode.nodeSize, embedNode))
++      })
++      bar.append(linkBtn)
++
++      const resizer = document.createElement('span')
++      resizer.className = 'wiki-embed-img-resizer'
++      resizer.setAttribute('contenteditable', 'false')
++      resizer.title = '드래그하여 이미지 크기 조절'
++      resizer.addEventListener('pointerdown', (e) => {
++        if (e.button !== 0 || !view.editable) return
++        e.preventDefault()
++        e.stopPropagation()
++        const startX = e.clientX
++        const startW = img.getBoundingClientRect().width || Number(currentNode.attrs.width) || 320
++        let currentW = Math.round(startW)
++        document.body.classList.add('md-is-resizing-h')
++
++        const onMove = (ev: PointerEvent) => {
++          ev.preventDefault()
++          currentW = Math.max(80, Math.min(960, Math.round(startW + (ev.clientX - startX))))
++          img.style.width = `${currentW}px`
++          img.style.maxWidth = '100%'
++          img.style.height = 'auto'
++        }
++        const onUp = () => {
++          window.removeEventListener('pointermove', onMove, true)
++          window.removeEventListener('pointerup', onUp, true)
++          window.removeEventListener('pointercancel', onUp, true)
++          document.body.classList.remove('md-is-resizing-h')
++          const pos = typeof getPos === 'function' ? getPos() : undefined
++          if (typeof pos === 'number' && Math.abs(currentW - Math.round(startW)) >= 4) {
++            view.dispatch(
++              view.state.tr.setNodeMarkup(pos, undefined, {
++                ...currentNode.attrs,
++                width: currentW,
++                height: null,
++              }),
++            )
++          }
++        }
++        window.addEventListener('pointermove', onMove, true)
++        window.addEventListener('pointerup', onUp, true)
++        window.addEventListener('pointercancel', onUp, true)
++      })
++
++      wrap.append(img, bar, resizer)
++
++      return {
++        dom: wrap,
++        update(updatedNode) {
++          if (updatedNode.type !== currentNode.type) return false
++          currentNode = updatedNode
++          syncImg(updatedNode)
++          syncBarVisibility(updatedNode)
++          return true
++        },
++        stopEvent(event) {
++          const target = event.target as Node | null
++          return Boolean(target && (bar.contains(target) || resizer.contains(target)))
++        },
++      }
++    }
++  },
++
+   addProseMirrorPlugins() {
+     const editor = this.editor
+     return [
 diff --git a/apps/markdown/src/renderer/editor/slashCommand.ts b/apps/markdown/src/renderer/editor/slashCommand.ts
 index 2f131e6..3d979e4 100644
 --- a/apps/markdown/src/renderer/editor/slashCommand.ts
@@ -3606,7 +3770,7 @@ index 0000000..c5aa795
 +  })
 +})
 diff --git a/apps/markdown/tests/block-gutter.test.ts b/apps/markdown/tests/block-gutter.test.ts
-index 113ee12..3ef7654 100644
+index 113ee12..b891b2a 100644
 --- a/apps/markdown/tests/block-gutter.test.ts
 +++ b/apps/markdown/tests/block-gutter.test.ts
 @@ -130,7 +130,10 @@ describe('block gutter placement', () => {
@@ -3621,7 +3785,7 @@ index 113ee12..3ef7654 100644
  
      // "+" from the menu inserts another item of the same list, then types "/"
      const handle = page.querySelector<HTMLElement>('.md-block-gutter')!
-@@ -151,4 +154,108 @@ describe('block gutter placement', () => {
+@@ -151,4 +154,136 @@ describe('block gutter placement', () => {
  
      wrapper.remove()
    })
@@ -3726,6 +3890,34 @@ index 113ee12..3ef7654 100644
 +    expect(editor.state.doc.child(0).childCount).toBe(2)
 +    expect(editor.state.doc.child(0).child(0).lastChild?.type.name).toBe('bulletList')
 +    expect(editor.state.doc.child(0).child(0).lastChild?.textContent).toBe('alpha')
++
++    // Cross-type move: moving a taskItem between orderedList items preserves taskList type
++    editor.commands.setContent('1. one\n2. two\n\n- [x] done', { contentType: 'markdown' })
++    const orderedPos = 0
++    const ordered = editor.state.doc.child(0)
++    const orderedFirstEnd = 1 + ordered.child(0).nodeSize
++    const orderedSecondPos = orderedFirstEnd
++    const orderedSecondEnd = orderedSecondPos + ordered.child(1).nodeSize
++    const taskListPos = ordered.nodeSize
++    const taskItemPos = taskListPos + 1
++    const crossMoved = moveBlockToTarget(editor.view, taskItemPos, {
++      target: {
++        pos: orderedSecondPos,
++        end: orderedSecondEnd,
++        isListItem: true,
++        listPos: orderedPos,
++        depth: 1,
++        dom: el,
++        rect: dummyRect,
++      },
++      placement: 'before',
++      insertPos: orderedSecondPos,
++    })
++    expect(crossMoved).toBe(true)
++    expect(editor.state.doc.child(0).type.name).toBe('orderedList')
++    expect(editor.state.doc.child(1).type.name).toBe('taskList')
++    expect(editor.state.doc.child(1).child(0).attrs.checked).toBe(true)
++    expect(editor.state.doc.child(2).type.name).toBe('orderedList')
 +
 +    el.remove()
 +  })
