@@ -4441,10 +4441,10 @@ index 0000000..a0acc49
 +})
 diff --git a/apps/markdown/src/renderer/editor/pageView.ts b/apps/markdown/src/renderer/editor/pageView.ts
 new file mode 100644
-index 0000000..9893cab
+index 0000000..ad8b529
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/pageView.ts
-@@ -0,0 +1,547 @@
+@@ -0,0 +1,573 @@
 +import { Extension } from '@tiptap/core'
 +import { Plugin, PluginKey } from '@tiptap/pm/state'
 +import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
@@ -4691,10 +4691,18 @@ index 0000000..9893cab
 +    }
 +  }
 +
-+  view.state.doc.forEach((node, offset) => {
-+    const pos = offset
++  /**
++   * Recursively walk block/list/listItem nodes so nested sub-lists (e.g. an
++   * ordered item containing 6 bullet sub-items) paginate cleanly item-by-item
++   * instead of pushing the whole parent item to the next page.
++   */
++  const walkNode = (
++    node: ReturnType<EditorView['state']['doc']['child']>,
++    pos: number,
++    breakPosOverride?: number,
++    breakIndentOverride?: number,
++  ): void => {
 +    if (node.type.name === 'pageBreak') {
-+      // Manual page break finishes the current page right after this marker
 +      const dom = view.nodeDOM(pos)
 +      const h = dom instanceof HTMLElement ? measureBlockHeight(dom).height : 0
 +      const fillerPx = Math.max(0, Math.round(contentHeightPx - (usedPx + h)))
@@ -4713,9 +4721,6 @@ index 0000000..9893cab
 +      return
 +    }
 +
-+    // Treat each item inside a top-level bullet/ordered/task list as its own unit
-+    // so long lists flow naturally across pages item-by-item instead of pushing
-+    // the entire <ul>/<ol> to the next page and leaving huge blank gaps.
 +    if (LIST_NODE_NAMES.has(node.type.name) && node.childCount > 0) {
 +      const listDom = view.nodeDOM(pos)
 +      const listStyle = listDom instanceof HTMLElement ? window.getComputedStyle(listDom) : null
@@ -4733,21 +4738,42 @@ index 0000000..9893cab
 +
 +      node.forEach((itemNode, itemOffset, itemIndex) => {
 +        const itemPos = pos + 1 + itemOffset
-+        const itemDom = view.nodeDOM(itemPos)
-+        if (!(itemDom instanceof HTMLElement)) return
-+        // First item breaks BEFORE the list wrapper itself if needed; subsequent items break inside the list
-+        const breakPos = itemIndex === 0 ? pos : itemPos
-+        const breakIndent = itemIndex === 0 ? marginPx : Math.round(listLeft)
-+        placeUnit(breakPos, itemDom, breakIndent)
++        const bPos =
++          itemIndex === 0 ? (breakPosOverride ?? pos) : itemPos
++        const bIndent =
++          itemIndex === 0 ? (breakIndentOverride ?? marginPx) : Math.round(listLeft)
++        walkNode(itemNode, itemPos, bPos, bIndent)
 +      })
 +
 +      prevMarginBottom = Math.max(prevMarginBottom, listMarginBottom)
 +      return
 +    }
 +
++    if ((node.type.name === 'listItem' || node.type.name === 'taskItem') && node.childCount > 1) {
++      // A multi-child list item (e.g. a numbered item with nested bullet sub-lists or quotes):
++      // walk its children individually so the page breaks cleanly between sub-items.
++      const itemDom = view.nodeDOM(pos)
++      const itemLeft =
++        itemDom instanceof HTMLElement && docPageEl
++          ? offsetLeftWithin(itemDom, docPageEl)
++          : (breakIndentOverride ?? marginPx)
++
++      node.forEach((childNode, childOffset, childIndex) => {
++        const childPos = pos + 1 + childOffset
++        const bPos = childIndex === 0 ? (breakPosOverride ?? pos) : childPos
++        const bIndent = childIndex === 0 ? (breakIndentOverride ?? marginPx) : Math.round(itemLeft)
++        walkNode(childNode, childPos, bPos, bIndent)
++      })
++      return
++    }
++
 +    const dom = view.nodeDOM(pos)
 +    if (!(dom instanceof HTMLElement)) return
-+    placeUnit(pos, dom, marginPx)
++    placeUnit(breakPosOverride ?? pos, dom, breakIndentOverride ?? marginPx)
++  }
++
++  view.state.doc.forEach((node, offset) => {
++    walkNode(node, offset)
 +  })
 +
 +  const totalPages = Math.max(1, currentPage)
