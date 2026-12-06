@@ -4835,7 +4835,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..2bff2b7 100644
+index 3226442..fe7ec20 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -5192,7 +5192,7 @@ index 3226442..2bff2b7 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,323 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,327 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -5311,6 +5311,8 @@ index 3226442..2bff2b7 100644
 +  position: relative;
 +  display: inline-flex;
 +  align-items: center;
++  anchor-name: --md-pageview-anchor;
++  anchor-scope: --md-pageview-anchor;
 +}
 +
 +.md-pageview-trigger {
@@ -5326,9 +5328,11 @@ index 3226442..2bff2b7 100644
 +}
 +
 +.md-pageview-menu {
-+  position: absolute;
-+  top: calc(100% + 6px);
-+  right: 0;
++  position: fixed;
++  position-anchor: --md-pageview-anchor;
++  top: calc(anchor(bottom) + 6px);
++  right: anchor(right);
++  position-try-fallbacks: flip-inline;
 +  z-index: 80;
 +  width: 248px;
 +  padding: 12px;
