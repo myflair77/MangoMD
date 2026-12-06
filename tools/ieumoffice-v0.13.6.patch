@@ -2717,7 +2717,7 @@ index 0000000..858af50
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..9d50462 100644
+index 6a83202..c85aed1 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -3443,16 +3443,50 @@ index 6a83202..9d50462 100644
  }: Props) {
    const { t, lang } = useI18n()
    // Settings › Editors and AI: while AI is off the band has no AI entry at all
-@@ -401,6 +1043,8 @@ export function Ribbon({
+@@ -401,6 +1043,42 @@ export function Ribbon({
    })
    const [linkOpen, setLinkOpen] = useState(false)
    const [linkUrl, setLinkUrl] = useState('')
 +  const [ribbonTab, setRibbonTab] = useState<'home' | 'insert' | 'view'>('home')
++  const [peeking, setPeeking] = useState(false)
 +  const activeTab = sourceMode ? 'view' : ribbonTab
++
++  // Reset temporary peek whenever the ribbon is permanently expanded
++  useEffect(() => {
++    if (!collapse.collapsed && peeking) setPeeking(false)
++  }, [collapse.collapsed, peeking])
++
++  // Word/HWP behavior: clicking outside the ribbon or pressing Esc closes the temporary peek
++  useEffect(() => {
++    if (!peeking) return
++    const onMouseDown = (event: MouseEvent) => {
++      const target = event.target as HTMLElement | null
++      if (!target) return
++      if (collapse.rootRef.current?.contains(target)) return
++      // Keep peek open while interacting with fixed popovers anchored to the ribbon
++      if (
++        target.closest(
++          '.md-pageview-menu, .md-hl-menu, .md-color-menu, .md-bg-menu, .gs-dd-menu, .rb-link-pop, .md-theme-menu',
++        )
++      ) {
++        return
++      }
++      setPeeking(false)
++    }
++    const onKeyDown = (event: KeyboardEvent) => {
++      if (event.key === 'Escape') setPeeking(false)
++    }
++    window.addEventListener('mousedown', onMouseDown)
++    window.addEventListener('keydown', onKeyDown)
++    return () => {
++      window.removeEventListener('mousedown', onMouseDown)
++      window.removeEventListener('keydown', onKeyDown)
++    }
++  }, [peeking, collapse.rootRef])
    const linkInputRef = useRef<HTMLInputElement>(null)
    const linkAnchorRef = useRef<HTMLSpanElement>(null)
    const bodyRef = useRef<HTMLDivElement>(null)
-@@ -417,10 +1061,12 @@ export function Ribbon({
+@@ -417,10 +1095,12 @@ export function Ribbon({
          empty: e.isEmpty,
          bold: e.isActive('bold'),
          italic: e.isActive('italic'),
@@ -3465,7 +3499,7 @@ index 6a83202..9d50462 100644
          bullet: e.isActive('bulletList'),
          ordered: e.isActive('orderedList'),
          task: e.isActive('taskList'),
-@@ -444,9 +1090,9 @@ export function Ribbon({
+@@ -444,9 +1124,9 @@ export function Ribbon({
    useCloseOnEscape(moreOpen, () => setMoreOpen(false), moreRef)
  
    // editor-shaped commands stand down while the pane hides the selection;
@@ -3477,7 +3511,7 @@ index 6a83202..9d50462 100644
  
    const openLink = () => {
      if (!editor) return
-@@ -531,6 +1177,19 @@ export function Ribbon({
+@@ -531,6 +1211,19 @@ export function Ribbon({
        },
      )
    }
@@ -3497,11 +3531,16 @@ index 6a83202..9d50462 100644
    viewTools.push({
      key: 'theme',
      node: (
-@@ -645,8 +1304,10 @@ export function Ribbon({
+@@ -644,9 +1337,14 @@ export function Ribbon({
+   }, [foldedCount])
  
    return (
-     <div className={`ribbon ${collapse.rootClass}`} ref={collapse.rootRef}>
+-    <div className={`ribbon ${collapse.rootClass}`} ref={collapse.rootRef}>
 -      {/* quick-access row above the toolbar (save / undo / redo / autosave), same as the docs QAT row */}
++    <div
++      className={`ribbon ${collapse.rootClass}${collapse.collapsed && peeking ? ' md-ribbon-peeking' : ''}`}
++      ref={collapse.rootRef}
++    >
 +      {/* quick-access row + Word/HWP-style Ribbon Tabs (홈 / 삽입 / 보기) */}
        <div className="ribbon-tabs">
 +        <DocumentMenu menu="file" />
@@ -3509,7 +3548,7 @@ index 6a83202..9d50462 100644
          <button
            type="button"
            className="qa-btn"
-@@ -695,17 +1356,6 @@ export function Ribbon({
+@@ -695,17 +1393,6 @@ export function Ribbon({
          >
            <IconRedo size={16} />
          </button>
@@ -3527,7 +3566,7 @@ index 6a83202..9d50462 100644
          <QuickPrintButton
            lang={lang}
            disabled={disabled}
-@@ -716,6 +1366,50 @@ export function Ribbon({
+@@ -716,6 +1403,68 @@ export function Ribbon({
            onQuickPrint={onQuickPrint}
            onNoPrinter={onQuickPrintNotice}
          />
@@ -3542,19 +3581,37 @@ index 6a83202..9d50462 100644
 +                { id: 'insert', label: '삽입' },
 +                { id: 'view', label: '보기' },
 +              ] as const
-+            ).map((tab) => (
-+              <button
-+                key={tab.id}
-+                type="button"
-+                role="tab"
-+                aria-selected={activeTab === tab.id}
-+                className={`md-ribbon-tab${activeTab === tab.id ? ' active' : ''}`}
-+                onMouseDown={(e) => e.preventDefault()}
-+                onClick={() => setRibbonTab(tab.id)}
-+              >
-+                {tab.label}
-+              </button>
-+            ))}
++            ).map((tab) => {
++              const tabSelected = (!collapse.collapsed || peeking) && activeTab === tab.id
++              return (
++                <button
++                  key={tab.id}
++                  type="button"
++                  role="tab"
++                  aria-selected={tabSelected}
++                  className={`md-ribbon-tab${tabSelected ? ' active' : ''}`}
++                  onMouseDown={(e) => e.preventDefault()}
++                  onClick={() => {
++                    if (collapse.collapsed) {
++                      if (peeking && ribbonTab === tab.id) {
++                        setPeeking(false)
++                      } else {
++                        setRibbonTab(tab.id)
++                        setPeeking(true)
++                      }
++                    } else {
++                      setRibbonTab(tab.id)
++                    }
++                  }}
++                  onDoubleClick={() => {
++                    setPeeking(false)
++                    collapse.toggle()
++                  }}
++                >
++                  {tab.label}
++                </button>
++              )
++            })}
 +          </div>
 +        )}
 +
@@ -3578,7 +3635,7 @@ index 6a83202..9d50462 100644
          <label className={`autosave-toggle${autoSave ? ' on' : ''}`} data-tip={t('autoSaveTip')}>
            <span className="autosave-knob" />
            <span className="autosave-text">{t('autoSave')}</span>
-@@ -725,247 +1419,795 @@ export function Ribbon({
+@@ -725,247 +1474,795 @@ export function Ribbon({
              onChange={(e) => onToggleAutoSave(e.target.checked)}
            />
          </label>
@@ -12819,7 +12876,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..76b5c62 100644
+index 3226442..d93e4aa 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -13176,7 +13233,7 @@ index 3226442..76b5c62 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,1988 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,2007 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -15164,6 +15221,25 @@ index 3226442..76b5c62 100644
 +  font: inherit;
 +  font-size: 12px;
 +  margin-top: 4px;
++}
++
++
++/* Word/HWP-style temporary overlay peek when clicking a tab on a collapsed ribbon */
++.ribbon.md-ribbon-peeking {
++  position: relative;
++  z-index: 65;
++}
++
++.ribbon.ribbon-collapsed.md-ribbon-peeking [data-ribbon-body] {
++  display: flex !important;
++  position: absolute;
++  top: 100%;
++  left: 0;
++  right: 0;
++  z-index: 65;
++  background: var(--surface);
++  border-bottom: 1px solid var(--border-strong);
++  box-shadow: 0 10px 28px var(--md-shadow-color, rgba(0, 0, 0, 0.14));
 +}
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..fd5faee 100644
