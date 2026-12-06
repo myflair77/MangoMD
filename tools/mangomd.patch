@@ -899,7 +899,7 @@ index 9e79b3e..99ae795 100644
  // open documents dragged from the OS onto this tab as a new shell tab
  installDropOpenBridge()
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..55bcf8d 100644
+index a202798..1840632 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -55,7 +55,7 @@ import { readSourceText, writeSourceText, type SourceTextFormat } from '../share
@@ -911,13 +911,15 @@ index a202798..55bcf8d 100644
  import { collectOutline, type OutlineItem } from './editor/outline'
  import { buildSlashItems } from './editor/slashCommand'
  import type { SlashController, SlashMenuState } from './editor/slashCommand'
-@@ -72,14 +72,17 @@ import { OutlinePane } from './components/OutlinePane'
+@@ -72,14 +72,19 @@ import { OutlinePane } from './components/OutlinePane'
  import { SourcePane } from './components/SourcePane'
  import { SlashMenu, type SlashMenuHandle } from './components/SlashMenu'
  import { WikiSuggestMenu, type WikiSuggestMenuHandle } from './components/WikiSuggestMenu'
 -import { BacklinksPane } from './components/BacklinksPane'
 -import { TagsPane } from './components/TagsPane'
  import { GraphView } from './components/GraphView'
++import { FrontmatterPanel } from './components/FrontmatterPanel'
++import { DocTagsBar } from './components/DocTagsBar'
 +import { RightInspectorPane, type RightInspectorTab } from './components/RightInspectorPane'
  import { ToastHost } from './components/toast'
  import { showToast } from './components/toast-bus'
@@ -932,7 +934,7 @@ index a202798..55bcf8d 100644
  import { AiAskPopover } from './components/AiAskPopover'
  import { useAiVisible } from './ai-visibility'
  import { AiPanel, type AiPreset, type MarkdownAiDeps } from './ai/AiPanel'
-@@ -95,7 +98,29 @@ import type { DiagramLanguage } from './editor/diagrams'
+@@ -95,7 +100,29 @@ import type { DiagramLanguage } from './editor/diagrams'
  import type { ExportFormat, SaveMode } from '../shared/ipc'
  import { uiOp } from './editor/ops'
  import { hasRedactionIn } from './editor/Redaction'
@@ -962,35 +964,54 @@ index a202798..55bcf8d 100644
  
  type LoadStatus = 'loading' | 'ready' | 'error'
  type SaveState = 'idle' | 'saving' | 'saved' | 'failed'
-@@ -207,8 +232,26 @@ export default function App() {
+@@ -207,8 +234,45 @@ export default function App() {
    } | null>(null)
    const [slashState, setSlashState] = useState<SlashMenuState | null>(null)
    const [wikiSuggestState, setWikiSuggestState] = useState<WikiSuggestState | null>(null)
 -  const [fmOpen, setFmOpen] = useState(false)
    const [fmText, setFmText] = useState('')
-+  const [rightPanelTab, setRightPanelTab] = useState<RightInspectorTab | null>(() => {
++  const [docFmOpen, setDocFmOpen] = useState(false)
++  const [docTagsOpen, setDocTagsOpen] = useState(false)
++  const [rightPanelOpen, setRightPanelOpen] = useState(
++    () => localStorage.getItem('mdapp.rightPanelOpen') === '1',
++  )
++  const [rightPanelTab, setRightPanelTab] = useState<RightInspectorTab>(() => {
 +    const saved = localStorage.getItem('mdapp.rightPanelTab')
 +    return saved === 'properties' || saved === 'tags' || saved === 'backlinks' || saved === 'graph'
 +      ? saved
-+      : null
++      : 'graph'
 +  })
-+  const selectRightTab = useCallback((tab: RightInspectorTab | null) => {
-+    setRightPanelTab(tab)
-+    if (tab) localStorage.setItem('mdapp.rightPanelTab', tab)
-+    else localStorage.removeItem('mdapp.rightPanelTab')
-+  }, [])
-+  const toggleRightTab = useCallback((tab: RightInspectorTab) => {
-+    setRightPanelTab((prev) => {
-+      const next = prev === tab ? null : tab
-+      if (next) localStorage.setItem('mdapp.rightPanelTab', next)
-+      else localStorage.removeItem('mdapp.rightPanelTab')
++  const toggleRightPanel = useCallback(() => {
++    setRightPanelOpen((prev) => {
++      const next = !prev
++      localStorage.setItem('mdapp.rightPanelOpen', next ? '1' : '0')
 +      return next
 +    })
 +  }, [])
++  const selectRightTab = useCallback((tab: RightInspectorTab) => {
++    setRightPanelTab(tab)
++    localStorage.setItem('mdapp.rightPanelTab', tab)
++    setRightPanelOpen(true)
++    localStorage.setItem('mdapp.rightPanelOpen', '1')
++  }, [])
++  const closeRightPanel = useCallback(() => {
++    setRightPanelOpen(false)
++    localStorage.setItem('mdapp.rightPanelOpen', '0')
++  }, [])
++  const toggleRightTab = useCallback(
++    (tab: RightInspectorTab) => {
++      if (rightPanelOpen && rightPanelTab === tab) {
++        closeRightPanel()
++      } else {
++        selectRightTab(tab)
++      }
++    },
++    [rightPanelOpen, rightPanelTab, closeRightPanel, selectRightTab],
++  )
    // Persisted so a closed AI panel stays closed on next launch (docs/slides parity)
    const [aiOpen, setAiOpen] = useState(() => aiPanelInitiallyOpen('mdapp.showAi'))
    // In a split, a secondary pane's panel is forced to the rail; the focus pane keeps its own state
-@@ -227,17 +270,105 @@ export default function App() {
+@@ -227,17 +291,105 @@ export default function App() {
    const [autoSave, setAutoSave] = useAutoSavePref('mdapp.autoSave', window.markdownApi)
    const [showFind, setShowFind] = useState(false)
    const [findFocus, setFindFocus] = useState<FindFocusRequest>({ field: 'find', nonce: 0 })
@@ -1098,7 +1119,7 @@ index a202798..55bcf8d 100644
    const sourceViewOpenRef = useRef(false)
    const pendingSourceRef = useRef<string | null>(null)
    const sourceApplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-@@ -332,6 +463,20 @@ export default function App() {
+@@ -332,6 +484,20 @@ export default function App() {
      })()
    }, [])
  
@@ -1119,7 +1140,7 @@ index a202798..55bcf8d 100644
    /**
     * Land on the heading a wiki link pointed at. The fragment waited in main
     * for this path — the shell activates an open tab without waking anything —
-@@ -396,7 +541,10 @@ export default function App() {
+@@ -396,7 +562,10 @@ export default function App() {
      return buildExtensions({
        slashController: controller,
        slashItems: () =>
@@ -1131,7 +1152,7 @@ index a202798..55bcf8d 100644
        wikiSuggestController,
        wikiLink: {
          getDocumentPath: () => filePathRef.current ?? '',
-@@ -423,8 +571,28 @@ export default function App() {
+@@ -423,8 +592,28 @@ export default function App() {
          onCopied: (link) => showToast(translate('blockLinkCopied', { link })),
          onNothing: () => showToast(translate('blockLinkNone'), 'error'),
        },
@@ -1161,7 +1182,7 @@ index a202798..55bcf8d 100644
  
    // status-bar text statistics: Word's CJK counting rule (asian chars count
    // one by one, non-asian words by whitespace) shared with the docs status bar
-@@ -464,13 +632,54 @@ export default function App() {
+@@ -464,13 +653,54 @@ export default function App() {
      localStorage.setItem('mdapp.showOutline', outlineOpen ? '1' : '0')
    }, [outlineOpen])
    const tiptapTarget = useMemo(() => (editor ? tiptapFindTarget(editor) : null), [editor])
@@ -1218,7 +1239,7 @@ index a202798..55bcf8d 100644
    /**
     * Read `path` and put it on the surface its extension calls for. Shared by
     * the initial load and by a rename that crossed surfaces, so a file cannot
-@@ -495,7 +704,6 @@ export default function App() {
+@@ -495,7 +725,6 @@ export default function App() {
          setDocStats(statsOf(text))
          setFilePath(path)
          setFmText('')
@@ -1226,7 +1247,7 @@ index a202798..55bcf8d 100644
          setOutlineItems([])
          return
        }
-@@ -523,7 +731,6 @@ export default function App() {
+@@ -523,7 +752,6 @@ export default function App() {
        setFilePath(path)
        const inner = frontmatterInner(envelope.frontmatter)
        setFmText(inner)
@@ -1234,7 +1255,7 @@ index a202798..55bcf8d 100644
      },
      [editor, roundTripEnabled],
    )
-@@ -664,15 +871,11 @@ export default function App() {
+@@ -664,15 +892,11 @@ export default function App() {
      pendingSourceRef.current = null
      const current = editorRef.current
      if (!current || statusRef.current !== 'ready') return
@@ -1250,7 +1271,7 @@ index a202798..55bcf8d 100644
    }, [])
  
    const closeSource = useCallback(() => {
-@@ -745,15 +948,18 @@ export default function App() {
+@@ -745,15 +969,18 @@ export default function App() {
    // re-parse is debounced; the pane itself updates immediately.
    const onSourceChange = useCallback(
      (text: string) => {
@@ -1269,7 +1290,7 @@ index a202798..55bcf8d 100644
  
    const onSourceFocusChange = useCallback(() => {
      flushSource()
-@@ -827,9 +1033,14 @@ export default function App() {
+@@ -827,9 +1054,14 @@ export default function App() {
          const imageSources = imageSourcesFromEditor(current)
          // Save As can write the rendered document as a PDF instead; the HTML
          // comes from what is on screen (pending edits included)
@@ -1285,7 +1306,7 @@ index a202798..55bcf8d 100644
              : undefined
          const result = await window.markdownApi.save({
            text,
-@@ -837,7 +1048,7 @@ export default function App() {
+@@ -837,7 +1069,7 @@ export default function App() {
            mode,
            suggestedName,
            auto,
@@ -1294,7 +1315,7 @@ index a202798..55bcf8d 100644
          })
          if (result.ok && 'path' in result) {
            // A PDF target is an export of this document: its path, unsaved edits
-@@ -851,6 +1062,10 @@ export default function App() {
+@@ -851,6 +1083,10 @@ export default function App() {
            // keeps its path and unsaved edits like the PDF answer above
            if (result.exportAs) {
              setSaveState('idle')
@@ -1305,7 +1326,7 @@ index a202798..55bcf8d 100644
              void runExportRef.current(result.exportAs, undefined, result.path)
              return true
            }
-@@ -950,11 +1165,13 @@ export default function App() {
+@@ -950,11 +1186,13 @@ export default function App() {
                ),
              ].map((image) => image.decode().catch(() => {})),
            )
@@ -1320,7 +1341,7 @@ index a202798..55bcf8d 100644
            )
            if (!result.ok) throw new Error(result.error)
            if ('canceled' in result) {
-@@ -978,10 +1195,12 @@ export default function App() {
+@@ -978,10 +1216,12 @@ export default function App() {
        }
        try {
          if (format === 'pdf') {
@@ -1334,7 +1355,7 @@ index a202798..55bcf8d 100644
              ...(outPath ? { outPath } : {}),
            })
            if (!result.ok) console.error('[markdown] pdf export failed:', result.error)
-@@ -1099,9 +1318,10 @@ export default function App() {
+@@ -1099,9 +1339,10 @@ export default function App() {
      } else {
        selectionRoot = selectionPrintRoot(current.view)
      }
@@ -1347,7 +1368,7 @@ index a202798..55bcf8d 100644
        title,
      }
    }, [sourceMode])
-@@ -1126,7 +1346,7 @@ export default function App() {
+@@ -1126,7 +1367,7 @@ export default function App() {
          editor: {
            html: snap.html,
            pages: null,
@@ -1356,7 +1377,7 @@ index a202798..55bcf8d 100644
            name: snap.title,
          },
          job: { deviceName: '', copies: 1, collate: true, duplex: 'simplex' },
-@@ -1148,7 +1368,7 @@ export default function App() {
+@@ -1148,7 +1389,7 @@ export default function App() {
      try {
        const res = await window.markdownApi.renderPrintPreview({
          html: snap.html,
@@ -1365,7 +1386,7 @@ index a202798..55bcf8d 100644
        })
        if (!res.ok) return null
        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-@@ -1176,6 +1396,106 @@ export default function App() {
+@@ -1176,6 +1417,106 @@ export default function App() {
      setFindFocus((f) => ({ field: replace ? 'replace' : 'find', nonce: f.nonce + 1 }))
    }, [])
  
@@ -1472,7 +1493,7 @@ index a202798..55bcf8d 100644
    useEffect(() => {
      const offSave = window.markdownApi.onSaveRequest((mode) => {
        void (async () => {
-@@ -1428,7 +1748,6 @@ export default function App() {
+@@ -1428,7 +1769,6 @@ export default function App() {
      getFrontmatter: () => frontmatterInner(envelopeRef.current.frontmatter),
      setFrontmatter: (inner) => {
        onFrontmatterChange(inner)
@@ -1480,7 +1501,7 @@ index a202798..55bcf8d 100644
      },
      // snapshots carry body + the raw frontmatter block (structured, no
      // file-text round-trip) so a rollback also reverts set_frontmatter and
-@@ -1443,7 +1762,6 @@ export default function App() {
+@@ -1443,7 +1783,6 @@ export default function App() {
        envelopeRef.current.frontmatter = snapshot.frontmatter
        const inner = frontmatterInner(snapshot.frontmatter)
        setFmText(inner)
@@ -1488,7 +1509,7 @@ index a202798..55bcf8d 100644
        current.commands.setContent(snapshot.body, { contentType: 'markdown' })
        sourceMapRef.current = buildSourceMap(current, current.state.doc, snapshot.body)
        markDirty()
-@@ -1531,6 +1849,7 @@ export default function App() {
+@@ -1531,6 +1870,7 @@ export default function App() {
          onSave={() => void doSave('save')}
          onSaveAs={() => void doSave('saveAs')}
          onFind={() => openFind(false)}
@@ -1496,7 +1517,7 @@ index a202798..55bcf8d 100644
          autoSave={autoSave}
          onToggleAutoSave={setAutoSave}
          imageEnabled={Boolean(filePath)}
-@@ -1539,18 +1858,40 @@ export default function App() {
+@@ -1539,18 +1879,42 @@ export default function App() {
          editorFont={editorFont}
          onEditorFont={pickEditorFont}
          onInsertImage={insertImage}
@@ -1505,8 +1526,8 @@ index a202798..55bcf8d 100644
          onImageHost={() => setImageHostOpen(true)}
 -        frontmatterOpen={fmOpen}
 -        onToggleFrontmatter={() => setFmOpen((v) => !v)}
-+        frontmatterOpen={rightPanelTab === 'properties'}
-+        onToggleFrontmatter={() => toggleRightTab('properties')}
++        frontmatterOpen={docFmOpen}
++        onToggleFrontmatter={() => setDocFmOpen((v) => !v)}
          sourceViewOpen={sourceViewOpen}
 -        onToggleSource={toggleSource}
 +        onToggleSource={() => {
@@ -1536,16 +1557,18 @@ index a202798..55bcf8d 100644
 -        onToggleBacklinks={() => setBacklinksOpen((v) => !v)}
 -        onToggleTags={() => setTagsOpen((v) => !v)}
 -        onOpenGraph={() => setGraphOpen(true)}
-+        backlinksOpen={rightPanelTab === 'backlinks'}
-+        tagsOpen={rightPanelTab === 'tags'}
-+        graphOpen={rightPanelTab === 'graph'}
++        backlinksOpen={rightPanelOpen && rightPanelTab === 'backlinks'}
++        tagsOpen={docTagsOpen}
++        graphOpen={rightPanelOpen && rightPanelTab === 'graph'}
++        rightPanelOpen={rightPanelOpen}
++        onToggleRightPanel={toggleRightPanel}
 +        onToggleBacklinks={() => toggleRightTab('backlinks')}
-+        onToggleTags={() => toggleRightTab('tags')}
++        onToggleTags={() => setDocTagsOpen((v) => !v)}
 +        onOpenGraph={() => toggleRightTab('graph')}
          onCopyBlockLink={() => editor?.commands.copyBlockLink()}
          spellcheck={spellcheck}
          onToggleSpellcheck={() => setSpellcheck((v) => !v)}
-@@ -1573,6 +1914,11 @@ export default function App() {
+@@ -1573,6 +1937,11 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -1557,7 +1580,7 @@ index a202798..55bcf8d 100644
        />
        {status === 'loading' && <div className="center-note">{t('loading')}</div>}
        <div className="app-main" style={status === 'ready' ? undefined : { display: 'none' }}>
-@@ -1611,6 +1957,13 @@ export default function App() {
+@@ -1611,6 +1980,13 @@ export default function App() {
              )}
            </div>
          )}
@@ -1571,7 +1594,7 @@ index a202798..55bcf8d 100644
          {outlineOpen && !sourceMode && (
            <OutlinePane
              items={outlineItems}
-@@ -1619,15 +1972,6 @@ export default function App() {
+@@ -1619,15 +1995,6 @@ export default function App() {
              onResize={setOutlineWidth}
            />
          )}
@@ -1587,7 +1610,7 @@ index a202798..55bcf8d 100644
          <div className="app-content">
            {showFind && findTarget && (
              <FindPanel
-@@ -1658,24 +2002,116 @@ export default function App() {
+@@ -1658,24 +2025,125 @@ export default function App() {
                />
              </div>
            ) : (
@@ -1668,6 +1691,15 @@ index a202798..55bcf8d 100644
 +                      })}
 +                    </div>
 +                  )}
++                  {docFmOpen && <FrontmatterPanel value={fmText} onChange={onFrontmatterChange} />}
++                  {docTagsOpen && (
++                    <DocTagsBar
++                      fmText={fmText}
++                      editor={editor}
++                      onFrontmatterChange={onFrontmatterChange}
++                      onOpenTagsPanel={() => selectRightTab('tags')}
++                    />
++                  )}
                    <EditorContent editor={editor} />
 +                  {pageViewPrefs.enabled && pageViewPrefs.footerText.trim() && (
 +                    <div className="md-pv-page-footer" aria-hidden="true">
@@ -1710,7 +1742,7 @@ index a202798..55bcf8d 100644
            )}
            <footer className="status-bar">
              <div className="status-left">
-@@ -1696,6 +2132,16 @@ export default function App() {
+@@ -1696,6 +2164,16 @@ export default function App() {
                    {t('statusChars', {
                      n: docStats.chars,
                    })}
@@ -1727,15 +1759,15 @@ index a202798..55bcf8d 100644
                  </span>
                )}
              </div>
-@@ -1735,6 +2181,19 @@ export default function App() {
+@@ -1735,6 +2213,19 @@ export default function App() {
              </div>
            </footer>
          </div>
-+        {rightPanelTab !== null && !sourceMode && (
++        {rightPanelOpen && !sourceMode && (
 +          <RightInspectorPane
 +            activeTab={rightPanelTab}
 +            onSelectTab={selectRightTab}
-+            onClose={() => selectRightTab(null)}
++            onClose={closeRightPanel}
 +            editor={editor}
 +            filePath={filePath}
 +            fmText={fmText}
@@ -1747,7 +1779,7 @@ index a202798..55bcf8d 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1781,6 +2240,75 @@ export default function App() {
+@@ -1781,6 +2272,75 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -1808,9 +1840,9 @@ index a202798..55bcf8d 100644
 +          onOpenVersionHistory: () => setHistoryOpen(true),
 +          onFormatPainter: handleFormatPainter,
 +          onToggleOutline: () => setOutlineOpen((v) => !v),
-+          onToggleFrontmatter: () => toggleRightTab('properties'),
++          onToggleFrontmatter: () => setDocFmOpen((v) => !v),
 +          onToggleBacklinks: () => toggleRightTab('backlinks'),
-+          onToggleTags: () => toggleRightTab('tags'),
++          onToggleTags: () => setDocTagsOpen((v) => !v),
 +          onOpenGraph: () => toggleRightTab('graph'),
 +          onToggleSpellcheck: () => setSpellcheck((v) => !v),
 +          onCopyBlockLink: () => editor?.commands.copyBlockLink(),
@@ -1823,7 +1855,7 @@ index a202798..55bcf8d 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2326,7 @@ export default function App() {
+@@ -1798,6 +2358,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -1895,6 +1927,198 @@ index 4630959..c42c843 100644
 -  const visible = aiVisible(heard ? live : initial)
 -  return <AiVisibleContext.Provider value={visible}>{children}</AiVisibleContext.Provider>
 +  return <>{children}</>
+ }
+diff --git a/apps/markdown/src/renderer/components/BacklinksPane.tsx b/apps/markdown/src/renderer/components/BacklinksPane.tsx
+index 5f0a9cc..7b98ea4 100644
+--- a/apps/markdown/src/renderer/components/BacklinksPane.tsx
++++ b/apps/markdown/src/renderer/components/BacklinksPane.tsx
+@@ -1,32 +1,81 @@
+-import { useEffect, useState } from 'react'
++import { useEffect, useMemo, useState } from 'react'
+ import type { ReactElement } from 'react'
++import type { Editor } from '@tiptap/core'
+ import { useI18n } from '../i18n/locale'
+ import type { WikiBacklink } from '../../shared/ipc'
+ 
++export interface OutgoingLinkItem {
++  target: string
++  label: string
++  kind: 'wiki' | 'embed'
++  resolvedPath: string | null
++}
++
++/** Extract unique outgoing `[[wiki]]` and `![[embed]]` targets from the open editor doc. */
++export function extractOutgoingLinks(editor: Editor | null): Array<{
++  target: string
++  label: string
++  kind: 'wiki' | 'embed'
++}> {
++  if (!editor) return []
++  const seen = new Set<string>()
++  const out: Array<{ target: string; label: string; kind: 'wiki' | 'embed' }> = []
++
++  const pushTarget = (rawTarget: string, kind: 'wiki' | 'embed') => {
++    const noAlias = rawTarget.split('|')[0] ?? rawTarget
++    const noFrag = noAlias.split('#')[0].trim()
++    if (!noFrag) return
++    const key = `${kind}:${noFrag.toLowerCase()}`
++    if (seen.has(key)) return
++    seen.add(key)
++    const label = (rawTarget.split('|')[1] ?? noFrag).replace(/^.*\//, '').trim() || noFrag
++    out.push({ target: noFrag, label, kind })
++  }
++
++  editor.state.doc.descendants((node) => {
++    if (node.type.name === 'wikiEmbed' && typeof node.attrs?.raw === 'string') {
++      const m = /^!\[\[([^\]]+)\]\]$/.exec(node.attrs.raw.trim())
++      if (m) pushTarget(m[1], 'embed')
++    }
++    if (node.isText && node.text) {
++      const re = /(!)?\[\[([^\]]+)\]\]/g
++      let m: RegExpExecArray | null
++      while ((m = re.exec(node.text)) !== null) {
++        pushTarget(m[2], m[1] === '!' ? 'embed' : 'wiki')
++      }
++    }
++  })
++
++  return out
++}
++
+ /**
+- * The backlinks sidebar: notes whose links land on the open document. The
+- * index is derived — nothing is stored in the vault — so the list is exactly
+- * what an Obsidian-compatible vault's own backlinks show for the same files.
+- * A row opens its source note; the header button re-walks when the vault
+- * changed elsewhere.
++ * Unified Links sidebar showing both Backlinks (incoming) and Outgoing links
++ * (references from the currently open document).
+  */
+ export function BacklinksPane({
+   path,
++  editor,
+   onOpen,
+ }: {
+   /** absolute path of the open document; null while untitled */
+   path: string | null
++  editor?: Editor | null
+   onOpen: (path: string) => void
+ }): ReactElement {
+   const { t } = useI18n()
+   const [links, setLinks] = useState<WikiBacklink[] | null>(null)
++  const [outgoing, setOutgoing] = useState<OutgoingLinkItem[]>([])
+   const [reload, setReload] = useState(0)
+ 
++  const rawOutgoing = useMemo(
++    () => extractOutgoingLinks(editor ?? null),
++    [editor, editor?.state.doc, reload],
++  )
++
+   useEffect(() => {
+     let cancelled = false
+     setLinks(null)
+-    // The browser test harness has no Electron channel; an absent API is an
+-    // empty list, not a failed pane.
+     if (!path || typeof window.markdownApi?.wikiBacklinks !== 'function') {
+       setLinks([])
+       return
+@@ -44,6 +93,41 @@ export function BacklinksPane({
+     }
+   }, [path, reload])
+ 
++  useEffect(() => {
++    let cancelled = false
++    if (rawOutgoing.length === 0) {
++      setOutgoing([])
++      return
++    }
++    if (!path || typeof window.markdownApi?.resolveWikiLinks !== 'function') {
++      setOutgoing(rawOutgoing.map((item) => ({ ...item, resolvedPath: null })))
++      return
++    }
++    const targets = rawOutgoing.map((item) => item.target)
++    window.markdownApi
++      .resolveWikiLinks({ fromPath: path, targets })
++      .then((resolved) => {
++        if (cancelled) return
++        setOutgoing(
++          rawOutgoing.map((item) => {
++            const hit = resolved[item.target]
++            return {
++              ...item,
++              resolvedPath: hit?.found && hit.path ? hit.path : null,
++            }
++          }),
++        )
++      })
++      .catch(() => {
++        if (!cancelled) {
++          setOutgoing(rawOutgoing.map((item) => ({ ...item, resolvedPath: null })))
++        }
++      })
++    return () => {
++      cancelled = true
++    }
++  }, [path, rawOutgoing])
++
+   const name = (source: string): string => {
+     const file = source.replaceAll('\\', '/').split('/').pop() ?? source
+     const dot = file.lastIndexOf('.')
+@@ -53,7 +137,9 @@ export function BacklinksPane({
+   return (
+     <aside className="md-backlinks" aria-label={t('backlinks')}>
+       <div className="md-backlinks-head">
+-        <span className="md-backlinks-title">{t('backlinks')}</span>
++        <span className="md-backlinks-title">
++          백링크 <span className="md-link-count">{links?.length ?? 0}</span>
++        </span>
+         <button
+           type="button"
+           className="md-backlinks-refresh"
+@@ -76,12 +162,43 @@ export function BacklinksPane({
+               title={link.source}
+               onClick={() => onOpen(link.source)}
+             >
+-              <span className="md-backlinks-name">{name(link.source)}</span>
++              <span className="md-backlinks-name">← {name(link.source)}</span>
+               <span className="md-backlinks-target">{link.target}</span>
+             </button>
+           ))}
+         </nav>
+       )}
++
++      <div className="md-backlinks-head md-outgoing-head">
++        <span className="md-backlinks-title">
++          아웃고잉 링크 <span className="md-link-count">{outgoing.length}</span>
++        </span>
++      </div>
++      {outgoing.length === 0 ? (
++        <div className="md-backlinks-empty">이 문서에서 나가는 링크가 없습니다.</div>
++      ) : (
++        <nav className="md-backlinks-list">
++          {outgoing.map((item, index) => (
++            <button
++              key={`${item.kind}-${item.target}-${index}`}
++              type="button"
++              className={`md-backlinks-item${item.resolvedPath ? '' : ' unresolved'}`}
++              title={item.resolvedPath ?? `${item.target} (파일을 찾을 수 없음)`}
++              disabled={!item.resolvedPath}
++              onClick={() => {
++                if (item.resolvedPath) onOpen(item.resolvedPath)
++              }}
++            >
++              <span className="md-backlinks-name">
++                {item.kind === 'embed' ? '📎' : '→'} {item.label}
++              </span>
++              <span className="md-backlinks-target">
++                {item.resolvedPath ? item.target : '미생성 · 파일 없음'}
++              </span>
++            </button>
++          ))}
++        </nav>
++      )}
+     </aside>
+   )
  }
 diff --git a/apps/markdown/src/renderer/components/CommandPalette.tsx b/apps/markdown/src/renderer/components/CommandPalette.tsx
 new file mode 100644
@@ -2039,6 +2263,169 @@ index 0000000..6155f3f
 +            ))
 +          )}
 +        </div>
++      </div>
++    </div>
++  )
++}
+diff --git a/apps/markdown/src/renderer/components/DocTagsBar.tsx b/apps/markdown/src/renderer/components/DocTagsBar.tsx
+new file mode 100644
+index 0000000..f9a8e3f
+--- /dev/null
++++ b/apps/markdown/src/renderer/components/DocTagsBar.tsx
+@@ -0,0 +1,157 @@
++import { useMemo, useState } from 'react'
++import type { Editor } from '@tiptap/core'
++
++/** Extract unique tags from YAML frontmatter (`tags: [a, b]` or bullet list) and inline `#tag`s. */
++export function collectDocTags(fmText: string, editor: Editor | null): string[] {
++  const found = new Set<string>()
++
++  // 1. Parse YAML frontmatter tags
++  if (fmText.trim()) {
++    const lines = fmText.split(/\r?\n/)
++    let inTagsList = false
++    for (const rawLine of lines) {
++      const line = rawLine.trimEnd()
++      const inlineMatch = /^tags\s*:\s*\[([^\]]*)\]\s*$/i.exec(line.trim())
++      if (inlineMatch) {
++        for (const item of inlineMatch[1].split(',')) {
++          const clean = item.trim().replace(/^['"#]+|['"]+$/g, '')
++          if (clean) found.add(clean)
++        }
++        inTagsList = false
++        continue
++      }
++      const singleMatch = /^tags\s*:\s*(.+)$/i.exec(line.trim())
++      if (singleMatch) {
++        const val = singleMatch[1].trim()
++        if (val) {
++          for (const item of val.split(/[\s,]+/)) {
++            const clean = item.trim().replace(/^['"#]+|['"]+$/g, '')
++            if (clean) found.add(clean)
++          }
++        }
++        inTagsList = false
++        continue
++      }
++      if (/^tags\s*:\s*$/i.test(line.trim())) {
++        inTagsList = true
++        continue
++      }
++      if (inTagsList) {
++        const bullet = /^\s*-\s+(.+)$/.exec(line)
++        if (bullet) {
++          const clean = bullet[1].trim().replace(/^['"#]+|['"]+$/g, '')
++          if (clean) found.add(clean)
++        } else if (line.trim() !== '') {
++          inTagsList = false
++        }
++      }
++    }
++  }
++
++  // 2. Scan inline #tags in the document body
++  if (editor) {
++    const tagRe = /(?:^|[\s(])#([A-Za-z0-9가-힣_\-/]+)/g
++    editor.state.doc.descendants((node) => {
++      if (!node.isText || !node.text) return
++      let m: RegExpExecArray | null
++      tagRe.lastIndex = 0
++      while ((m = tagRe.exec(node.text)) !== null) {
++        const tag = m[1]
++        if (tag && !/^\d+$/.test(tag)) found.add(tag)
++      }
++    })
++  }
++
++  return Array.from(found)
++}
++
++/** Add a tag into YAML frontmatter text cleanly without disturbing other keys. */
++export function appendTagToFrontmatter(fmText: string, rawTag: string): string {
++  const clean = rawTag.trim().replace(/^#+/, '').replace(/[\r\n,[\]]/g, '')
++  if (!clean) return fmText
++  const lines = fmText ? fmText.split(/\r?\n/) : []
++  for (let i = 0; i < lines.length; i++) {
++    const inlineMatch = /^(\s*tags\s*:\s*)\[([^\]]*)\]\s*$/i.exec(lines[i])
++    if (inlineMatch) {
++      const existing = inlineMatch[2]
++        .split(',')
++        .map((s) => s.trim())
++        .filter(Boolean)
++      if (!existing.some((e) => e.replace(/^['"]|['"]$/g, '') === clean)) {
++        existing.push(clean)
++      }
++      lines[i] = `${inlineMatch[1]}[${existing.join(', ')}]`
++      return lines.join('\n')
++    }
++    if (/^\s*tags\s*:\s*$/i.test(lines[i])) {
++      let insertAt = i + 1
++      while (insertAt < lines.length && /^\s*-\s+/.test(lines[insertAt])) {
++        if (lines[insertAt].replace(/^\s*-\s+/, '').trim() === clean) return fmText
++        insertAt++
++      }
++      lines.splice(insertAt, 0, `  - ${clean}`)
++      return lines.join('\n')
++    }
++  }
++  const prefix = fmText.trimEnd()
++  return prefix ? `${prefix}\ntags: [${clean}]` : `tags: [${clean}]`
++}
++
++interface Props {
++  fmText: string
++  editor: Editor | null
++  onFrontmatterChange: (next: string) => void
++  onOpenTagsPanel?: () => void
++}
++
++/**
++ * In-document top bar displaying the current document's tags (from YAML frontmatter
++ * and inline #tags) with quick tag addition.
++ */
++export function DocTagsBar({ fmText, editor, onFrontmatterChange, onOpenTagsPanel }: Props) {
++  const [draft, setDraft] = useState('')
++  const tags = useMemo(() => collectDocTags(fmText, editor), [fmText, editor, editor?.state.doc])
++
++  const submitTag = () => {
++    const clean = draft.trim().replace(/^#+/, '')
++    if (!clean) return
++    onFrontmatterChange(appendTagToFrontmatter(fmText, clean))
++    setDraft('')
++  }
++
++  return (
++    <div className="md-doc-tags-bar" aria-label="문서 태그">
++      <span className="md-doc-tags-label">태그</span>
++      <div className="md-doc-tags-chips">
++        {tags.length === 0 ? (
++          <span className="md-doc-tags-empty">등록된 태그 없음</span>
++        ) : (
++          tags.map((tag) => (
++            <button
++              key={tag}
++              type="button"
++              className="md-doc-tag-chip"
++              title="우측 태그 패널에서 관련 문서 보기"
++              onClick={onOpenTagsPanel}
++            >
++              #{tag}
++            </button>
++          ))
++        )}
++        <input
++          type="text"
++          className="md-doc-tag-input"
++          placeholder="+ 태그 입력 후 Enter"
++          value={draft}
++          onChange={(e) => setDraft(e.target.value)}
++          onKeyDown={(e) => {
++            if (e.key === 'Enter') {
++              e.preventDefault()
++              submitTag()
++            }
++          }}
++        />
 +      </div>
 +    </div>
 +  )
@@ -3751,7 +4138,7 @@ index 0000000..f5f8a70
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..baf5b3b 100644
+index 6a83202..f96a5bc 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -3814,7 +4201,7 @@ index 6a83202..baf5b3b 100644
    /** open the image host configuration (genoffice#388) */
    onImageHost: () => void
    frontmatterOpen: boolean
-@@ -76,10 +113,27 @@ interface Props {
+@@ -76,10 +113,29 @@ interface Props {
    /** the markdown source view, distinct from the .txt/.json `sourceMode` */
    sourceViewOpen: boolean
    onToggleSource: () => void
@@ -3839,10 +4226,12 @@ index 6a83202..baf5b3b 100644
    backlinksOpen: boolean
    tagsOpen: boolean
 +  graphOpen?: boolean
++  rightPanelOpen?: boolean
++  onToggleRightPanel?: () => void
    onToggleTags: () => void
    onToggleBacklinks: () => void
    onOpenGraph: () => void
-@@ -112,6 +166,9 @@ interface Props {
+@@ -112,6 +168,9 @@ interface Props {
    quickPrintPrefStore?: QuickPrintPrefStore
    getPrintPageCount?: () => number | null | Promise<number | null>
    onQuickPrintNotice?: (message: string) => void
@@ -3852,7 +4241,7 @@ index 6a83202..baf5b3b 100644
  }
  
  /** doc + sparkle / pen + sparkle / lines + sparkle, same glyphs as the docs ribbon */
-@@ -164,6 +221,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
+@@ -164,6 +223,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
    )
  }
  
@@ -3878,7 +4267,7 @@ index 6a83202..baf5b3b 100644
  const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> = {
    'notion-light': 'Notion Light',
    'notion-dark': 'Notion Dark',
-@@ -173,6 +249,460 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
+@@ -173,6 +251,460 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
    newsprint: 'Newsprint',
  }
  
@@ -4339,7 +4728,7 @@ index 6a83202..baf5b3b 100644
  /** Paper theme picker: a ribbon button with a small theme list. Selecting a
   *  theme persists through the caller and re-scopes the paper via
   *  data-markdown-theme (see markdown-themes.css). */
-@@ -348,6 +878,124 @@ function IconBtn({
+@@ -348,6 +880,124 @@ function IconBtn({
    )
  }
  
@@ -4464,7 +4853,7 @@ index 6a83202..baf5b3b 100644
  export function Ribbon({
    editor,
    disabled,
-@@ -355,19 +1003,39 @@ export function Ribbon({
+@@ -355,19 +1005,41 @@ export function Ribbon({
    onSave,
    onSaveAs,
    onFind,
@@ -4501,10 +4890,12 @@ index 6a83202..baf5b3b 100644
    backlinksOpen,
    tagsOpen,
 +  graphOpen,
++  rightPanelOpen = false,
++  onToggleRightPanel,
    onToggleTags,
    onToggleBacklinks,
    onOpenGraph,
-@@ -391,6 +1059,9 @@ export function Ribbon({
+@@ -391,6 +1063,9 @@ export function Ribbon({
    quickPrintPrefStore,
    getPrintPageCount,
    onQuickPrintNotice,
@@ -4514,7 +4905,7 @@ index 6a83202..baf5b3b 100644
  }: Props) {
    const { t, lang } = useI18n()
    // Settings › Editors and AI: while AI is off the band has no AI entry at all
-@@ -401,6 +1072,86 @@ export function Ribbon({
+@@ -401,6 +1076,86 @@ export function Ribbon({
    })
    const [linkOpen, setLinkOpen] = useState(false)
    const [linkUrl, setLinkUrl] = useState('')
@@ -4601,7 +4992,7 @@ index 6a83202..baf5b3b 100644
    const linkInputRef = useRef<HTMLInputElement>(null)
    const linkAnchorRef = useRef<HTMLSpanElement>(null)
    const bodyRef = useRef<HTMLDivElement>(null)
-@@ -417,10 +1168,12 @@ export function Ribbon({
+@@ -417,10 +1172,12 @@ export function Ribbon({
          empty: e.isEmpty,
          bold: e.isActive('bold'),
          italic: e.isActive('italic'),
@@ -4614,7 +5005,7 @@ index 6a83202..baf5b3b 100644
          bullet: e.isActive('bulletList'),
          ordered: e.isActive('orderedList'),
          task: e.isActive('taskList'),
-@@ -444,9 +1197,9 @@ export function Ribbon({
+@@ -444,9 +1201,9 @@ export function Ribbon({
    useCloseOnEscape(moreOpen, () => setMoreOpen(false), moreRef)
  
    // editor-shaped commands stand down while the pane hides the selection;
@@ -4626,7 +5017,7 @@ index 6a83202..baf5b3b 100644
  
    const openLink = () => {
      if (!editor) return
-@@ -531,6 +1284,19 @@ export function Ribbon({
+@@ -531,6 +1288,19 @@ export function Ribbon({
        },
      )
    }
@@ -4646,7 +5037,7 @@ index 6a83202..baf5b3b 100644
    viewTools.push({
      key: 'theme',
      node: (
-@@ -577,7 +1343,7 @@ export function Ribbon({
+@@ -577,7 +1347,7 @@ export function Ribbon({
        {
          key: 'graph',
          node: (
@@ -4655,7 +5046,7 @@ index 6a83202..baf5b3b 100644
              <IconGraph size={ICON} />
            </IconBtn>
          ),
-@@ -644,9 +1410,74 @@ export function Ribbon({
+@@ -644,9 +1414,74 @@ export function Ribbon({
    }, [foldedCount])
  
    return (
@@ -4732,7 +5123,7 @@ index 6a83202..baf5b3b 100644
          <button
            type="button"
            className="qa-btn"
-@@ -656,18 +1487,7 @@ export function Ribbon({
+@@ -656,18 +1491,7 @@ export function Ribbon({
            onMouseDown={(e) => e.preventDefault()}
            onClick={onSave}
          >
@@ -4752,7 +5143,7 @@ index 6a83202..baf5b3b 100644
          </button>
          <button
            type="button"
-@@ -680,7 +1500,7 @@ export function Ribbon({
+@@ -680,7 +1504,7 @@ export function Ribbon({
              sourceHistory ? sourceHistory.undo() : editor?.chain().focus().undo().run()
            }
          >
@@ -4761,7 +5152,7 @@ index 6a83202..baf5b3b 100644
          </button>
          <button
            type="button"
-@@ -693,18 +1513,7 @@ export function Ribbon({
+@@ -693,18 +1517,7 @@ export function Ribbon({
              sourceHistory ? sourceHistory.redo() : editor?.chain().focus().redo().run()
            }
          >
@@ -4781,7 +5172,7 @@ index 6a83202..baf5b3b 100644
          </button>
          <QuickPrintButton
            lang={lang}
-@@ -725,246 +1534,1209 @@ export function Ribbon({
+@@ -725,246 +1538,1225 @@ export function Ribbon({
              onChange={(e) => onToggleAutoSave(e.target.checked)}
            />
          </label>
@@ -4803,6 +5194,22 @@ index 6a83202..baf5b3b 100644
 +        )}
 +        <DocumentMenu menu="settings" />
 +        <DocumentMenu menu="help" />
++        {!sourceMode && onToggleRightPanel && (
++          <button
++            type="button"
++            className={`qa-btn${rightPanelOpen ? ' active' : ''}`}
++            data-tip="우측 사이드패널 열기/닫기 (속성 · 태그 · 링크 · 그래프)"
++            aria-label="우측 사이드패널 열기/닫기"
++            aria-pressed={rightPanelOpen}
++            onMouseDown={(e) => e.preventDefault()}
++            onClick={onToggleRightPanel}
++          >
++            <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
++              <rect x="3" y="4" width="18" height="16" rx="2" />
++              <line x1="15" y1="4" x2="15" y2="20" />
++            </svg>
++          </button>
++        )}
          <RibbonExpandButton state={collapse} label={t('ribbonExpand')} />
        </div>
  
@@ -5470,7 +5877,11 @@ index 6a83202..baf5b3b 100644
 +                    disabled={off}
 +                    onMouseDown={(e) => e.preventDefault()}
 +                    onClick={() => editor && insertToggleBlock(editor)}
-+                  >
+                   >
+-                    {foldedPresets.map(presetButton)}
+-                    {foldedPresets.length > 0 && <div className="rb-sep" />}
+-                    {foldedTools.map(({ key, node }) => (
+-                      <Fragment key={key}>{node}</Fragment>
 +                    <span className="rb-big-icon">
 +                      <IconToggleBtn size={22} />
 +                    </span>
@@ -5537,11 +5948,7 @@ index 6a83202..baf5b3b 100644
 +                    disabled={off}
 +                    onMouseDown={(e) => e.preventDefault()}
 +                    onClick={() => editor && insertTableOfContents(editor)}
-                   >
--                    {foldedPresets.map(presetButton)}
--                    {foldedPresets.length > 0 && <div className="rb-sep" />}
--                    {foldedTools.map(({ key, node }) => (
--                      <Fragment key={key}>{node}</Fragment>
++                  >
 +                    <span className="rb-big-icon">
 +                      <IconOutlineView size={22} />
 +                    </span>
@@ -6070,7 +6477,7 @@ index 6a83202..baf5b3b 100644
 +                          <span className="rb-small-icon">
 +                            <IconBacklinks size={14} />
 +                          </span>
-+                          <span>백링크</span>
++                          <span>링크(백/아웃)</span>
 +                        </button>
 +                        <button
 +                          type="button"
@@ -6216,10 +6623,11 @@ index 6a83202..baf5b3b 100644
        <RibbonCollapseButton state={collapse} label={t('ribbonCollapse')} />
 diff --git a/apps/markdown/src/renderer/components/RightInspectorPane.tsx b/apps/markdown/src/renderer/components/RightInspectorPane.tsx
 new file mode 100644
-index 0000000..d807ffd
+index 0000000..b45ae9f
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/RightInspectorPane.tsx
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,147 @@
++import { useState } from 'react'
 +import type { Editor } from '@tiptap/core'
 +import { FrontmatterPanel } from './FrontmatterPanel'
 +import { TagsPane } from './TagsPane'
@@ -6227,6 +6635,10 @@ index 0000000..d807ffd
 +import { LocalGraphView } from './LocalGraphView'
 +
 +export type RightInspectorTab = 'properties' | 'tags' | 'backlinks' | 'graph'
++
++const DEFAULT_WIDTH = 320
++const MIN_WIDTH = 240
++const MAX_WIDTH = 640
 +
 +interface Props {
 +  activeTab: RightInspectorTab
@@ -6243,13 +6655,13 @@ index 0000000..d807ffd
 +const TABS: ReadonlyArray<{ id: RightInspectorTab; label: string }> = [
 +  { id: 'properties', label: '속성' },
 +  { id: 'tags', label: '태그' },
-+  { id: 'backlinks', label: '백링크' },
++  { id: 'backlinks', label: '링크' },
 +  { id: 'graph', label: '그래프' },
 +]
 +
 +/**
-+ * Obsidian-style collapsible Right Inspector Panel unifying Document Properties,
-+ * Tags, Backlinks, and Local Graph in one selectable sidebar.
++ * Obsidian-style collapsible & resizable Right Inspector Panel unifying
++ * Document Properties, Tags, Backlinks/Outgoing Links, and Local Graph.
 + */
 +export function RightInspectorPane({
 +  activeTab,
@@ -6262,8 +6674,60 @@ index 0000000..d807ffd
 +  onOpenNote,
 +  onOpenFullGraph,
 +}: Props) {
++  const [width, setWidth] = useState<number>(() => {
++    const saved = Number(localStorage.getItem('mdapp.rightPanelWidth'))
++    return Number.isFinite(saved) && saved >= MIN_WIDTH && saved <= MAX_WIDTH
++      ? saved
++      : DEFAULT_WIDTH
++  })
++  const [resizing, setResizing] = useState(false)
++
++  const onResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
++    if (e.button !== 0) return
++    e.preventDefault()
++    const startX = e.clientX
++    const startWidth = width
++    let latest = startWidth
++    setResizing(true)
++    document.body.classList.add('md-is-resizing-h')
++
++    const onMove = (ev: PointerEvent) => {
++      ev.preventDefault()
++      // Left edge handle: dragging left increases width, dragging right decreases width
++      latest = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.round(startWidth + (startX - ev.clientX))))
++      setWidth(latest)
++    }
++    const onUp = () => {
++      window.removeEventListener('pointermove', onMove, true)
++      window.removeEventListener('pointerup', onUp, true)
++      window.removeEventListener('pointercancel', onUp, true)
++      document.body.classList.remove('md-is-resizing-h')
++      setResizing(false)
++      localStorage.setItem('mdapp.rightPanelWidth', String(latest))
++    }
++    window.addEventListener('pointermove', onMove, true)
++    window.addEventListener('pointerup', onUp, true)
++    window.addEventListener('pointercancel', onUp, true)
++  }
++
 +  return (
-+    <aside className="md-right-inspector" aria-label="오른쪽 문서 정보 패널">
++    <aside
++      className={`md-right-inspector${resizing ? ' is-resizing' : ''}`}
++      style={{ width: `${width}px` }}
++      aria-label="오른쪽 문서 정보 패널"
++    >
++      <div
++        className="md-ri-resizer"
++        role="separator"
++        aria-orientation="vertical"
++        aria-label="오른쪽 패널 너비 조절"
++        title="드래그하여 너비 조절 (더블클릭: 기본 크기)"
++        onPointerDown={onResizeStart}
++        onDoubleClick={() => {
++          setWidth(DEFAULT_WIDTH)
++          localStorage.setItem('mdapp.rightPanelWidth', String(DEFAULT_WIDTH))
++        }}
++      />
 +      <div className="md-ri-tabs" role="tablist">
 +        {TABS.map((tab) => (
 +          <button
@@ -6295,7 +6759,9 @@ index 0000000..d807ffd
 +          </div>
 +        )}
 +        {activeTab === 'tags' && <TagsPane onOpen={onOpenNote} />}
-+        {activeTab === 'backlinks' && <BacklinksPane path={filePath} onOpen={onOpenNote} />}
++        {activeTab === 'backlinks' && (
++          <BacklinksPane path={filePath} editor={editor} onOpen={onOpenNote} />
++        )}
 +        {activeTab === 'graph' && (
 +          <LocalGraphView
 +            editor={editor}
@@ -15580,7 +16046,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..7d253fb 100644
+index 3226442..d50a91e 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -15937,7 +16403,7 @@ index 3226442..7d253fb 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,2825 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,2931 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -18454,7 +18920,8 @@ index 3226442..7d253fb 100644
 +/* ---- Obsidian-style Right Inspector Panel (Properties · Tags · Backlinks · Local Graph) ---- */
 +
 +.md-right-inspector {
-+  width: 304px;
++  position: relative;
++  width: 320px;
 +  flex-shrink: 0;
 +  border-left: 1px solid var(--border);
 +  background: var(--surface);
@@ -18462,6 +18929,27 @@ index 3226442..7d253fb 100644
 +  flex-direction: column;
 +  min-height: 0;
 +  z-index: 2;
++}
++
++.md-ri-resizer {
++  position: absolute;
++  top: 0;
++  left: -4px;
++  width: 8px;
++  height: 100%;
++  cursor: col-resize;
++  z-index: 5;
++}
++
++.md-ri-resizer:hover::after,
++.md-right-inspector.is-resizing .md-ri-resizer::after {
++  content: '';
++  position: absolute;
++  top: 0;
++  left: 3px;
++  width: 2px;
++  height: 100%;
++  background: var(--accent);
 +}
 +
 +.md-ri-tabs {
@@ -18762,6 +19250,90 @@ index 3226442..7d253fb 100644
 +
 +.wiki-embed-pdf-notice li + li {
 +  margin-top: 4px;
++}
++
++/* ---- Top-of-document Tags Bar & Outgoing Links ---- */
++
++.md-doc-tags-bar {
++  display: flex;
++  align-items: center;
++  flex-wrap: wrap;
++  gap: 8px;
++  margin: 0 0 14px;
++  padding: 7px 11px;
++  border: 1px solid var(--border);
++  border-radius: 8px;
++  background: var(--surface-subtle);
++  font-size: 12px;
++}
++
++.md-doc-tags-label {
++  font-weight: 700;
++  color: var(--text-muted);
++  white-space: nowrap;
++}
++
++.md-doc-tags-chips {
++  display: flex;
++  align-items: center;
++  flex-wrap: wrap;
++  gap: 6px;
++  flex: 1;
++  min-width: 0;
++}
++
++.md-doc-tags-empty {
++  color: var(--text-dim);
++  font-size: 11.5px;
++}
++
++.md-doc-tag-chip {
++  border: 1px solid var(--border);
++  border-radius: 999px;
++  background: var(--surface);
++  color: var(--accent);
++  font-size: 11.5px;
++  font-weight: 600;
++  padding: 2px 9px;
++  cursor: pointer;
++}
++
++.md-doc-tag-chip:hover {
++  border-color: var(--accent);
++  background: var(--accent-soft, rgba(37, 99, 235, 0.08));
++}
++
++.md-doc-tag-input {
++  border: none;
++  background: transparent;
++  color: var(--text);
++  font-size: 12px;
++  min-width: 110px;
++  flex: 1;
++  outline: none;
++}
++
++.md-link-count {
++  display: inline-block;
++  margin-left: 4px;
++  padding: 0 6px;
++  border-radius: 999px;
++  background: var(--surface-subtle);
++  border: 1px solid var(--border);
++  font-size: 10.5px;
++  font-weight: 600;
++  color: var(--text-muted);
++}
++
++.md-outgoing-head {
++  margin-top: 14px;
++  padding-top: 12px;
++  border-top: 1px solid var(--border);
++}
++
++.md-backlinks-item.unresolved {
++  opacity: 0.6;
++  cursor: default;
 +}
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..fd5faee 100644
@@ -19849,10 +20421,10 @@ index 6db7625..f57f300 100644
  describe('the Markdown print job PDF', () => {
 diff --git a/apps/markdown/tests/pro-features.test.ts b/apps/markdown/tests/pro-features.test.ts
 new file mode 100644
-index 0000000..da98a09
+index 0000000..f807cf7
 --- /dev/null
 +++ b/apps/markdown/tests/pro-features.test.ts
-@@ -0,0 +1,170 @@
+@@ -0,0 +1,186 @@
 +/** @vitest-environment jsdom */
 +import { describe, expect, it } from 'vitest'
 +import { Editor } from '@tiptap/core'
@@ -19872,6 +20444,8 @@ index 0000000..da98a09
 +} from '../src/renderer/editor/proFeatures'
 +import { setAllHeadingFolds } from '../src/renderer/editor/headingFold'
 +import { buildLocalGraphLayout } from '../src/renderer/components/LocalGraphView'
++import { appendTagToFrontmatter, collectDocTags } from '../src/renderer/components/DocTagsBar'
++import { extractOutgoingLinks } from '../src/renderer/components/BacklinksPane'
 +
 +function makeEditor(markdown = ''): Editor {
 +  const editor = new Editor({
@@ -20021,6 +20595,20 @@ index 0000000..da98a09
 +      height: 310,
 +    })
 +    expect(d2.nodes.map((n) => n.label).sort()).toEqual(['a', 'b', 'c'])
++  })
++
++  it('collects and appends document tags and extracts outgoing links', () => {
++    const editor = makeEditor('참고 문서 [[기획안|2026 기획]] 과 #프로젝트 태그\n\n![[보고서.pdf]]')
++    const tags = collectDocTags('title: 테스트\ntags: [업무, 가이드]', editor)
++    expect(tags).toEqual(['업무', '가이드', '프로젝트'])
++
++    const updatedFm = appendTagToFrontmatter('tags: [업무]', '신규태그')
++    expect(updatedFm).toBe('tags: [업무, 신규태그]')
++
++    const outgoing = extractOutgoingLinks(editor)
++    expect(outgoing.some((l) => l.kind === 'wiki' && l.target === '기획안')).toBe(true)
++    expect(outgoing.some((l) => l.kind === 'embed' && l.target === '보고서.pdf')).toBe(true)
++    editor.destroy()
 +  })
 +})
 diff --git a/apps/markdown/tests/table-sort-filter.test.ts b/apps/markdown/tests/table-sort-filter.test.ts
