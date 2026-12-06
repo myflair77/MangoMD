@@ -1275,7 +1275,7 @@ index 4630959..c42c843 100644
 +  return <>{children}</>
  }
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..7fd5906 100644
+index 6a83202..d8ecbe5 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -1283,7 +1283,7 @@ index 6a83202..7fd5906 100644
  import { Fragment, useEffect, useRef, useState } from 'react'
  import type { ReactNode, RefObject } from 'react'
  import type { Editor } from '@tiptap/core'
-@@ -22,6 +23,13 @@ import { editorFontChoices, useSystemFonts } from '../editor-font'
+@@ -22,7 +23,15 @@ import { editorFontChoices, useSystemFonts } from '../editor-font'
  import { useRibbonFold } from './ribbon-overflow'
  import { useAiVisible } from '../ai-visibility'
  import { MARKDOWN_THEME_IDS, type MarkdownTheme } from '../../shared/markdown-theme'
@@ -1295,9 +1295,11 @@ index 6a83202..7fd5906 100644
 +} from '../../shared/print-options'
 +import type { PageViewPrefs } from '../page-view-prefs'
  import { uiOp } from '../editor/ops'
++import { applyInlineColor, TEXT_COLOR_PALETTE } from '../editor/textColor'
  import {
    applyBlockStyle,
-@@ -112,6 +120,9 @@ interface Props {
+   BLOCK_STYLES,
+@@ -112,6 +121,9 @@ interface Props {
    quickPrintPrefStore?: QuickPrintPrefStore
    getPrintPageCount?: () => number | null | Promise<number | null>
    onQuickPrintNotice?: (message: string) => void
@@ -1307,7 +1309,7 @@ index 6a83202..7fd5906 100644
  }
  
  /** doc + sparkle / pen + sparkle / lines + sparkle, same glyphs as the docs ribbon */
-@@ -164,6 +175,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
+@@ -164,6 +176,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
    )
  }
  
@@ -1333,7 +1335,7 @@ index 6a83202..7fd5906 100644
  const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> = {
    'notion-light': 'Notion Light',
    'notion-dark': 'Notion Dark',
-@@ -173,6 +203,178 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
+@@ -173,6 +204,252 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
    newsprint: 'Newsprint',
  }
  
@@ -1509,10 +1511,84 @@ index 6a83202..7fd5906 100644
 +  )
 +}
 +
++function InlineColorPicker({
++  editor,
++  disabled,
++}: {
++  editor: Editor | null
++  disabled: boolean
++}) {
++  const [open, setOpen] = useState(false)
++  const wrapRef = useRef<HTMLDivElement | null>(null)
++  useDismissablePopover(open, () => setOpen(false), {
++    inside: () => [wrapRef.current],
++  })
++  useCloseOnEscape(open, () => setOpen(false), wrapRef)
++
++  return (
++    <div className="md-color-wrap" ref={wrapRef}>
++      <IconBtn
++        title="글자색 · 배경색"
++        hasPopup
++        active={open}
++        disabled={disabled}
++        onClick={() => setOpen((v) => !v)}
++      >
++        <span className="md-color-btn-glyph">A</span>
++      </IconBtn>
++      {open && (
++        <div
++          className="md-color-menu"
++          role="dialog"
++          aria-label="글자색 및 배경색"
++          onMouseDown={(e) => e.preventDefault()}
++        >
++          <div className="md-color-section-label">글자색</div>
++          <div className="md-color-grid">
++            {TEXT_COLOR_PALETTE.map((c) => (
++              <button
++                key={`t-${c.id}`}
++                type="button"
++                className="md-color-swatch"
++                title={`글자색: ${c.label}`}
++                style={{ color: c.text || 'var(--text)' }}
++                onClick={() => {
++                  applyInlineColor(editor, 'color', c.id)
++                  setOpen(false)
++                }}
++              >
++                A
++              </button>
++            ))}
++          </div>
++          <div className="md-color-section-label">배경색</div>
++          <div className="md-color-grid">
++            {TEXT_COLOR_PALETTE.map((c) => (
++              <button
++                key={`b-${c.id}`}
++                type="button"
++                className="md-color-swatch"
++                title={`배경색: ${c.label}`}
++                style={{ backgroundColor: c.background || 'transparent' }}
++                onClick={() => {
++                  applyInlineColor(editor, 'background', c.id)
++                  setOpen(false)
++                }}
++              >
++                A
++              </button>
++            ))}
++          </div>
++        </div>
++      )}
++    </div>
++  )
++}
++
  /** Paper theme picker: a ribbon button with a small theme list. Selecting a
   *  theme persists through the caller and re-scopes the paper via
   *  data-markdown-theme (see markdown-themes.css). */
-@@ -391,6 +593,9 @@ export function Ribbon({
+@@ -391,6 +668,9 @@ export function Ribbon({
    quickPrintPrefStore,
    getPrintPageCount,
    onQuickPrintNotice,
@@ -1522,7 +1598,7 @@ index 6a83202..7fd5906 100644
  }: Props) {
    const { t, lang } = useI18n()
    // Settings › Editors and AI: while AI is off the band has no AI entry at all
-@@ -417,6 +622,7 @@ export function Ribbon({
+@@ -417,6 +697,7 @@ export function Ribbon({
          empty: e.isEmpty,
          bold: e.isActive('bold'),
          italic: e.isActive('italic'),
@@ -1530,7 +1606,7 @@ index 6a83202..7fd5906 100644
          strike: e.isActive('strike'),
          highlight: e.isActive('highlight'),
          code: e.isActive('code'),
-@@ -531,6 +737,19 @@ export function Ribbon({
+@@ -531,6 +812,19 @@ export function Ribbon({
        },
      )
    }
@@ -1550,7 +1626,7 @@ index 6a83202..7fd5906 100644
    viewTools.push({
      key: 'theme',
      node: (
-@@ -647,6 +866,8 @@ export function Ribbon({
+@@ -647,6 +941,8 @@ export function Ribbon({
      <div className={`ribbon ${collapse.rootClass}`} ref={collapse.rootRef}>
        {/* quick-access row above the toolbar (save / undo / redo / autosave), same as the docs QAT row */}
        <div className="ribbon-tabs">
@@ -1559,7 +1635,7 @@ index 6a83202..7fd5906 100644
          <button
            type="button"
            className="qa-btn"
-@@ -725,6 +946,8 @@ export function Ribbon({
+@@ -725,6 +1021,8 @@ export function Ribbon({
              onChange={(e) => onToggleAutoSave(e.target.checked)}
            />
          </label>
@@ -1568,7 +1644,7 @@ index 6a83202..7fd5906 100644
          <RibbonExpandButton state={collapse} label={t('ribbonExpand')} />
        </div>
  
-@@ -794,6 +1017,14 @@ export function Ribbon({
+@@ -794,6 +1092,14 @@ export function Ribbon({
                >
                  <i>I</i>
                </IconBtn>
@@ -1583,6 +1659,14 @@ index 6a83202..7fd5906 100644
                <IconBtn
                  title={t('strike')}
                  active={state?.strike}
+@@ -810,6 +1116,7 @@ export function Ribbon({
+               >
+                 <mark>ab</mark>
+               </IconBtn>
++              <InlineColorPicker editor={editor} disabled={off} />
+               <IconBtn
+                 title={t('inlineCode')}
+                 active={state?.code}
 diff --git a/apps/markdown/src/renderer/components/SelectionFormatBar.tsx b/apps/markdown/src/renderer/components/SelectionFormatBar.tsx
 index 1f45752..9c4145a 100644
 --- a/apps/markdown/src/renderer/components/SelectionFormatBar.tsx
@@ -1684,7 +1768,7 @@ index 8816996..862786a 100644
          ))
        )}
 diff --git a/apps/markdown/src/renderer/components/TableMenu.tsx b/apps/markdown/src/renderer/components/TableMenu.tsx
-index c72f053..c795342 100644
+index c72f053..2d333d6 100644
 --- a/apps/markdown/src/renderer/components/TableMenu.tsx
 +++ b/apps/markdown/src/renderer/components/TableMenu.tsx
 @@ -1,4 +1,4 @@
@@ -1693,7 +1777,7 @@ index c72f053..c795342 100644
  import type { ReactNode } from 'react'
  import type { Editor } from '@tiptap/core'
  import { useEditorState } from '@tiptap/react'
-@@ -14,6 +14,13 @@ import {
+@@ -14,6 +14,14 @@ import {
    IconTableDelete,
  } from './icons'
  import { uiOp, type TableAction } from '../editor/ops'
@@ -1701,13 +1785,14 @@ index c72f053..c795342 100644
 +  clearTableFilter,
 +  findActiveTableContext,
 +  isFilterActive,
++  setActiveTableColumnAlign,
 +  setTableFilter,
 +  sortActiveTable,
 +} from '../editor/tableSortFilter'
  
  interface Props {
    editor: Editor | null
-@@ -23,14 +30,74 @@ interface Props {
+@@ -23,24 +31,83 @@ interface Props {
    zoom: number
  }
  
@@ -1782,7 +1867,8 @@ index c72f053..c795342 100644
    onClick: () => void
    children: ReactNode
  }) {
-@@ -39,8 +106,9 @@ function Btn({
+-  // data-tip drives the fast custom tooltip (the native title is too slow to
+-  // explain icon-only buttons)
    return (
      <button
        type="button"
@@ -1793,7 +1879,7 @@ index c72f053..c795342 100644
        data-tip={title}
        onMouseDown={(e) => e.preventDefault()}
        onClick={onClick}
-@@ -52,18 +120,53 @@ function Btn({
+@@ -52,18 +119,53 @@ function Btn({
  
  /**
   * Floating table toolbar shown while the caret is inside a table, docked to
@@ -1801,7 +1887,7 @@ index c72f053..c795342 100644
 - * column insert & delete, header-row toggle, delete table (no merge — GFM
 - * tables cannot serialize spans).
 + * the table's top-right corner. Supports row/column insert & delete, header-row
-+ * toggle, column sorting (smart numeric/date/Korean), and view-only filtering.
++ * toggle, column sorting, column text alignment, and view-only filtering.
   */
  export function TableMenu({ editor, scrollRef, zoom }: Props) {
    const { t } = useI18n()
@@ -1852,7 +1938,7 @@ index c72f053..c795342 100644
  
    useEffect(() => {
      if (!editor || !inTable) {
-@@ -80,7 +183,7 @@ export function TableMenu({ editor, scrollRef, zoom }: Props) {
+@@ -80,7 +182,7 @@ export function TableMenu({ editor, scrollRef, zoom }: Props) {
          return
        }
        const r = table.getBoundingClientRect()
@@ -1861,7 +1947,7 @@ index c72f053..c795342 100644
      }
      reposition()
      editor.on('selectionUpdate', reposition)
-@@ -96,43 +199,219 @@ export function TableMenu({ editor, scrollRef, zoom }: Props) {
+@@ -96,43 +198,273 @@ export function TableMenu({ editor, scrollRef, zoom }: Props) {
      }
    }, [editor, inTable, scrollRef, zoom])
  
@@ -1916,6 +2002,16 @@ index c72f053..c795342 100644
 +    })
 +  }
 +
++  const toggleExcludeEmpty = (colIdx: number) => {
++    const prev = new Set(tableCtx.filter.excludeEmptyCols ?? [])
++    if (prev.has(colIdx)) prev.delete(colIdx)
++    else prev.add(colIdx)
++    setTableFilter(editor, tableCtx.tablePos, {
++      ...tableCtx.filter,
++      excludeEmptyCols: [...prev],
++    })
++  }
++
    return (
      <div
 -      className="table-menu"
@@ -1923,7 +2019,13 @@ index c72f053..c795342 100644
 -      onMouseDown={(e) => e.preventDefault()}
 +      ref={popRef}
 +      className="table-menu-anchor"
-+      style={{ position: 'fixed', top: rect.top, left: rect.left, transform: 'translateX(-100%)', zIndex: 35 }}
++      style={{
++        position: 'fixed',
++        top: rect.top,
++        left: rect.left,
++        transform: 'translateX(-100%)',
++        zIndex: 35,
++      }}
      >
 -      <Btn title={t('tableRowAbove')} onClick={() => run('addRowBefore')}>
 -        <IconRowInsertAbove size={ICON} />
@@ -1985,7 +2087,7 @@ index c72f053..c795342 100644
 +          <IconSortDesc size={ICON} />
 +        </Btn>
 +        <Btn
-+          title="표 필터"
++          title="표 필터 · 정렬"
 +          active={filterOpen || filterOn}
 +          onClick={() => {
 +            if (!filterOpen) setSelectedCol(tableCtx.colIndex)
@@ -2043,7 +2145,9 @@ index c72f053..c795342 100644
 +                  onChange={(e) => setSelectedCol(Number(e.target.value))}
 +                >
 +                  {tableCtx.columns.map((col) => {
-+                    const hasColFilter = col.index in tableCtx.filter.columnValues
++                    const hasColFilter =
++                      col.index in tableCtx.filter.columnValues ||
++                      (tableCtx.filter.excludeEmptyCols ?? []).includes(col.index)
 +                    return (
 +                      <option key={col.index} value={col.index}>
 +                        {col.label}
@@ -2068,6 +2172,42 @@ index c72f053..c795342 100644
 +                >
 +                  ↓ 내림
 +                </button>
++              </div>
++
++              <div className="tm-filter-align-row">
++                <span className="tm-filter-align-label">열 정렬</span>
++                <button
++                  type="button"
++                  className="tm-filter-sort-btn"
++                  title="왼쪽 정렬"
++                  onClick={() => setActiveTableColumnAlign(editor, inspectCol.index, 'left')}
++                >
++                  좌
++                </button>
++                <button
++                  type="button"
++                  className="tm-filter-sort-btn"
++                  title="가운데 정렬"
++                  onClick={() => setActiveTableColumnAlign(editor, inspectCol.index, 'center')}
++                >
++                  중
++                </button>
++                <button
++                  type="button"
++                  className="tm-filter-sort-btn"
++                  title="오른쪽 정렬"
++                  onClick={() => setActiveTableColumnAlign(editor, inspectCol.index, 'right')}
++                >
++                  우
++                </button>
++                <label className="tm-filter-noempty">
++                  <input
++                    type="checkbox"
++                    checked={(tableCtx.filter.excludeEmptyCols ?? []).includes(inspectCol.index)}
++                    onChange={() => toggleExcludeEmpty(inspectCol.index)}
++                  />
++                  <span>빈 값 제외</span>
++                </label>
 +              </div>
 +
 +              <div className="tm-filter-values">
@@ -3499,6 +3639,492 @@ index 65ca4d7..f2346e4 100644
            if (containing && containingChanged) containing.style.position = containingWas
          },
        }
+diff --git a/apps/markdown/src/renderer/editor/callout.ts b/apps/markdown/src/renderer/editor/callout.ts
+new file mode 100644
+index 0000000..31730ea
+--- /dev/null
++++ b/apps/markdown/src/renderer/editor/callout.ts
+@@ -0,0 +1,220 @@
++import { Node, mergeAttributes, type Editor } from '@tiptap/core'
++
++export type CalloutKind = 'NOTE' | 'TIP' | 'IMPORTANT' | 'WARNING' | 'CAUTION' | 'INFO'
++
++export const CALLOUT_KINDS: ReadonlyArray<{
++  kind: CalloutKind
++  icon: string
++  label: string
++}> = [
++  { kind: 'NOTE', icon: 'ℹ️', label: '메모' },
++  { kind: 'TIP', icon: '💡', label: '팁' },
++  { kind: 'IMPORTANT', icon: '📌', label: '중요' },
++  { kind: 'WARNING', icon: '⚠️', label: '주의' },
++  { kind: 'CAUTION', icon: '🚨', label: '경고' },
++  { kind: 'INFO', icon: '💬', label: '안내' },
++]
++
++export function calloutMeta(kind: unknown) {
++  const upper = String(kind ?? 'NOTE').toUpperCase()
++  return CALLOUT_KINDS.find((c) => c.kind === upper) ?? CALLOUT_KINDS[0]!
++}
++
++/**
++ * Matches GitHub/Obsidian standard callout syntax:
++ * ```markdown
++ * > [!NOTE] Optional title
++ * > Body line 1
++ * > Body line 2
++ * ```
++ */
++export const CALLOUT_BLOCK_RE =
++  /^[ \t]*>[ \t]*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION|INFO)\][ \t]*([^\r\n]*)(?:\r?\n((?:[ \t]*>[ \t]?[^\r\n]*(?:\r?\n|$))*))?/i
++
++declare module '@tiptap/core' {
++  interface Commands<ReturnType> {
++    callout: {
++      insertCallout: (kind?: CalloutKind) => ReturnType
++    }
++  }
++}
++
++export function insertCallout(editor: Editor, kind: CalloutKind = 'NOTE'): boolean {
++  return editor.commands.insertCallout(kind)
++}
++
++export const Callout = Node.create({
++  name: 'callout',
++  group: 'block',
++  content: 'block+',
++  defining: true,
++
++  addAttributes() {
++    return {
++      kind: {
++        default: 'NOTE',
++        parseHTML: (el) => calloutMeta(el.getAttribute('data-callout-kind')).kind,
++        renderHTML: (attrs) => ({ 'data-callout-kind': calloutMeta(attrs.kind).kind }),
++      },
++      title: {
++        default: '',
++        parseHTML: (el) => el.getAttribute('data-callout-title') ?? '',
++        renderHTML: (attrs) =>
++          attrs.title ? { 'data-callout-title': String(attrs.title) } : {},
++      },
++    }
++  },
++
++  parseHTML() {
++    return [{ tag: 'div[data-callout]' }]
++  },
++
++  renderHTML({ node, HTMLAttributes }) {
++    const meta = calloutMeta(node.attrs.kind)
++    const label = String(node.attrs.title || meta.label)
++    return [
++      'div',
++      mergeAttributes(HTMLAttributes, {
++        'data-callout': '',
++        'data-callout-kind': meta.kind,
++        class: `md-callout md-callout-${meta.kind.toLowerCase()}`,
++      }),
++      [
++        'div',
++        { class: 'md-callout-head', contenteditable: 'false' },
++        ['span', { class: 'md-callout-icon' }, meta.icon],
++        ['span', { class: 'md-callout-title' }, label],
++      ],
++      ['div', { class: 'md-callout-body' }, 0],
++    ]
++  },
++
++  addNodeView() {
++    return ({ node, editor, getPos }) => {
++      let current = node
++      const dom = document.createElement('div')
++      const head = document.createElement('div')
++      const kindBtn = document.createElement('button')
++      const contentDOM = document.createElement('div')
++
++      head.className = 'md-callout-head'
++      head.contentEditable = 'false'
++      kindBtn.type = 'button'
++      kindBtn.className = 'md-callout-kind-btn'
++      kindBtn.title = '클릭하여 콜아웃 종류 변경'
++      contentDOM.className = 'md-callout-body'
++
++      head.appendChild(kindBtn)
++      dom.append(head, contentDOM)
++
++      const paint = () => {
++        const meta = calloutMeta(current.attrs.kind)
++        dom.className = `md-callout md-callout-${meta.kind.toLowerCase()}`
++        dom.dataset.callout = ''
++        dom.dataset.calloutKind = meta.kind
++        const titleText = String(current.attrs.title || meta.label)
++        kindBtn.textContent = `${meta.icon} ${titleText}`
++        kindBtn.disabled = !editor.isEditable
++      }
++      paint()
++
++      kindBtn.onmousedown = (e) => e.preventDefault()
++      kindBtn.onclick = () => {
++        if (!editor.isEditable) return
++        const pos = getPos()
++        if (typeof pos !== 'number') return
++        const idx = CALLOUT_KINDS.findIndex((c) => c.kind === calloutMeta(current.attrs.kind).kind)
++        const nextKind = CALLOUT_KINDS[(idx + 1) % CALLOUT_KINDS.length]!.kind
++        editor.view.dispatch(
++          editor.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, kind: nextKind }),
++        )
++      }
++
++      return {
++        dom,
++        contentDOM,
++        update(next) {
++          if (next.type !== current.type) return false
++          current = next
++          paint()
++          return true
++        },
++        stopEvent: (e) => head.contains(e.target as globalThis.Node),
++        ignoreMutation: (m) => m.target === head || head.contains(m.target),
++      }
++    }
++  },
++
++  markdownTokenizer: {
++    name: 'callout',
++    level: 'block',
++    start: (src: string) => {
++      const m = /(?:^|\n)[ \t]*>[ \t]*\[!(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION|INFO)\]/i.exec(src)
++      if (!m) return -1
++      return m.index + (m[0].startsWith('\n') ? 1 : 0)
++    },
++    tokenize: (src: string, _tokens: unknown, lexer: any) => {
++      const match = CALLOUT_BLOCK_RE.exec(src)
++      if (!match) return undefined
++      const kind = calloutMeta(match[1]).kind
++      const title = (match[2] ?? '').trim()
++      const rawBody = (match[3] ?? '')
++        .split(/\r?\n/)
++        .map((line) => line.replace(/^[ \t]*>[ \t]?/, ''))
++        .join('\n')
++        .trimEnd()
++      const bodyTokens = rawBody ? lexer.blockTokens(rawBody, []) : []
++      return {
++        type: 'callout',
++        raw: match[0],
++        kind,
++        title,
++        tokens: bodyTokens,
++      }
++    },
++  },
++
++  parseMarkdown: (token: Record<string, unknown>, helpers: any) => {
++    const children =
++      Array.isArray(token.tokens) && token.tokens.length > 0
++        ? helpers.parseChildren(token.tokens)
++        : [helpers.createNode('paragraph')]
++    return helpers.createNode(
++      'callout',
++      {
++        kind: calloutMeta(token.kind).kind,
++        title: String(token.title ?? ''),
++      },
++      children.length > 0 ? children : [helpers.createNode('paragraph')],
++    )
++  },
++
++  renderMarkdown: (node: any, helpers: any) => {
++    const kind = calloutMeta(node.attrs?.kind).kind
++    const title = String(node.attrs?.title ?? '').trim()
++    const head = title ? `> [!${kind}] ${title}` : `> [!${kind}]`
++    const body = node.content ? String(helpers.renderChildren(node.content, '\n\n')).trimEnd() : ''
++    if (!body) return `${head}\n>`
++    const quoted = body
++      .split('\n')
++      .map((line: string) => (line ? `> ${line}` : '>'))
++      .join('\n')
++    return `${head}\n${quoted}`
++  },
++
++  addCommands() {
++    return {
++      insertCallout:
++        (kind: CalloutKind = 'NOTE') =>
++        ({ chain }) =>
++          chain()
++            .insertContent({
++              type: 'callout',
++              attrs: { kind, title: '' },
++              content: [{ type: 'paragraph' }],
++            })
++            .focus()
++            .run(),
++    }
++  },
++})
+diff --git a/apps/markdown/src/renderer/editor/dateInsert.ts b/apps/markdown/src/renderer/editor/dateInsert.ts
+new file mode 100644
+index 0000000..44af072
+--- /dev/null
++++ b/apps/markdown/src/renderer/editor/dateInsert.ts
+@@ -0,0 +1,254 @@
++import { Extension, type Editor } from '@tiptap/core'
++import { Plugin, PluginKey } from '@tiptap/pm/state'
++import type { EditorView } from '@tiptap/pm/view'
++
++export type DateFormatKind = 'iso' | 'ko' | 'dot'
++
++export function formatLocalDate(date: Date, kind: DateFormatKind = 'iso'): string {
++  const y = date.getFullYear()
++  const m = date.getMonth() + 1
++  const d = date.getDate()
++  if (kind === 'ko') return `${y}년 ${m}월 ${d}일`
++  if (kind === 'dot') return `${y}. ${m}. ${d}.`
++  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
++}
++
++export function offsetDate(days: number, base = new Date()): Date {
++  const next = new Date(base.getFullYear(), base.getMonth(), base.getDate())
++  next.setDate(next.getDate() + days)
++  return next
++}
++
++export function dateTrigger(before: string): { offset: number; query: string } | null {
++  const m = /(?:^|[\s(])(@(오늘|내일|어제|날짜|today|tomorrow|yesterday|date|[\p{L}\p{N}_-]{1,12}))$/iu.exec(
++    before,
++  )
++  if (!m) return null
++  const q = m[2]!.toLowerCase()
++  const matched =
++    '오늘'.startsWith(q) ||
++    '내일'.startsWith(q) ||
++    '어제'.startsWith(q) ||
++    '날짜'.startsWith(q) ||
++    'today'.startsWith(q) ||
++    'tomorrow'.startsWith(q) ||
++    'yesterday'.startsWith(q) ||
++    'date'.startsWith(q)
++  if (!matched) return null
++  return { offset: before.length - m[1]!.length, query: q }
++}
++
++export function insertTodayDate(editor: Editor, kind: DateFormatKind = 'iso'): boolean {
++  return editor.chain().focus().insertContent(formatLocalDate(new Date(), kind)).run()
++}
++
++interface QuickDateOption {
++  label: string
++  date: Date
++  keywords: string[]
++}
++
++function quickDateOptions(now = new Date()): QuickDateOption[] {
++  return [
++    { label: '오늘', date: offsetDate(0, now), keywords: ['오늘', 'today', '날짜', 'date'] },
++    { label: '내일', date: offsetDate(1, now), keywords: ['내일', 'tomorrow', '날짜', 'date'] },
++    { label: '어제', date: offsetDate(-1, now), keywords: ['어제', 'yesterday', '날짜', 'date'] },
++    { label: '일주일 뒤', date: offsetDate(7, now), keywords: ['날짜', 'date', '다음주'] },
++  ]
++}
++
++export const DateQuickInsert = Extension.create({
++  name: 'dateQuickInsert',
++  priority: 1180,
++
++  addProseMirrorPlugins() {
++    let onKeyDown: ((event: KeyboardEvent) => boolean) | undefined
++    return [
++      new Plugin({
++        key: new PluginKey('dateQuickInsert'),
++        props: {
++          handleKeyDown: (_view, event) => onKeyDown?.(event) ?? false,
++        },
++        view(initialView) {
++          let view: EditorView = initialView
++          let format: DateFormatKind = 'iso'
++          let rows: QuickDateOption[] = []
++          let queryKey = ''
++          let dismissed = ''
++          let index = 0
++          let destroyed = false
++          let range: { from: number; to: number } | null = null
++
++          const popup = document.createElement('div')
++          popup.className = 'md-date-menu'
++          popup.setAttribute('role', 'dialog')
++          popup.setAttribute('aria-label', '날짜 빠른 삽입')
++          popup.hidden = true
++          document.body.appendChild(popup)
++
++          const close = () => {
++            popup.hidden = true
++            range = null
++            rows = []
++          }
++
++          const insertText = (text: string) => {
++            if (!range || !view.editable) return
++            const { from, to } = range
++            close()
++            view.dispatch(view.state.tr.insertText(text, from, to).scrollIntoView())
++            view.focus()
++          }
++
++          const render = () => {
++            if (destroyed) return
++            const { $from, empty } = view.state.selection
++            if (
++              !view.editable ||
++              !empty ||
++              !$from.parent.isTextblock ||
++              $from.parent.type.spec.code
++            ) {
++              close()
++              return
++            }
++            const before = $from.parent.textBetween(0, $from.parentOffset, '\n', '\ufffc')
++            const trig = dateTrigger(before)
++            if (!trig) {
++              queryKey = ''
++              dismissed = ''
++              close()
++              return
++            }
++            const key = `${$from.start() + trig.offset}:${trig.query}`
++            if (key === dismissed) {
++              close()
++              return
++            }
++            if (queryKey !== key) {
++              queryKey = key
++              index = 0
++            }
++            range = { from: $from.start() + trig.offset, to: $from.pos }
++            const all = quickDateOptions()
++            rows = all.filter((o) => o.keywords.some((k) => k.startsWith(trig.query)))
++            if (rows.length === 0) rows = all
++            index = Math.min(index, rows.length - 1)
++
++            popup.replaceChildren()
++
++            // Format switcher row
++            const fmtRow = document.createElement('div')
++            fmtRow.className = 'md-date-fmt-row'
++            const formats: Array<{ id: DateFormatKind; label: string }> = [
++              { id: 'iso', label: 'YYYY-MM-DD' },
++              { id: 'ko', label: '한글' },
++              { id: 'dot', label: 'YYYY. M. D.' },
++            ]
++            for (const f of formats) {
++              const fb = document.createElement('button')
++              fb.type = 'button'
++              fb.className = `md-date-fmt-btn${format === f.id ? ' on' : ''}`
++              fb.textContent = f.label
++              fb.onmousedown = (e) => e.preventDefault()
++              fb.onclick = () => {
++                format = f.id
++                render()
++              }
++              fmtRow.appendChild(fb)
++            }
++            popup.appendChild(fmtRow)
++
++            // Quick date rows
++            rows.forEach((row, i) => {
++              const btn = document.createElement('button')
++              btn.type = 'button'
++              btn.className = `md-date-item${i === index ? ' active' : ''}`
++              const title = document.createElement('span')
++              title.textContent = row.label
++              const value = document.createElement('span')
++              value.className = 'md-date-val'
++              value.textContent = formatLocalDate(row.date, format)
++              btn.append(title, value)
++              btn.onmousedown = (e) => e.preventDefault()
++              btn.onclick = () => insertText(formatLocalDate(row.date, format))
++              popup.appendChild(btn)
++            })
++
++            // Native date picker row
++            const pickWrap = document.createElement('div')
++            pickWrap.className = 'md-date-custom'
++            const input = document.createElement('input')
++            input.type = 'date'
++            input.className = 'md-date-input'
++            input.value = formatLocalDate(new Date(), 'iso')
++            input.onmousedown = (e) => e.stopPropagation()
++            input.onchange = () => {
++              const [y, m, d] = input.value.split('-').map(Number)
++              if (y && m && d) {
++                insertText(formatLocalDate(new Date(y, m - 1, d), format))
++              }
++            }
++            pickWrap.appendChild(input)
++            popup.appendChild(pickWrap)
++
++            popup.hidden = false
++            try {
++              const c = view.coordsAtPos($from.pos)
++              const h = popup.offsetHeight || 220
++              const w = popup.offsetWidth || 236
++              const left = Math.max(8, Math.min(c.left, window.innerWidth - w - 8))
++              const top =
++                c.bottom + 6 + h <= window.innerHeight - 8 ? c.bottom + 6 : Math.max(8, c.top - h - 6)
++              popup.style.left = `${left}px`
++              popup.style.top = `${top}px`
++            } catch {
++              // ignore in jsdom
++            }
++          }
++
++          onKeyDown = (event) => {
++            if (event.isComposing || popup.hidden || rows.length === 0) return false
++            if (event.key === 'Escape') {
++              dismissed = queryKey
++              close()
++              return true
++            }
++            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
++              index = (index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length
++              render()
++              return true
++            }
++            if ((event.key === 'Enter' || event.key === 'Tab') && rows[index]) {
++              event.preventDefault()
++              insertText(formatLocalDate(rows[index]!.date, format))
++              return true
++            }
++            return false
++          }
++
++          const onOutside = (e: PointerEvent) => {
++            if (!popup.contains(e.target as Node)) {
++              dismissed = queryKey
++              close()
++            }
++          }
++          document.addEventListener('pointerdown', onOutside)
++
++          return {
++            update(next) {
++              view = next
++              render()
++            },
++            destroy() {
++              destroyed = true
++              onKeyDown = undefined
++              popup.remove()
++              document.removeEventListener('pointerdown', onOutside)
++            },
++          }
++        },
++      }),
++    ]
++  },
++})
 diff --git a/apps/markdown/src/renderer/editor/embedPreview.ts b/apps/markdown/src/renderer/editor/embedPreview.ts
 new file mode 100644
 index 0000000..d804721
@@ -3957,19 +4583,298 @@ index 0000000..d804721
 +
 +  return card
 +}
+diff --git a/apps/markdown/src/renderer/editor/emojiSuggest.ts b/apps/markdown/src/renderer/editor/emojiSuggest.ts
+new file mode 100644
+index 0000000..c5cd499
+--- /dev/null
++++ b/apps/markdown/src/renderer/editor/emojiSuggest.ts
+@@ -0,0 +1,268 @@
++import { Extension } from '@tiptap/core'
++import { Plugin, PluginKey } from '@tiptap/pm/state'
++import type { EditorView } from '@tiptap/pm/view'
++
++export interface EmojiEntry {
++  unicode: string
++  label: string
++  keywords: string[]
++}
++
++export const EMOJI_CATALOG: readonly EmojiEntry[] = [
++  { unicode: '✅', label: '완료 / 체크', keywords: ['check', 'done', 'ok', '체크', '완료', '확인'] },
++  { unicode: '☑️', label: '체크박스', keywords: ['checkbox', '체크박스', '할일'] },
++  { unicode: '❌', label: '취소 / 엑스', keywords: ['x', 'no', 'cross', 'cancel', '취소', '실패', '엑스'] },
++  { unicode: '⚠️', label: '주의 / 경고', keywords: ['warn', 'warning', 'alert', '주의', '경고'] },
++  { unicode: '🚨', label: '긴급 / 사이렌', keywords: ['siren', 'urgent', 'danger', '긴급', '위험', '경보'] },
++  { unicode: 'ℹ️', label: '정보 / 안내', keywords: ['info', 'information', '정보', '안내'] },
++  { unicode: '💡', label: '아이디어 / 팁', keywords: ['tip', 'idea', 'bulb', '팁', '아이디어', '전구'] },
++  { unicode: '📌', label: '고정 / 핀', keywords: ['pin', 'pushpin', 'important', '핀', '고정', '중요'] },
++  { unicode: '📍', label: '위치 / 포인트', keywords: ['location', 'point', '위치', '포인트'] },
++  { unicode: '🔥', label: '불 / 핵심', keywords: ['fire', 'hot', '불', '핵심', '인기'] },
++  { unicode: '⭐', label: '별 / 중요', keywords: ['star', 'favorite', '별', '중요', '즐겨찾기'] },
++  { unicode: '✨', label: '반짝 / 새기능', keywords: ['sparkles', 'new', 'magic', '반짝', '신규'] },
++  { unicode: '🎯', label: '목표 / 타겟', keywords: ['target', 'goal', '목표', '타겟'] },
++  { unicode: '🚀', label: '출시 / 배포', keywords: ['rocket', 'launch', 'deploy', '로켓', '출시', '배포'] },
++  { unicode: '🎉', label: '축하 / 파티', keywords: ['tada', 'party', 'congrats', '축하', '완료'] },
++  { unicode: '👍', label: '좋아요 / 승인', keywords: ['thumbsup', '+1', 'good', '좋아요', '승인', '최고'] },
++  { unicode: '👎', label: '반대 / 싫어요', keywords: ['thumbsdown', '-1', 'bad', '반대', '싫어요'] },
++  { unicode: '👏', label: '박수', keywords: ['clap', '박수', '칭찬'] },
++  { unicode: '🙏', label: '감사 / 부탁', keywords: ['pray', 'thanks', 'please', '감사', '부탁'] },
++  { unicode: '💬', label: '말풍선 / 코멘트', keywords: ['comment', 'chat', 'talk', '댓글', '메모', '대화'] },
++  { unicode: '📝', label: '메모 / 작성', keywords: ['memo', 'note', 'write', '메모', '노트', '작성'] },
++  { unicode: '📄', label: '문서 / 파일', keywords: ['doc', 'file', 'page', '문서', '파일', '페이지'] },
++  { unicode: '📁', label: '폴더', keywords: ['folder', 'dir', '폴더', '디렉토리'] },
++  { unicode: '📂', label: '열린 폴더', keywords: ['openfolder', '열린폴더'] },
++  { unicode: '🗂️', label: '분류 / 색인', keywords: ['index', 'archive', '분류', '정리', '색인'] },
++  { unicode: '📋', label: '클립보드 / 체크리스트', keywords: ['clipboard', 'list', '체크리스트', '목록'] },
++  { unicode: '📊', label: '차트 / 통계', keywords: ['chart', 'stats', 'graph', '차트', '통계', '그래프'] },
++  { unicode: '📈', label: '상승 / 성장', keywords: ['up', 'growth', 'increase', '상승', '증가', '성장'] },
++  { unicode: '📉', label: '하락 / 감소', keywords: ['down', 'decrease', '하락', '감소'] },
++  { unicode: '📅', label: '달력 / 일정', keywords: ['calendar', 'date', 'schedule', '달력', '일정', '날짜'] },
++  { unicode: '⏰', label: '알람 / 마감', keywords: ['alarm', 'deadline', 'time', '알람', '마감', '시간'] },
++  { unicode: '⏳', label: '진행 중 / 대기', keywords: ['hourglass', 'pending', 'wait', '대기', '진행중'] },
++  { unicode: '🔔', label: '알림 / 공지', keywords: ['bell', 'notice', 'notify', '알림', '공지'] },
++  { unicode: '🔍', label: '검색 / 조사', keywords: ['search', 'find', 'magnify', '검색', '조사', '탐색'] },
++  { unicode: '🔗', label: '링크 / 연결', keywords: ['link', 'url', '링크', '연결'] },
++  { unicode: '📎', label: '첨부 / 클립', keywords: ['paperclip', 'attach', '첨부', '클립'] },
++  { unicode: '🔒', label: '잠금 / 비공개', keywords: ['lock', 'private', 'security', '잠금', '보안', '비공개'] },
++  { unicode: '🔓', label: '잠금 해제', keywords: ['unlock', 'open', '해제', '공개'] },
++  { unicode: '🔑', label: '열쇠 / 핵심', keywords: ['key', 'password', '열쇠', '키', '핵심'] },
++  { unicode: '⚙️', label: '설정 / 톱니', keywords: ['gear', 'settings', 'config', '설정', '환경설정'] },
++  { unicode: '🛠️', label: '도구 / 수정', keywords: ['tools', 'fix', 'build', '도구', '수정', '작업'] },
++  { unicode: '🐛', label: '버그', keywords: ['bug', 'issue', '버그', '오류'] },
++  { unicode: '🧪', label: '테스트 / 실험', keywords: ['test', 'lab', 'experiment', '테스트', '실험'] },
++  { unicode: '💻', label: '노트북 / 개발', keywords: ['laptop', 'dev', 'code', '개발', '컴퓨터', '코딩'] },
++  { unicode: '📧', label: '이메일 / 메일', keywords: ['email', 'mail', '메일', '이메일'] },
++  { unicode: '📞', label: '전화 / 연락처', keywords: ['phone', 'call', '전화', '연락'] },
++  { unicode: '👥', label: '팀 / 사람들', keywords: ['team', 'people', 'group', '팀', '사람들', '협업'] },
++  { unicode: '👤', label: '담당자 / 개인', keywords: ['user', 'person', 'owner', '담당자', '개인'] },
++  { unicode: '🏢', label: '회사 / 기관', keywords: ['office', 'company', 'building', '회사', '기관', '사무실'] },
++  { unicode: '💰', label: '예산 / 금액', keywords: ['money', 'budget', 'price', '돈', '예산', '금액', '비용'] },
++  { unicode: '🏷️', label: '태그 / 라벨', keywords: ['tag', 'label', '태그', '라벨'] },
++  { unicode: '🔖', label: '북마크', keywords: ['bookmark', '북마크', '책갈피'] },
++  { unicode: '❓', label: '질문 / 물음표', keywords: ['question', '?', '질문', '문의', '물음표'] },
++  { unicode: '❗', label: '강조 / 느낌표', keywords: ['exclamation', '!', '중요', '강조', '느낌표'] },
++  { unicode: '➡️', label: '오른쪽 화살표', keywords: ['right', 'arrow', 'next', '화살표', '다음'] },
++  { unicode: '⬅️', label: '왼쪽 화살표', keywords: ['left', 'back', '이전', '왼쪽'] },
++  { unicode: '⬆️', label: '위쪽 화살표', keywords: ['up', 'top', '위쪽'] },
++  { unicode: '⬇️', label: '아래쪽 화살표', keywords: ['down', 'bottom', '아래쪽'] },
++  { unicode: '🔄', label: '새로고침 / 반복', keywords: ['refresh', 'sync', 'loop', '동기화', '반복', '새로고침'] },
++  { unicode: '🟢', label: '초록 원 (정상/완료)', keywords: ['green', 'ok', 'pass', '초록', '정상'] },
++  { unicode: '🟡', label: '노랑 원 (진행/대기)', keywords: ['yellow', 'wip', '노랑', '진행'] },
++  { unicode: '🔴', label: '빨강 원 (중단/긴급)', keywords: ['red', 'stop', 'error', '빨강', '중단', '오류'] },
++  { unicode: '🔵', label: '파랑 원 (정보)', keywords: ['blue', '파랑'] },
++  { unicode: '⚪', label: '흰 원 (미시작)', keywords: ['white', 'todo', '흰색', '미시작'] },
++  { unicode: '1️⃣', label: '숫자 1', keywords: ['1', 'one', '하나', '일'] },
++  { unicode: '2️⃣', label: '숫자 2', keywords: ['2', 'two', '둘', '이'] },
++  { unicode: '3️⃣', label: '숫자 3', keywords: ['3', 'three', '셋', '삼'] },
++  { unicode: '4️⃣', label: '숫자 4', keywords: ['4', 'four', '넷', '사'] },
++  { unicode: '5️⃣', label: '숫자 5', keywords: ['5', 'five', '다섯', '오'] },
++  { unicode: '😀', label: '웃음', keywords: ['smile', 'happy', '웃음', '행복', '미소'] },
++  { unicode: '😅', label: '식은땀 웃음', keywords: ['sweat', 'awkward', '머쓱', '땀'] },
++  { unicode: '🤔', label: '고민 / 생각', keywords: ['think', 'thinking', '고민', '생각'] },
++  { unicode: '🙌', label: '만세 / 환영', keywords: ['hooray', 'yay', '만세', '환영'] },
++  { unicode: '❤️', label: '하트', keywords: ['heart', 'love', '하트', '사랑'] },
++  { unicode: '☕', label: '커피 / 휴식', keywords: ['coffee', 'break', '커피', '휴식'] },
++  { unicode: '🥭', label: '망고', keywords: ['mango', '망고'] },
++]
++
++export function emojiTrigger(before: string): { offset: number; query: string } | null {
++  const m = /(?:^|[\s(])(:([\p{L}\p{N}_+\-]{1,30}):?)$/u.exec(before)
++  if (!m) return null
++  return { offset: before.length - m[1]!.length, query: m[2]!.toLowerCase() }
++}
++
++export function searchEmojis(query: string, limit = 8): EmojiEntry[] {
++  const q = query.trim().toLowerCase()
++  if (!q) return EMOJI_CATALOG.slice(0, limit)
++  const scored: Array<{ entry: EmojiEntry; score: number }> = []
++  for (const entry of EMOJI_CATALOG) {
++    let score = 0
++    if (entry.keywords.some((k) => k === q)) score = 3
++    else if (entry.keywords.some((k) => k.startsWith(q)) || entry.label.toLowerCase().includes(q)) score = 2
++    else if (entry.keywords.some((k) => k.includes(q))) score = 1
++    if (score > 0) scored.push({ entry, score })
++  }
++  scored.sort((a, b) => b.score - a.score)
++  return scored.slice(0, limit).map((s) => s.entry)
++}
++
++export const EmojiSuggest = Extension.create({
++  name: 'emojiSuggest',
++  priority: 1200,
++
++  addProseMirrorPlugins() {
++    let onKeyDown: ((event: KeyboardEvent) => boolean) | undefined
++    return [
++      new Plugin({
++        key: new PluginKey('emojiSuggest'),
++        props: {
++          handleKeyDown: (_view, event) => onKeyDown?.(event) ?? false,
++        },
++        view(initialView) {
++          let view: EditorView = initialView
++          let rows: EmojiEntry[] = []
++          let queryKey = ''
++          let dismissed = ''
++          let index = 0
++          let destroyed = false
++          let range: { from: number; to: number } | null = null
++
++          const popup = document.createElement('div')
++          popup.className = 'md-emoji-menu'
++          popup.setAttribute('role', 'listbox')
++          popup.setAttribute('aria-label', '이모지 추천')
++          popup.hidden = true
++          document.body.appendChild(popup)
++
++          const close = () => {
++            popup.hidden = true
++            range = null
++            rows = []
++          }
++
++          const pick = (row: EmojiEntry) => {
++            if (!range || !view.editable) return
++            const { from, to } = range
++            close()
++            view.dispatch(view.state.tr.insertText(row.unicode, from, to).scrollIntoView())
++            view.focus()
++          }
++
++          const render = () => {
++            if (destroyed) return
++            const { $from, empty } = view.state.selection
++            if (
++              !view.editable ||
++              !empty ||
++              !$from.parent.isTextblock ||
++              $from.parent.type.spec.code
++            ) {
++              close()
++              return
++            }
++            const before = $from.parent.textBetween(0, $from.parentOffset, '\n', '\ufffc')
++            const trig = emojiTrigger(before)
++            if (!trig) {
++              queryKey = ''
++              dismissed = ''
++              close()
++              return
++            }
++            const key = `${$from.start() + trig.offset}:${trig.query}`
++            if (key === dismissed) {
++              close()
++              return
++            }
++            if (queryKey !== key) {
++              queryKey = key
++              index = 0
++            }
++            range = { from: $from.start() + trig.offset, to: $from.pos }
++            rows = searchEmojis(trig.query)
++            if (rows.length === 0) {
++              close()
++              return
++            }
++            index = Math.min(index, rows.length - 1)
++            popup.replaceChildren()
++            rows.forEach((row, i) => {
++              const btn = document.createElement('button')
++              btn.type = 'button'
++              btn.className = `md-emoji-item${i === index ? ' active' : ''}`
++              btn.setAttribute('role', 'option')
++              btn.setAttribute('aria-selected', String(i === index))
++
++              const glyph = document.createElement('span')
++              glyph.className = 'md-emoji-glyph'
++              glyph.textContent = row.unicode
++              const label = document.createElement('span')
++              label.className = 'md-emoji-label'
++              label.textContent = row.label
++              btn.append(glyph, label)
++              btn.onmousedown = (e) => e.preventDefault()
++              btn.onclick = () => pick(row)
++              popup.appendChild(btn)
++            })
++            popup.hidden = false
++            try {
++              const c = view.coordsAtPos($from.pos)
++              const h = popup.offsetHeight || 220
++              const w = popup.offsetWidth || 220
++              const left = Math.max(8, Math.min(c.left, window.innerWidth - w - 8))
++              const top =
++                c.bottom + 6 + h <= window.innerHeight - 8 ? c.bottom + 6 : Math.max(8, c.top - h - 6)
++              popup.style.left = `${left}px`
++              popup.style.top = `${top}px`
++            } catch {
++              // ignore coordsAtPos error in jsdom
++            }
++          }
++
++          onKeyDown = (event) => {
++            if (event.isComposing || popup.hidden || rows.length === 0) return false
++            if (event.key === 'Escape') {
++              dismissed = queryKey
++              close()
++              return true
++            }
++            if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
++              index = (index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length
++              render()
++              popup.children[index]?.scrollIntoView({ block: 'nearest' })
++              return true
++            }
++            if ((event.key === 'Enter' || event.key === 'Tab') && rows[index]) {
++              event.preventDefault()
++              pick(rows[index]!)
++              return true
++            }
++            return false
++          }
++
++          const onOutside = (e: PointerEvent) => {
++            if (!popup.contains(e.target as Node)) {
++              dismissed = queryKey
++              close()
++            }
++          }
++          document.addEventListener('pointerdown', onOutside)
++
++          return {
++            update(next) {
++              view = next
++              render()
++            },
++            destroy() {
++              destroyed = true
++              onKeyDown = undefined
++              popup.remove()
++              document.removeEventListener('pointerdown', onOutside)
++            },
++          }
++        },
++      }),
++    ]
++  },
++})
 diff --git a/apps/markdown/src/renderer/editor/extensions.ts b/apps/markdown/src/renderer/editor/extensions.ts
-index e4a691c..e2c2f4d 100644
+index e4a691c..71585d9 100644
 --- a/apps/markdown/src/renderer/editor/extensions.ts
 +++ b/apps/markdown/src/renderer/editor/extensions.ts
-@@ -15,6 +15,7 @@ import { AiHighlight } from './aiHighlight'
+@@ -15,6 +15,12 @@ import { AiHighlight } from './aiHighlight'
  import { AiQueueAnchors } from './aiQueueAnchors'
  import { InactiveSelection } from './inactiveSelection'
  import { Highlight } from './highlight'
 +import { Underline } from './underline'
++import { InlineColor } from './textColor'
++import { Callout } from './callout'
++import { ToggleBlock, ToggleBody, ToggleTitle } from './toggleBlock'
++import { EmojiSuggest } from './emojiSuggest'
++import { DateQuickInsert } from './dateInsert'
  import { SearchHighlight } from './searchHighlight'
  import { buildMathExtensions } from './math'
  import { Redaction } from './Redaction'
-@@ -47,6 +48,9 @@ import { BlockLink } from './blockId'
+@@ -47,6 +53,9 @@ import { BlockLink } from './blockId'
  import type { BlockLinkOptions } from './blockId'
  import { WikiPasteLive } from './wikiPaste'
  import { FootnoteDefinition, FootnoteNav, FootnoteReference } from './footnote'
@@ -3979,7 +4884,7 @@ index e4a691c..e2c2f4d 100644
  import { t } from '../i18n/locale'
  
  export interface BuildExtensionsOptions {
-@@ -68,6 +72,8 @@ export interface BuildExtensionsOptions {
+@@ -68,6 +77,8 @@ export interface BuildExtensionsOptions {
     * reports to no one and writes to whatever clipboard the environment has.
     */
    blockLink?: Partial<BlockLinkOptions>
@@ -3988,7 +4893,7 @@ index e4a691c..e2c2f4d 100644
  }
  
  export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[] {
-@@ -100,6 +106,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -100,6 +111,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
      CodeSpan,
      StyledHeading,
      StyledHorizontalRule,
@@ -3996,7 +4901,7 @@ index e4a691c..e2c2f4d 100644
      StyledHardBreak,
      StyledListItem,
      LooseBulletList,
-@@ -141,12 +148,15 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -141,12 +153,25 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
        resizable: false,
        renderWrapper: true,
      }),
@@ -4009,10 +4914,20 @@ index e4a691c..e2c2f4d 100644
      Highlight,
 +    // <u>underline</u> (standard HTML inline underline)
 +    Underline,
++    // <span style="color:...;background-color:..."> text & highlight colors
++    InlineColor,
++    // > [!NOTE] GitHub/Obsidian callouts & <details> toggle blocks
++    Callout,
++    ToggleBlock,
++    ToggleTitle,
++    ToggleBody,
++    // :emoji and @오늘/@날짜 inline quick pickers
++    EmojiSuggest,
++    DateQuickInsert,
      // text the reader withholds from the model: the words stay in the document
      // and in the file, and only the model-facing view replaces them
      Redaction,
-@@ -175,6 +185,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -175,6 +200,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
      }),
      BlockDragHandle,
      BlockKeymap,
@@ -4033,10 +4948,27 @@ index 3dd6c34..e928952 100644
    highlight: 'Mod-Shift-m',
    code: 'Mod-Shift-e',
 diff --git a/apps/markdown/src/renderer/editor/inlineTokens.ts b/apps/markdown/src/renderer/editor/inlineTokens.ts
-index 48e2444..e9d7f2c 100644
+index 48e2444..c1afc83 100644
 --- a/apps/markdown/src/renderer/editor/inlineTokens.ts
 +++ b/apps/markdown/src/renderer/editor/inlineTokens.ts
-@@ -37,6 +37,7 @@ const FORMATTING_TAGS = new Set([
+@@ -1,4 +1,5 @@
+ import type { JSONContent } from '@tiptap/core'
++import { extractInlineColorFromStyle } from './textColor'
+ 
+ /**
+  * `@tiptap/markdown` merges everything between an inline opening tag and its
+@@ -13,8 +14,8 @@ export interface InlineToken {
+   raw?: string
+   text?: string
+   tokens?: InlineToken[]
+-  /** set on the synthetic redaction token the inline patch produces */
+-  attrs?: { label?: unknown }
++  /** set on synthetic tokens (redaction, inlineColor) produced by the inline patch */
++  attrs?: Record<string, unknown>
+ }
+ 
+ type InlineParser = { parseInlineTokens(tokens: InlineToken[]): JSONContent[] }
+@@ -37,6 +38,7 @@ const FORMATTING_TAGS = new Set([
    's',
    'strike',
    'strong',
@@ -4044,10 +4976,61 @@ index 48e2444..e9d7f2c 100644
  ])
  /** CommonMark tag names; marked also accepts `_`, which GitHub shows as literal text */
  const TAG_NAME_RE = /^<\/?([a-zA-Z][a-zA-Z0-9-]*)(?=[\s/>])/
-@@ -245,6 +246,130 @@ function highlightTokenStreams(input: InlineToken[]): InlineToken[] {
+@@ -245,6 +247,181 @@ function highlightTokenStreams(input: InlineToken[]): InlineToken[] {
    return out
  }
  
++const COLOR_SPAN_OPEN_RE = /^<span\b[^>]*\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>$/i
++
++function colorSpanTokenStreams(tokens: InlineToken[]): InlineToken[] {
++  const out: InlineToken[] = []
++  let i = 0
++  while (i < tokens.length) {
++    const token = tokens[i]!
++    const raw = token.type === 'html' ? (token.raw ?? token.text ?? '').trim() : ''
++    const openMatch = COLOR_SPAN_OPEN_RE.exec(raw)
++    if (!openMatch || REDACTION_OPEN_RE.test(raw)) {
++      out.push(token)
++      i += 1
++      continue
++    }
++    const style = openMatch[1] ?? openMatch[2] ?? ''
++    const { color, background } = extractInlineColorFromStyle(style)
++    if (!color && !background) {
++      out.push(token)
++      i += 1
++      continue
++    }
++    let close = -1
++    let depth = 1
++    for (let j = i + 1; j < tokens.length; j++) {
++      const t = tokens[j]!
++      if (t.type !== 'html') continue
++      const r = (t.raw ?? t.text ?? '').trim()
++      if (/^<span\b/i.test(r)) depth += 1
++      else if (SPAN_CLOSE_RE.test(r)) {
++        depth -= 1
++        if (depth === 0) {
++          close = j
++          break
++        }
++      }
++    }
++    if (close === -1) {
++      out.push(token)
++      i += 1
++      continue
++    }
++    out.push({
++      type: 'inlineColor',
++      attrs: { color, background },
++      tokens: tokens.slice(i + 1, close),
++    })
++    i = close + 1
++  }
++  return out
++}
++
 +/**
 + * `<u>...</u>` spans become synthetic `underline` tokens so nested Markdown
 + * inside `<u>**bold**</u>` parses cleanly and round-trips as `<u>...</u>`.
@@ -4175,13 +5158,14 @@ index 48e2444..e9d7f2c 100644
  export function patchInlineParsing(manager: unknown): void {
    const parser = manager as InlineParser
    const upstream = parser.parseInlineTokens.bind(parser)
-@@ -256,8 +381,9 @@ export function patchInlineParsing(manager: unknown): void {
+@@ -256,8 +433,10 @@ export function patchInlineParsing(manager: unknown): void {
      // that was already here — the order matters, since redactSpans turns an
      // inert <span> into a token prepareTokens would otherwise have dropped
      const spans = markSpanTokens(redactSpans(tokens))
 -    const prepared = highlightSameTokenRuns(prepareTokens(spans))
 -    return dropNewlineAfterHardBreak(upstream(highlightTokenStreams(prepared)))
-+    const prepared = strongSameTokenRuns(highlightSameTokenRuns(prepareTokens(spans)))
++    const colored = colorSpanTokenStreams(spans)
++    const prepared = strongSameTokenRuns(highlightSameTokenRuns(prepareTokens(colored)))
 +    const streamed = underlineTokenStreams(strongTokenStreams(highlightTokenStreams(prepared)))
 +    return dropNewlineAfterHardBreak(upstream(streamed))
    }
@@ -4321,6 +5305,38 @@ index 04cecd6..8b33b7b 100644
    addProseMirrorPlugins() {
      const editor = this.editor
      return [
+diff --git a/apps/markdown/src/renderer/editor/markdownStyleRenderers.ts b/apps/markdown/src/renderer/editor/markdownStyleRenderers.ts
+index ae86d5c..ebbc421 100644
+--- a/apps/markdown/src/renderer/editor/markdownStyleRenderers.ts
++++ b/apps/markdown/src/renderer/editor/markdownStyleRenderers.ts
+@@ -161,10 +161,25 @@ export function renderTable(
+   ctx: RenderContext,
+ ): string {
+   const out = Table.config.renderMarkdown!(node, h, ctx).replace(/^\n+|\n+$/g, '')
+-  if (activeMarkdownStyle().tableAligned) return out
++  const headerCells = node.content?.[0]?.content ?? []
++  const aligns = headerCells.map((cell) => {
++    const a = cell.attrs?.textAlign
++    return a === 'left' || a === 'center' || a === 'right' ? a : null
++  })
++  const hasAlign = aligns.some(Boolean)
++
+   return out
+     .split('\n')
+-    .map((line, i) => (i === 1 ? line.replace(/-{3,}/g, '---') : line).replace(/ {2,}\|/g, ' |'))
++    .map((line, i) => {
++      if (i === 1 && hasAlign) {
++        const sep = aligns
++          .map((a) => (a === 'center' ? ':---:' : a === 'right' ? '---:' : a === 'left' ? ':---' : '---'))
++          .join(' | ')
++        return `| ${sep} |`
++      }
++      if (activeMarkdownStyle().tableAligned) return line
++      return (i === 1 ? line.replace(/-{3,}/g, '---') : line).replace(/ {2,}\|/g, ' |')
++    })
+     .join('\n')
+ }
+ 
 diff --git a/apps/markdown/src/renderer/editor/ops.ts b/apps/markdown/src/renderer/editor/ops.ts
 index 4af19e7..b07fad8 100644
 --- a/apps/markdown/src/renderer/editor/ops.ts
@@ -5162,14 +6178,17 @@ index 0000000..9cadc20
 +  view.dispatch(tr)
 +}
 diff --git a/apps/markdown/src/renderer/editor/slashCommand.ts b/apps/markdown/src/renderer/editor/slashCommand.ts
-index 2f131e6..f8b2f83 100644
+index 2f131e6..9dd72d9 100644
 --- a/apps/markdown/src/renderer/editor/slashCommand.ts
 +++ b/apps/markdown/src/renderer/editor/slashCommand.ts
-@@ -8,11 +8,14 @@ import { openMathCreate } from './mathEdit'
+@@ -8,11 +8,17 @@ import { openMathCreate } from './mathEdit'
  import { MERMAID_TEMPLATE } from './mermaid'
  import { WAVEDROM_TEMPLATE } from './wavedrom'
  import { insertFootnote } from './footnote'
 +import { insertPageBreak } from './pageBreak'
++import { insertCallout } from './callout'
++import { insertToggleBlock } from './toggleBlock'
++import { insertTodayDate } from './dateInsert'
  import { uiOp, type MdOp } from './ops'
  
  export interface SlashItem {
@@ -5180,7 +6199,7 @@ index 2f131e6..f8b2f83 100644
    /** extra match terms besides id and the localized label */
    keywords: string[]
    run: (editor: Editor, range: Range) => void
-@@ -44,7 +47,10 @@ function clear(editor: Editor, range: Range): void {
+@@ -44,7 +50,10 @@ function clear(editor: Editor, range: Range): void {
    editor.chain().focus().deleteRange(range).run()
  }
  
@@ -5192,7 +6211,7 @@ index 2f131e6..f8b2f83 100644
    const items: SlashItem[] = [
      {
        id: 'paragraph',
-@@ -112,6 +118,16 @@ export function buildSlashItems(extra?: { insertImage?: () => void }): SlashItem
+@@ -112,6 +121,46 @@ export function buildSlashItems(extra?: { insertImage?: () => void }): SlashItem
        keywords: ['divider', 'rule', '---'],
        run: slashOp({ op: 'insertHorizontalRule', after: 'selection' }),
      },
@@ -5206,10 +6225,40 @@ index 2f131e6..f8b2f83 100644
 +        insertPageBreak(e)
 +      },
 +    },
++    {
++      id: 'callout',
++      labelKey: 'styleQuote',
++      label: '콜아웃 (강조 박스)',
++      keywords: ['callout', 'note', 'tip', 'warning', '콜아웃', '강조', '메모', '주의', '팁'],
++      run: (e, r) => {
++        clear(e, r)
++        insertCallout(e, 'NOTE')
++      },
++    },
++    {
++      id: 'toggle',
++      labelKey: 'styleParagraph',
++      label: '토글 (접기/펼치기)',
++      keywords: ['toggle', 'details', 'collapse', '토글', '접기', '펼치기'],
++      run: (e, r) => {
++        clear(e, r)
++        insertToggleBlock(e)
++      },
++    },
++    {
++      id: 'date',
++      labelKey: 'styleParagraph',
++      label: '오늘 날짜 삽입',
++      keywords: ['date', 'today', '날짜', '오늘'],
++      run: (e, r) => {
++        clear(e, r)
++        insertTodayDate(e, 'iso')
++      },
++    },
      {
        id: 'math',
        labelKey: 'insertMath',
-@@ -154,6 +170,18 @@ export function buildSlashItems(extra?: { insertImage?: () => void }): SlashItem
+@@ -154,6 +203,18 @@ export function buildSlashItems(extra?: { insertImage?: () => void }): SlashItem
        },
      })
    }
@@ -5228,7 +6277,7 @@ index 2f131e6..f8b2f83 100644
    return items
  }
  
-@@ -163,7 +191,7 @@ export function filterSlashItems(items: SlashItem[], query: string): SlashItem[]
+@@ -163,7 +224,7 @@ export function filterSlashItems(items: SlashItem[], query: string): SlashItem[]
    return items.filter(
      (item) =>
        item.id.includes(q) ||
@@ -5239,10 +6288,10 @@ index 2f131e6..f8b2f83 100644
  }
 diff --git a/apps/markdown/src/renderer/editor/tableSortFilter.ts b/apps/markdown/src/renderer/editor/tableSortFilter.ts
 new file mode 100644
-index 0000000..4ffb64e
+index 0000000..dff095b
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/tableSortFilter.ts
-@@ -0,0 +1,395 @@
+@@ -0,0 +1,449 @@
 +import { Extension, type Editor } from '@tiptap/core'
 +import type { Node as PmNode } from '@tiptap/pm/model'
 +import { closeHistory } from '@tiptap/pm/history'
@@ -5250,6 +6299,8 @@ index 0000000..4ffb64e
 +import { Decoration, DecorationSet } from '@tiptap/pm/view'
 +
 +export type SortDirection = 'asc' | 'desc'
++
++export type TableTextAlign = 'left' | 'center' | 'right'
 +
 +export interface TableFilterSpec {
 +  /** Global substring query across all columns (case-insensitive) */
@@ -5259,6 +6310,8 @@ index 0000000..4ffb64e
 +   * If a column key is absent, that column has no value filter.
 +   */
 +  columnValues: Record<number, string[]>
++  /** Columns whose blank cells should be excluded */
++  excludeEmptyCols?: number[]
 +}
 +
 +export interface TableColumnInfo {
@@ -5286,6 +6339,7 @@ index 0000000..4ffb64e
 +export function isFilterActive(spec: TableFilterSpec | undefined): boolean {
 +  if (!spec) return false
 +  if (spec.query.trim().length > 0) return true
++  if (spec.excludeEmptyCols && spec.excludeEmptyCols.length > 0) return true
 +  return Object.keys(spec.columnValues).length > 0
 +}
 +
@@ -5366,6 +6420,9 @@ index 0000000..4ffb64e
 +      }
 +    }
 +    if (!found) return false
++  }
++  for (const colIdx of spec.excludeEmptyCols ?? []) {
++    if (cellText(row, colIdx) === '') return false
 +  }
 +  for (const [colKey, allowed] of Object.entries(spec.columnValues)) {
 +    const colIdx = Number(colKey)
@@ -5526,8 +6583,54 @@ index 0000000..4ffb64e
 +  editor.view.dispatch(tr)
 +}
 +
++export function setActiveTableColumnAlign(
++  editor: Editor,
++  colIndex: number,
++  align: TableTextAlign,
++): boolean {
++  const ctx = findActiveTableContext(editor.state)
++  if (!ctx) return false
++  const { tablePos, tableNode } = ctx
++  let tr = editor.state.tr
++  let rowPos = tablePos + 1
++  for (let r = 0; r < tableNode.childCount; r++) {
++    const row = tableNode.child(r)
++    let cellPos = rowPos + 1
++    for (let c = 0; c < row.childCount; c++) {
++      const cell = row.child(c)
++      if (c === colIndex) {
++        tr = tr.setNodeMarkup(cellPos, undefined, { ...cell.attrs, textAlign: align })
++      }
++      cellPos += cell.nodeSize
++    }
++    rowPos += row.nodeSize
++  }
++  if (!tr.docChanged) return false
++  editor.view.dispatch(tr)
++  return true
++}
++
 +export const TableSortFilter = Extension.create({
 +  name: 'tableSortFilter',
++
++  addGlobalAttributes() {
++    return [
++      {
++        types: ['tableCell', 'tableHeader'],
++        attributes: {
++          textAlign: {
++            default: null,
++            parseHTML: (el) => {
++              const a = el.style?.textAlign || el.getAttribute('align')
++              return a === 'left' || a === 'center' || a === 'right' ? a : null
++            },
++            renderHTML: (attrs) =>
++              attrs.textAlign ? { style: `text-align:${attrs.textAlign}` } : {},
++          },
++        },
++      },
++    ]
++  },
 +
 +  addProseMirrorPlugins() {
 +    const editor = this.editor
@@ -5636,6 +6739,446 @@ index 0000000..4ffb64e
 +        },
 +      }),
 +    ]
++  },
++})
+diff --git a/apps/markdown/src/renderer/editor/textColor.ts b/apps/markdown/src/renderer/editor/textColor.ts
+new file mode 100644
+index 0000000..9eec981
+--- /dev/null
++++ b/apps/markdown/src/renderer/editor/textColor.ts
+@@ -0,0 +1,168 @@
++import { Mark, type Editor } from '@tiptap/core'
++import { TextSelection } from '@tiptap/pm/state'
++
++export interface TextColorEntry {
++  readonly id: string
++  readonly label: string
++  readonly text: string
++  readonly background: string
++}
++
++export const TEXT_COLOR_PALETTE: readonly TextColorEntry[] = [
++  { id: 'default', label: '기본', text: '', background: '' },
++  { id: 'gray', label: '회색', text: '#6b7280', background: '#efefed' },
++  { id: 'brown', label: '갈색', text: '#92400e', background: '#f2e8e2' },
++  { id: 'orange', label: '주황', text: '#c2410c', background: '#fbecdf' },
++  { id: 'yellow', label: '노랑', text: '#a16207', background: '#faf3d9' },
++  { id: 'green', label: '초록', text: '#15803d', background: '#e7f1e9' },
++  { id: 'blue', label: '파랑', text: '#1d4ed8', background: '#e6eff9' },
++  { id: 'purple', label: '보라', text: '#7e22ce', background: '#efe8f6' },
++  { id: 'pink', label: '분홍', text: '#be185d', background: '#f7e6ef' },
++  { id: 'red', label: '빨강', text: '#dc2626', background: '#fae7e5' },
++]
++
++export function findColorEntry(id: unknown): TextColorEntry | null {
++  if (typeof id !== 'string' || !id || id === 'default') return null
++  return TEXT_COLOR_PALETTE.find((c) => c.id === id) ?? null
++}
++
++function normalizeCssColor(value: string | null | undefined): string | null {
++  const v = (value ?? '').trim()
++  if (!v) return null
++  // Reject dangerous CSS payloads; allow hex, rgb/rgba, hsl, or simple named colors
++  if (/^(?:#[0-9a-f]{3,8}|(?:rgb|hsl)a?\([\d\s.,%+-]+\)|[a-z]{3,20})$/i.test(v)) {
++    return v
++  }
++  return null
++}
++
++export function extractInlineColorFromStyle(style: string): {
++  color: string | null
++  background: string | null
++} {
++  let color: string | null = null
++  let background: string | null = null
++  for (const part of style.split(';')) {
++    const colon = part.indexOf(':')
++    if (colon < 0) continue
++    const prop = part.slice(0, colon).trim().toLowerCase()
++    const val = part.slice(colon + 1).trim()
++    if (prop === 'color') color = normalizeCssColor(val)
++    else if (prop === 'background-color' || prop === 'background') {
++      background = normalizeCssColor(val)
++    }
++  }
++  return { color, background }
++}
++
++function buildStyleAttr(color: unknown, background: unknown): string {
++  const parts: string[] = []
++  const c = normalizeCssColor(typeof color === 'string' ? color : null)
++  const bg = normalizeCssColor(typeof background === 'string' ? background : null)
++  if (c) parts.push(`color:${c}`)
++  if (bg) parts.push(`background-color:${bg}`)
++  return parts.join(';')
++}
++
++export const InlineColor = Mark.create({
++  name: 'inlineColor',
++
++  addAttributes() {
++    return {
++      color: { default: null },
++      background: { default: null },
++    }
++  },
++
++  parseHTML() {
++    return [
++      {
++        tag: 'span[style]',
++        getAttrs: (el) => {
++          if (!(el instanceof HTMLElement)) return false
++          if (el.hasAttribute('data-redaction')) return false
++          const { color, background } = extractInlineColorFromStyle(el.getAttribute('style') ?? '')
++          return color || background ? { color, background } : false
++        },
++      },
++    ]
++  },
++
++  renderHTML({ mark }) {
++    const style = buildStyleAttr(mark.attrs.color, mark.attrs.background)
++    return ['span', { class: 'md-inline-color', ...(style ? { style } : {}) }, 0]
++  },
++
++  markdownTokenName: 'inlineColor',
++
++  parseMarkdown: (token: Record<string, unknown>, helpers: any) => ({
++    mark: 'inlineColor',
++    attrs: {
++      color: (token.attrs as { color?: string | null } | undefined)?.color ?? null,
++      background: (token.attrs as { background?: string | null } | undefined)?.background ?? null,
++    },
++    content: helpers.parseInline(
++      (token.tokens as Array<{ type: string; text?: string }> | undefined) ?? [],
++    ),
++  }),
++
++  renderMarkdown: (node: any, helpers: any) => {
++    const style = buildStyleAttr(node.attrs?.color, node.attrs?.background)
++    const inner = helpers.renderChildren(node)
++    return style ? `<span style="${style}">${inner}</span>` : inner
++  },
++})
++
++/**
++ * Apply or clear one color channel (`color` or `background`) on the current selection
++ * without overwriting the other channel.
++ */
++export function applyInlineColor(
++  editor: Editor | null,
++  field: 'color' | 'background',
++  colorId: string,
++): boolean {
++  if (!editor) return false
++  const { state } = editor
++  const type = state.schema.marks.inlineColor
++  if (!type) return false
++  const entry = findColorEntry(colorId)
++  const nextVal = entry ? (field === 'color' ? entry.text : entry.background) : null
++
++  const sel = state.selection
++  if (!(sel instanceof TextSelection) || sel.empty) {
++    // Update stored marks for next typed characters
++    const existing = type.isInSet(state.storedMarks ?? sel.$from.marks())
++    const nextAttrs = {
++      color: existing?.attrs.color ?? null,
++      background: existing?.attrs.background ?? null,
++      [field]: nextVal,
++    }
++    const tr = state.tr.removeStoredMark(type)
++    if (nextAttrs.color || nextAttrs.background) {
++      tr.addStoredMark(type.create(nextAttrs))
++    }
++    editor.view.dispatch(tr)
++    return true
++  }
++
++  const { from, to } = sel
++  const tr = state.tr
++  state.doc.nodesBetween(from, to, (node, pos) => {
++    if (!node.isText) return
++    const old = type.isInSet(node.marks)
++    const attrs = {
++      color: old?.attrs.color ?? null,
++      background: old?.attrs.background ?? null,
++      [field]: nextVal,
++    }
++    const start = Math.max(from, pos)
++    const end = Math.min(to, pos + node.nodeSize)
++    tr.removeMark(start, end, type)
++    if (attrs.color || attrs.background) {
++      tr.addMark(start, end, type.create(attrs))
++    }
++  })
++  editor.view.dispatch(tr)
++  return true
++}
+diff --git a/apps/markdown/src/renderer/editor/toggleBlock.ts b/apps/markdown/src/renderer/editor/toggleBlock.ts
+new file mode 100644
+index 0000000..b9fa07d
+--- /dev/null
++++ b/apps/markdown/src/renderer/editor/toggleBlock.ts
+@@ -0,0 +1,260 @@
++import { Node, mergeAttributes, type Editor } from '@tiptap/core'
++import { Fragment } from '@tiptap/pm/model'
++import { TextSelection } from '@tiptap/pm/state'
++
++/**
++ * Matches standard HTML `<details><summary>...</summary>...</details>` blocks
++ * (100% compatible with GitHub, Obsidian, Typora, and web browsers).
++ */
++export const TOGGLE_BLOCK_RE =
++  /^[ \t]*<details(\s+open)?\s*>\s*<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>[ \t]*(?:\r?\n|$)/i
++
++declare module '@tiptap/core' {
++  interface Commands<ReturnType> {
++    toggleBlock: {
++      insertToggleBlock: () => ReturnType
++    }
++  }
++}
++
++export function insertToggleBlock(editor: Editor): boolean {
++  return editor.commands.insertToggleBlock()
++}
++
++export const ToggleTitle = Node.create({
++  name: 'toggleTitle',
++  content: 'inline*',
++  defining: true,
++
++  parseHTML() {
++    return [{ tag: 'summary' }, { tag: 'div[data-toggle-title]' }]
++  },
++
++  renderHTML({ HTMLAttributes }) {
++    return ['summary', mergeAttributes(HTMLAttributes, { class: 'md-toggle-title' }), 0]
++  },
++})
++
++export const ToggleBody = Node.create({
++  name: 'toggleBody',
++  content: 'block+',
++  defining: true,
++
++  parseHTML() {
++    return [{ tag: 'div[data-toggle-body]' }]
++  },
++
++  renderHTML({ HTMLAttributes }) {
++    return ['div', mergeAttributes(HTMLAttributes, { 'data-toggle-body': '', class: 'md-toggle-body' }), 0]
++  },
++})
++
++export const ToggleBlock = Node.create({
++  name: 'toggleBlock',
++  group: 'block',
++  content: 'toggleTitle toggleBody',
++  defining: true,
++
++  addAttributes() {
++    return {
++      open: {
++        default: true,
++        parseHTML: (el) => el.hasAttribute('open') || el.getAttribute('data-open') !== 'false',
++        renderHTML: (attrs) => (attrs.open ? { open: '', 'data-open': 'true' } : { 'data-open': 'false' }),
++      },
++    }
++  },
++
++  parseHTML() {
++    return [{ tag: 'details' }, { tag: 'div[data-toggle-block]' }]
++  },
++
++  renderHTML({ node, HTMLAttributes }) {
++    return [
++      'details',
++      mergeAttributes(HTMLAttributes, {
++        class: 'md-toggle',
++        ...(node.attrs.open ? { open: '' } : {}),
++      }),
++      0,
++    ]
++  },
++
++  addNodeView() {
++    return ({ node, editor, getPos }) => {
++      let current = node
++      const dom = document.createElement('div')
++      const btn = document.createElement('button')
++      const contentDOM = document.createElement('div')
++
++      dom.className = 'md-toggle'
++      dom.dataset.toggleBlock = ''
++      btn.type = 'button'
++      btn.className = 'md-toggle-arrow'
++      btn.contentEditable = 'false'
++      btn.innerHTML =
++        '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M5 3.5L11.5 8L5 12.5Z" fill="currentColor"/></svg>'
++      contentDOM.className = 'md-toggle-content'
++      dom.append(btn, contentDOM)
++
++      const paint = () => {
++        const open = current.attrs.open !== false
++        dom.dataset.open = String(open)
++        btn.setAttribute('aria-expanded', String(open))
++        btn.setAttribute('aria-label', open ? '토글 접기' : '토글 펼치기')
++      }
++      paint()
++
++      btn.onmousedown = (e) => e.preventDefault()
++      btn.onclick = () => {
++        const pos = getPos()
++        if (typeof pos !== 'number') return
++        const nextOpen = current.attrs.open === false
++        let tr = editor.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, open: nextOpen })
++        if (!nextOpen) {
++          const bodyStart = pos + 1 + current.firstChild!.nodeSize
++          if (tr.selection.from >= bodyStart && tr.selection.from < pos + current.nodeSize) {
++            tr = tr.setSelection(TextSelection.create(tr.doc, pos + 2 + current.firstChild!.content.size))
++          }
++        }
++        editor.view.dispatch(tr)
++      }
++
++      return {
++        dom,
++        contentDOM,
++        update(next) {
++          if (next.type !== current.type) return false
++          current = next
++          paint()
++          return true
++        },
++        stopEvent: (e) => btn.contains(e.target as globalThis.Node),
++        ignoreMutation: (m) => m.target === btn || btn.contains(m.target) || (m.type === 'attributes' && m.target === dom),
++      }
++    }
++  },
++
++  addKeyboardShortcuts() {
++    return {
++      Enter: () => {
++        const { state, view } = this.editor
++        const { $from, $to } = state.selection
++        if ($from.parent.type.name !== 'toggleTitle' || !$from.sameParent($to)) return false
++        const pos = $from.before($from.depth - 1)
++        const toggle = $from.node($from.depth - 1)
++        const title = toggle.firstChild!
++        const body = toggle.lastChild!
++        const left = title.copy(title.content.cut(0, $from.parentOffset))
++        const tail = title.content.cut($to.parentOffset)
++        const emptyBody =
++          body.childCount === 1 &&
++          body.firstChild!.type.name === 'paragraph' &&
++          body.firstChild!.content.size === 0
++
++        if (toggle.attrs.open !== false) {
++          const p = state.schema.nodes.paragraph!.create(null, tail)
++          const children = emptyBody ? Fragment.from(p) : Fragment.from(p).append(body.content)
++          const replacement = toggle.copy(Fragment.fromArray([left, body.copy(children)]))
++          const tr = state.tr.replaceWith(pos, pos + toggle.nodeSize, replacement)
++          view.dispatch(tr.setSelection(TextSelection.create(tr.doc, pos + left.nodeSize + 3)).scrollIntoView())
++        } else {
++          const sibling = state.schema.nodes.paragraph!.create(null, tail)
++          const first = toggle.copy(Fragment.fromArray([left, body]))
++          const tr = state.tr.replaceWith(pos, pos + toggle.nodeSize, Fragment.fromArray([first, sibling]))
++          view.dispatch(tr.setSelection(TextSelection.create(tr.doc, pos + first.nodeSize + 1)).scrollIntoView())
++        }
++        return true
++      },
++      Backspace: () => {
++        const { state, view } = this.editor
++        const { $from, empty } = state.selection
++        if (!empty || $from.parentOffset !== 0 || $from.parent.type.name !== 'toggleTitle') return false
++        const pos = $from.before($from.depth - 1)
++        const toggle = $from.node($from.depth - 1)
++        const body = toggle.lastChild!
++        const emptyBody =
++          body.childCount === 1 &&
++          body.firstChild!.type.name === 'paragraph' &&
++          body.firstChild!.content.size === 0
++        const nodes = Fragment.from(
++          state.schema.nodes.paragraph!.create(null, toggle.firstChild!.content),
++        ).append(emptyBody ? Fragment.empty : body.content)
++        const tr = state.tr.replaceWith(pos, pos + toggle.nodeSize, nodes)
++        view.dispatch(tr.setSelection(TextSelection.create(tr.doc, pos + 1)).scrollIntoView())
++        return true
++      },
++    }
++  },
++
++  markdownTokenizer: {
++    name: 'toggleBlock',
++    level: 'block',
++    start: (src: string) => {
++      const m = /(?:^|\n)[ \t]*<details(?:\s+open)?\s*>/i.exec(src)
++      if (!m) return -1
++      return m.index + (m[0].startsWith('\n') ? 1 : 0)
++    },
++    tokenize: (src: string, _tokens: unknown, lexer: any) => {
++      const match = TOGGLE_BLOCK_RE.exec(src)
++      if (!match) return undefined
++      const open = Boolean(match[1])
++      const titleRaw = (match[2] ?? '').trim()
++      const bodyRaw = (match[3] ?? '').trim()
++      return {
++        type: 'toggleBlock',
++        raw: match[0],
++        open,
++        titleTokens: titleRaw ? lexer.inlineTokens(titleRaw, []) : [],
++        bodyTokens: bodyRaw ? lexer.blockTokens(bodyRaw, []) : [],
++      }
++    },
++  },
++
++  parseMarkdown: (token: Record<string, unknown>, helpers: any) => {
++    const titleChildren =
++      Array.isArray(token.titleTokens) && token.titleTokens.length > 0
++        ? helpers.parseInline(token.titleTokens)
++        : []
++    const bodyChildren =
++      Array.isArray(token.bodyTokens) && token.bodyTokens.length > 0
++        ? helpers.parseChildren(token.bodyTokens)
++        : [helpers.createNode('paragraph')]
++    return helpers.createNode('toggleBlock', { open: token.open === true }, [
++      helpers.createNode('toggleTitle', null, titleChildren),
++      helpers.createNode(
++        'toggleBody',
++        null,
++        bodyChildren.length > 0 ? bodyChildren : [helpers.createNode('paragraph')],
++      ),
++    ])
++  },
++
++  renderMarkdown: (node: any, helpers: any) => {
++    const open = node.attrs?.open !== false
++    const titleNode = node.content?.[0]
++    const bodyNode = node.content?.[1]
++    const title = titleNode?.content ? String(helpers.renderChildren(titleNode.content)).trim() : ''
++    const body = bodyNode?.content ? String(helpers.renderChildren(bodyNode.content, '\n\n')).trim() : ''
++    return `<details${open ? ' open' : ''}>\n<summary>${title || '토글'}</summary>\n\n${body}\n\n</details>`
++  },
++
++  addCommands() {
++    return {
++      insertToggleBlock:
++        () =>
++        ({ chain }) =>
++          chain()
++            .insertContent({
++              type: 'toggleBlock',
++              attrs: { open: true },
++              content: [
++                { type: 'toggleTitle', content: [{ type: 'text', text: '토글 제목' }] },
++                { type: 'toggleBody', content: [{ type: 'paragraph' }] },
++              ],
++            })
++            .focus()
++            .run(),
++    }
 +  },
 +})
 diff --git a/apps/markdown/src/renderer/editor/underline.ts b/apps/markdown/src/renderer/editor/underline.ts
@@ -5990,7 +7533,7 @@ index 78f2d60..fd7755b 100644
    if (!target.ok || 'canceled' in target) return target
    let task: import('pdfjs-dist').PDFDocumentLoadingTask | undefined
 diff --git a/apps/markdown/src/renderer/export/printHtml.ts b/apps/markdown/src/renderer/export/printHtml.ts
-index 3fe20d0..4cb5fb3 100644
+index 3fe20d0..650a0a1 100644
 --- a/apps/markdown/src/renderer/export/printHtml.ts
 +++ b/apps/markdown/src/renderer/export/printHtml.ts
 @@ -1,5 +1,5 @@
@@ -6046,7 +7589,23 @@ index 3fe20d0..4cb5fb3 100644
  .md-diagram-preview { margin: 0.8em 0; text-align: center; break-inside: avoid; }
  .md-diagram-preview svg { max-width: 100%; height: auto; }
  .tableWrapper { margin: 0.8em 0; }
-@@ -60,17 +81,22 @@ sup.md-footnote-ref { color: #0a69da; font-size: 0.78em; }
+@@ -57,20 +78,38 @@ sup.md-footnote-ref { color: #0a69da; font-size: 0.78em; }
+ .md-footnote-def-label { white-space: pre; }
+ .md-footnote-def-body > p { margin: 0.15em 0; }
+ .md-footnote-def + .md-footnote-def { margin-top: 0.2em; }
++.md-callout { margin: 0.8em 0; padding: 10px 14px; border-radius: 6px; border-left: 4px solid #3b82f6; background: #eff6ff; break-inside: avoid; }
++.md-callout-tip { border-left-color: #16a34a; background: #f0fdf4; }
++.md-callout-important { border-left-color: #9333ea; background: #faf5ff; }
++.md-callout-warning { border-left-color: #ea580c; background: #fff7ed; }
++.md-callout-caution { border-left-color: #dc2626; background: #fef2f2; }
++.md-callout-info { border-left-color: #0284c7; background: #f0f9ff; }
++.md-callout-head { font-weight: 600; margin-bottom: 4px; }
++.md-callout-body > :first-child { margin-top: 0; }
++.md-callout-body > :last-child { margin-bottom: 0; }
++.md-toggle { margin: 0.6em 0; }
++.md-toggle-title { font-weight: 600; }
++.md-toggle[data-open='false'] .md-toggle-body { display: none; }
++.md-toggle-body { padding-left: 1.2em; }
  @media print {
    /* High-quality rendering for text */
    body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
@@ -6071,7 +7630,7 @@ index 3fe20d0..4cb5fb3 100644
    const clone = editorRoot.cloneNode(true) as HTMLElement
    clone.removeAttribute('contenteditable')
    for (const el of clone.querySelectorAll('[contenteditable]'))
-@@ -83,11 +109,18 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -83,11 +122,18 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
      if (mark.tagName === 'SPAN' && mark.attributes.length === 0)
        mark.replaceWith(...mark.childNodes)
    }
@@ -6092,7 +7651,7 @@ index 3fe20d0..4cb5fb3 100644
    // an aliased wiki link prints as its alias, from the literal rather than the
    // view's hidden spans: a link under the caret has none, as it shows its syntax
    for (const link of clone.querySelectorAll('a.wiki-link')) {
-@@ -107,6 +140,9 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -107,6 +153,9 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
    // <base> lets the inlined KaTeX CSS resolve its relative font URLs from the
    // print iframe (which otherwise has no document URL to resolve against)
    const escapedBase = document.baseURI.replace(/"/g, '&quot;')
@@ -6102,7 +7661,7 @@ index 3fe20d0..4cb5fb3 100644
    return [
      '<!doctype html>',
      '<html>',
-@@ -115,7 +151,7 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -115,7 +164,7 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
      `<base href="${escapedBase}">`,
      `<title>${escapedTitle}</title>`,
      `<style>${katexCss}</style>`,
@@ -6382,7 +7941,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..3c8acbe 100644
+index 3226442..8e898de 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -6739,7 +8298,7 @@ index 3226442..3c8acbe 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,544 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,880 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -7284,6 +8843,342 @@ index 3226442..3c8acbe 100644
 +  color: var(--text-dim);
 +  font-style: italic;
 +}
++
++/* ---- Callout (> [!NOTE] / TIP / WARNING / ...) ---- */
++
++.doc-editor .md-callout {
++  margin: 0.9em 0;
++  padding: 10px 14px;
++  border-radius: 8px;
++  border-left: 4px solid #3b82f6;
++  background: rgba(59, 130, 246, 0.08);
++}
++
++.doc-editor .md-callout-tip {
++  border-left-color: #16a34a;
++  background: rgba(22, 163, 74, 0.08);
++}
++
++.doc-editor .md-callout-important {
++  border-left-color: #9333ea;
++  background: rgba(147, 51, 234, 0.08);
++}
++
++.doc-editor .md-callout-warning {
++  border-left-color: #ea580c;
++  background: rgba(234, 88, 12, 0.09);
++}
++
++.doc-editor .md-callout-caution {
++  border-left-color: #dc2626;
++  background: rgba(220, 38, 38, 0.09);
++}
++
++.doc-editor .md-callout-info {
++  border-left-color: #0284c7;
++  background: rgba(2, 132, 199, 0.08);
++}
++
++.doc-editor .md-callout-head {
++  margin-bottom: 4px;
++  user-select: none;
++}
++
++.doc-editor .md-callout-kind-btn {
++  display: inline-flex;
++  align-items: center;
++  gap: 5px;
++  padding: 1px 6px;
++  margin-left: -6px;
++  border: none;
++  border-radius: 5px;
++  background: transparent;
++  color: var(--text);
++  font-size: 13px;
++  font-weight: 600;
++  cursor: pointer;
++}
++
++.doc-editor .md-callout-kind-btn:hover:not(:disabled) {
++  background: rgba(0, 0, 0, 0.06);
++}
++
++.doc-editor .md-callout-body > :first-child {
++  margin-top: 0;
++}
++
++.doc-editor .md-callout-body > :last-child {
++  margin-bottom: 0;
++}
++
++/* ---- Toggle (<details><summary>...</summary>...) ---- */
++
++.doc-editor .md-toggle {
++  display: flex;
++  align-items: flex-start;
++  gap: 6px;
++  margin: 0.55em 0;
++}
++
++.doc-editor .md-toggle-arrow {
++  flex: 0 0 auto;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  width: 22px;
++  height: 24px;
++  margin-top: 1px;
++  border: none;
++  border-radius: 4px;
++  background: transparent;
++  color: var(--text-dim);
++  cursor: pointer;
++  transition: transform 140ms ease, background 120ms ease;
++}
++
++.doc-editor .md-toggle-arrow:hover {
++  background: var(--hover);
++  color: var(--text);
++}
++
++.doc-editor .md-toggle[data-open='true'] > .md-toggle-arrow svg {
++  transform: rotate(90deg);
++}
++
++.doc-editor .md-toggle-content {
++  flex: 1;
++  min-width: 0;
++}
++
++.doc-editor .md-toggle-title {
++  list-style: none;
++  font-weight: 600;
++  line-height: 1.65;
++  cursor: text;
++}
++
++.doc-editor .md-toggle-title::-webkit-details-marker {
++  display: none;
++}
++
++.doc-editor .md-toggle[data-open='false'] .md-toggle-body {
++  display: none;
++}
++
++.doc-editor .md-toggle-body {
++  margin-top: 2px;
++  padding-left: 2px;
++}
++
++.doc-editor .md-toggle-body > :first-child {
++  margin-top: 0;
++}
++
++.doc-editor .md-toggle-body > :last-child {
++  margin-bottom: 0;
++}
++
++/* ---- Inline Text & Background Color Picker ---- */
++
++.md-color-wrap {
++  position: relative;
++  display: inline-flex;
++  align-items: center;
++  anchor-name: --md-color-anchor;
++  anchor-scope: --md-color-anchor;
++}
++
++.md-color-btn-glyph {
++  display: inline-block;
++  font-weight: 700;
++  font-size: 13px;
++  line-height: 1;
++  border-bottom: 2.5px solid #dc2626;
++  padding: 0 1px;
++}
++
++.md-color-menu {
++  position: fixed;
++  position-anchor: --md-color-anchor;
++  top: calc(anchor(bottom) + 6px);
++  left: anchor(left);
++  position-try-fallbacks: flip-inline;
++  z-index: 80;
++  width: 212px;
++  padding: 10px;
++  border-radius: 10px;
++  background: var(--surface);
++  border: 1px solid var(--border-strong);
++  box-shadow: 0 10px 28px var(--md-shadow-color, rgba(0, 0, 0, 0.16));
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++}
++
++.md-color-section-label {
++  font-size: 11px;
++  font-weight: 600;
++  color: var(--text-dim);
++}
++
++.md-color-grid {
++  display: grid;
++  grid-template-columns: repeat(5, 1fr);
++  gap: 5px;
++}
++
++.md-color-swatch {
++  height: 28px;
++  border-radius: 6px;
++  border: 1px solid var(--border);
++  background: var(--surface);
++  color: var(--text);
++  font-size: 13px;
++  font-weight: 700;
++  cursor: pointer;
++}
++
++.md-color-swatch:hover {
++  border-color: var(--accent);
++  transform: translateY(-1px);
++}
++
++.md-inline-color {
++  border-radius: 3px;
++  padding: 0 1px;
++}
++
++/* ---- Emoji (:emoji) & Date (@오늘) Quick Popups ---- */
++
++.md-emoji-menu,
++.md-date-menu {
++  position: fixed;
++  z-index: 95;
++  width: 236px;
++  max-height: 290px;
++  overflow-y: auto;
++  padding: 5px;
++  border-radius: 10px;
++  background: var(--surface);
++  border: 1px solid var(--border-strong);
++  box-shadow: 0 10px 28px var(--md-shadow-color, rgba(0, 0, 0, 0.16));
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
++  font-size: 12.5px;
++  color: var(--text);
++}
++
++.md-emoji-menu[hidden],
++.md-date-menu[hidden] {
++  display: none;
++}
++
++.md-emoji-item,
++.md-date-item {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  width: 100%;
++  padding: 5px 8px;
++  border: none;
++  border-radius: 6px;
++  background: transparent;
++  color: var(--text);
++  text-align: left;
++  cursor: pointer;
++  font-size: 12.5px;
++}
++
++.md-emoji-item:hover,
++.md-emoji-item.active,
++.md-date-item:hover,
++.md-date-item.active {
++  background: var(--accent-soft);
++  color: var(--accent-dark);
++}
++
++.md-emoji-glyph {
++  font-size: 16px;
++  line-height: 1;
++}
++
++.md-date-item {
++  justify-content: space-between;
++}
++
++.md-date-val {
++  font-size: 11.5px;
++  color: var(--text-dim);
++  font-variant-numeric: tabular-nums;
++}
++
++.md-date-fmt-row {
++  display: flex;
++  gap: 4px;
++  padding-bottom: 4px;
++  margin-bottom: 2px;
++  border-bottom: 1px solid var(--border);
++}
++
++.md-date-fmt-btn {
++  flex: 1;
++  padding: 3px 4px;
++  border: 1px solid var(--border);
++  border-radius: 5px;
++  background: transparent;
++  color: var(--text-dim);
++  font-size: 10.5px;
++  cursor: pointer;
++}
++
++.md-date-fmt-btn.on {
++  background: var(--accent-soft);
++  border-color: var(--accent);
++  color: var(--accent-dark);
++  font-weight: 600;
++}
++
++.md-date-custom {
++  padding-top: 4px;
++  margin-top: 2px;
++  border-top: 1px solid var(--border);
++}
++
++.md-date-input {
++  width: 100%;
++  box-sizing: border-box;
++  padding: 4px 6px;
++  border-radius: 6px;
++  border: 1px solid var(--border);
++  background: var(--canvas);
++  color: var(--text);
++  font-size: 12px;
++}
++
++/* ---- Table Filter Alignment & Exclude Empty Row ---- */
++
++.tm-filter-align-row {
++  display: flex;
++  align-items: center;
++  gap: 4px;
++}
++
++.tm-filter-align-label {
++  font-size: 11px;
++  color: var(--text-dim);
++  margin-right: 2px;
++}
++
++.tm-filter-noempty {
++  margin-left: auto;
++  display: inline-flex;
++  align-items: center;
++  gap: 4px;
++  font-size: 11px;
++  cursor: pointer;
++  user-select: none;
++}
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..fd5faee 100644
 --- a/apps/markdown/src/shared/ipc.ts
@@ -7794,6 +9689,138 @@ index 0000000..7964cc2
 +    expect(uiOp(editor, { op: 'setStyle', target: 'selection', style: 'underline', mode: 'toggle' })).toBe(true)
 +    expect(editor.getHTML()).toContain('<u>테스트</u>')
 +    expect(editor.getMarkdown()).toContain('<u>테스트</u>')
++    editor.destroy()
++  })
++})
+diff --git a/apps/markdown/tests/mycel-features.test.ts b/apps/markdown/tests/mycel-features.test.ts
+new file mode 100644
+index 0000000..742a671
+--- /dev/null
++++ b/apps/markdown/tests/mycel-features.test.ts
+@@ -0,0 +1,126 @@
++/** @vitest-environment jsdom */
++import { describe, expect, it } from 'vitest'
++import { Editor } from '@tiptap/core'
++import { Markdown } from '@tiptap/markdown'
++import { buildExtensions } from '../src/renderer/editor/extensions'
++import { patchInlineParsing } from '../src/renderer/editor/inlineTokens'
++import { applyInlineColor } from '../src/renderer/editor/textColor'
++import { emojiTrigger, searchEmojis } from '../src/renderer/editor/emojiSuggest'
++import { dateTrigger, formatLocalDate } from '../src/renderer/editor/dateInsert'
++import {
++  findActiveTableContext,
++  setActiveTableColumnAlign,
++  setTableFilter,
++} from '../src/renderer/editor/tableSortFilter'
++
++function makeEditor(markdown = ''): Editor {
++  const editor = new Editor({
++    extensions: [
++      Markdown,
++      ...buildExtensions({
++        slashController: {
++          onOpen: () => {},
++          onUpdate: () => {},
++          onKeyDown: () => false,
++          onClose: () => {},
++        },
++        slashItems: () => [],
++      }),
++    ],
++  })
++  patchInlineParsing(editor.markdown)
++  if (markdown) {
++    editor.commands.setContent(markdown, { contentType: 'markdown' })
++  }
++  return editor
++}
++
++describe('Callout (> [!NOTE] / [!WARNING])', () => {
++  it('parses and serializes GitHub/Obsidian callouts cleanly', () => {
++    const md = '> [!WARNING] 주의사항\n> 중요한 내용입니다.'
++    const editor = makeEditor(md)
++    expect(editor.getHTML()).toContain('data-callout-kind="WARNING"')
++    const out = editor.getMarkdown()
++    expect(out).toContain('> [!WARNING] 주의사항')
++    expect(out).toContain('> 중요한 내용입니다.')
++    editor.destroy()
++  })
++})
++
++describe('ToggleBlock (<details><summary>)', () => {
++  it('parses and serializes standard HTML <details> blocks', () => {
++    const md = '<details open>\n<summary>자세히 보기</summary>\n\n숨겨진 본문입니다.\n\n</details>'
++    const editor = makeEditor(md)
++    expect(editor.getHTML()).toContain('자세히 보기')
++    expect(editor.getHTML()).toContain('숨겨진 본문입니다.')
++    const out = editor.getMarkdown()
++    expect(out).toContain('<details open>')
++    expect(out).toContain('<summary>자세히 보기</summary>')
++    expect(out).toContain('숨겨진 본문입니다.')
++    editor.destroy()
++  })
++})
++
++describe('InlineColor (<span style="color:...;background-color:...">)', () => {
++  it('parses, applies independently on text/background channels, and round-trips', () => {
++    const editor = makeEditor('일반 <span style="color:#dc2626">빨강</span> 끝')
++    expect(editor.getHTML()).toMatch(/color:\s*(?:#dc2626|rgb\(220,\s*38,\s*38\))/i)
++    expect(editor.getMarkdown()).toContain('<span style="color:#dc2626">빨강</span>')
++
++    editor.commands.setContent('색상 테스트')
++    editor.commands.setTextSelection({ from: 1, to: 3 })
++    expect(applyInlineColor(editor, 'color', 'blue')).toBe(true)
++    expect(applyInlineColor(editor, 'background', 'yellow')).toBe(true)
++    const out = editor.getMarkdown()
++    expect(out).toContain('color:#1d4ed8')
++    expect(out).toContain('background-color:#faf3d9')
++    editor.destroy()
++  })
++})
++
++describe('EmojiSuggest & DateQuickInsert helpers', () => {
++  it('triggers and matches Korean and English emoji keywords', () => {
++    expect(emojiTrigger('완료 :체크')).toEqual({ offset: 3, query: '체크' })
++    expect(searchEmojis('체크')[0]?.unicode).toBe('✅')
++    expect(searchEmojis('rocket')[0]?.unicode).toBe('🚀')
++  })
++
++  it('triggers @오늘/@date and formats dates cleanly', () => {
++    expect(dateTrigger('마감 @오늘')).toEqual({ offset: 3, query: '오늘' })
++    expect(dateTrigger('hello @user')).toBeNull()
++    const sample = new Date(2026, 11, 6)
++    expect(formatLocalDate(sample, 'iso')).toBe('2026-12-06')
++    expect(formatLocalDate(sample, 'ko')).toBe('2026년 12월 6일')
++    expect(formatLocalDate(sample, 'dot')).toBe('2026. 12. 6.')
++  })
++})
++
++describe('Table exclude-empty filter & column textAlign', () => {
++  it('excludes blank rows and serializes GFM column alignment', () => {
++    const md = [
++      '| 항목 | 금액 |',
++      '| --- | --- |',
++      '| A | 100 |',
++      '| B |  |',
++    ].join('\n')
++    const editor = makeEditor(md)
++    let firstCell = 1
++    editor.state.doc.descendants((node, pos) => {
++      if (node.type.name === 'tableHeader') {
++        firstCell = pos + 2
++        return false
++      }
++      return true
++    })
++    editor.commands.setTextSelection(firstCell)
++    const ctx0 = findActiveTableContext(editor.state)!
++    expect(ctx0.visibleRowCount).toBe(2)
++
++    setTableFilter(editor, ctx0.tablePos, { query: '', columnValues: {}, excludeEmptyCols: [1] })
++    expect(findActiveTableContext(editor.state)!.visibleRowCount).toBe(1)
++
++    expect(setActiveTableColumnAlign(editor, 1, 'right')).toBe(true)
++    expect(editor.getMarkdown()).toContain('---:')
 +    editor.destroy()
 +  })
 +})
