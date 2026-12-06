@@ -886,7 +886,7 @@ index 9e79b3e..cdbb210 100644
  // open documents dragged from the OS onto this tab as a new shell tab
  installDropOpenBridge()
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..4980356 100644
+index a202798..857dc8d 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -95,6 +95,19 @@ import type { DiagramLanguage } from './editor/diagrams'
@@ -909,7 +909,7 @@ index a202798..4980356 100644
  import { appendMarkdownAtEnd, joinNoteAppends } from './note-append'
  
  type LoadStatus = 'loading' | 'ready' | 'error'
-@@ -236,6 +249,20 @@ export default function App() {
+@@ -236,6 +249,23 @@ export default function App() {
    const [backlinksOpen, setBacklinksOpen] = useState(false)
    const [tagsOpen, setTagsOpen] = useState(false)
    const [graphOpen, setGraphOpen] = useState(false)
@@ -919,18 +919,21 @@ index a202798..4980356 100644
 +  const [pageViewMetrics, setPageViewMetrics] = useState<PageViewMetrics>({
 +    totalPages: 1,
 +    pageStepPx: 1151,
++    inlineBreaks: [],
 +  })
 +  const [currentPage, setCurrentPage] = useState(1)
 +  const updatePageViewPrefs = useCallback((next: PageViewPrefs) => {
 +    pageViewPrefsRef.current = next
 +    setPageViewPrefs(next)
 +    savePageViewPrefs(next)
-+    refreshPageView(editorRef.current?.view)
 +  }, [])
++  useEffect(() => {
++    refreshPageView(editorRef.current?.view)
++  }, [pageViewPrefs])
    const [sourceViewOpen, setSourceViewOpen] = useState(false)
    const [sourceText, setSourceText] = useState('')
    const sourceViewOpenRef = useRef(false)
-@@ -332,6 +359,20 @@ export default function App() {
+@@ -332,6 +362,20 @@ export default function App() {
      })()
    }, [])
  
@@ -951,7 +954,7 @@ index a202798..4980356 100644
    /**
     * Land on the heading a wiki link pointed at. The fragment waited in main
     * for this path — the shell activates an open tab without waking anything —
-@@ -396,7 +437,10 @@ export default function App() {
+@@ -396,7 +440,10 @@ export default function App() {
      return buildExtensions({
        slashController: controller,
        slashItems: () =>
@@ -963,18 +966,28 @@ index a202798..4980356 100644
        wikiSuggestController,
        wikiLink: {
          getDocumentPath: () => filePathRef.current ?? '',
-@@ -423,8 +467,18 @@ export default function App() {
+@@ -423,8 +470,28 @@ export default function App() {
          onCopied: (link) => showToast(translate('blockLinkCopied', { link })),
          onNothing: () => showToast(translate('blockLinkNone'), 'error'),
        },
 +      pageView: {
 +        getConfig: () => pageViewPrefsRef.current,
 +        onMetrics: (metrics) => {
-+          setPageViewMetrics((prev) =>
-+            prev.totalPages === metrics.totalPages && prev.pageStepPx === metrics.pageStepPx
-+              ? prev
-+              : metrics,
-+          )
++          setPageViewMetrics((prev) => {
++            if (
++              prev.totalPages === metrics.totalPages &&
++              prev.pageStepPx === metrics.pageStepPx &&
++              prev.inlineBreaks.length === metrics.inlineBreaks.length &&
++              prev.inlineBreaks.every(
++                (b, i) =>
++                  b.topPx === metrics.inlineBreaks[i]?.topPx &&
++                  b.pageNumber === metrics.inlineBreaks[i]?.pageNumber,
++              )
++            ) {
++              return prev
++            }
++            return metrics
++          })
 +        },
 +      },
      })
@@ -983,7 +996,7 @@ index a202798..4980356 100644
  
    // status-bar text statistics: Word's CJK counting rule (asian chars count
    // one by one, non-asian words by whitespace) shared with the docs status bar
-@@ -471,6 +525,28 @@ export default function App() {
+@@ -471,6 +538,28 @@ export default function App() {
      setImageBaseDir(filePath ? dirOf(filePath) : null)
    }, [filePath])
  
@@ -1012,7 +1025,7 @@ index a202798..4980356 100644
    /**
     * Read `path` and put it on the surface its extension calls for. Shared by
     * the initial load and by a rename that crossed surfaces, so a file cannot
-@@ -827,9 +903,14 @@ export default function App() {
+@@ -827,9 +916,14 @@ export default function App() {
          const imageSources = imageSourcesFromEditor(current)
          // Save As can write the rendered document as a PDF instead; the HTML
          // comes from what is on screen (pending edits included)
@@ -1028,7 +1041,7 @@ index a202798..4980356 100644
              : undefined
          const result = await window.markdownApi.save({
            text,
-@@ -837,7 +918,7 @@ export default function App() {
+@@ -837,7 +931,7 @@ export default function App() {
            mode,
            suggestedName,
            auto,
@@ -1037,7 +1050,7 @@ index a202798..4980356 100644
          })
          if (result.ok && 'path' in result) {
            // A PDF target is an export of this document: its path, unsaved edits
-@@ -950,11 +1031,13 @@ export default function App() {
+@@ -950,11 +1044,13 @@ export default function App() {
                ),
              ].map((image) => image.decode().catch(() => {})),
            )
@@ -1052,7 +1065,7 @@ index a202798..4980356 100644
            )
            if (!result.ok) throw new Error(result.error)
            if ('canceled' in result) {
-@@ -978,10 +1061,12 @@ export default function App() {
+@@ -978,10 +1074,12 @@ export default function App() {
        }
        try {
          if (format === 'pdf') {
@@ -1066,7 +1079,7 @@ index a202798..4980356 100644
              ...(outPath ? { outPath } : {}),
            })
            if (!result.ok) console.error('[markdown] pdf export failed:', result.error)
-@@ -1099,9 +1184,10 @@ export default function App() {
+@@ -1099,9 +1197,10 @@ export default function App() {
      } else {
        selectionRoot = selectionPrintRoot(current.view)
      }
@@ -1079,7 +1092,7 @@ index a202798..4980356 100644
        title,
      }
    }, [sourceMode])
-@@ -1126,7 +1212,7 @@ export default function App() {
+@@ -1126,7 +1225,7 @@ export default function App() {
          editor: {
            html: snap.html,
            pages: null,
@@ -1088,7 +1101,7 @@ index a202798..4980356 100644
            name: snap.title,
          },
          job: { deviceName: '', copies: 1, collate: true, duplex: 'simplex' },
-@@ -1148,7 +1234,7 @@ export default function App() {
+@@ -1148,7 +1247,7 @@ export default function App() {
      try {
        const res = await window.markdownApi.renderPrintPreview({
          html: snap.html,
@@ -1097,7 +1110,7 @@ index a202798..4980356 100644
        })
        if (!res.ok) return null
        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-@@ -1573,6 +1659,11 @@ export default function App() {
+@@ -1573,6 +1672,11 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -1109,7 +1122,7 @@ index a202798..4980356 100644
        />
        {status === 'loading' && <div className="center-note">{t('loading')}</div>}
        <div className="app-main" style={status === 'ready' ? undefined : { display: 'none' }}>
-@@ -1662,8 +1753,47 @@ export default function App() {
+@@ -1662,10 +1766,64 @@ export default function App() {
                <div
                  className={`editor-scroll${sourceViewOpen ? ' source-off' : ''}`}
                  ref={scrollRef}
@@ -1157,8 +1170,25 @@ index a202798..4980356 100644
 +                >
                    {fmOpen && <FrontmatterPanel value={fmText} onChange={onFrontmatterChange} />}
                    <EditorContent editor={editor} />
++                  {pageViewPrefs.enabled &&
++                    pageViewMetrics.inlineBreaks.map((brk) => (
++                      <div
++                        key={`pv-inline-${brk.pageNumber}-${brk.topPx}`}
++                        className="md-pv-inline-break"
++                        style={{ top: `${brk.topPx}px` }}
++                        aria-hidden="true"
++                      >
++                        {pageViewPrefs.showPageNumbers && (
++                          <span className="md-pv-inline-break-badge">
++                            {brk.pageNumber} / {pageViewMetrics.totalPages} 쪽
++                          </span>
++                        )}
++                      </div>
++                    ))}
                  </div>
-@@ -1698,6 +1828,12 @@ export default function App() {
+               </div>
+               {sourceViewOpen && (
+@@ -1698,6 +1856,12 @@ export default function App() {
                    })}
                  </span>
                )}
@@ -1171,7 +1201,7 @@ index a202798..4980356 100644
              </div>
              <div className="status-right">
                {statusText && (
-@@ -1798,6 +1934,7 @@ export default function App() {
+@@ -1798,6 +1962,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -1245,7 +1275,7 @@ index 4630959..c42c843 100644
 +  return <>{children}</>
  }
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..fc88c9c 100644
+index 6a83202..c31bc34 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -1303,7 +1333,7 @@ index 6a83202..fc88c9c 100644
  const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> = {
    'notion-light': 'Notion Light',
    'notion-dark': 'Notion Dark',
-@@ -173,6 +203,175 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
+@@ -173,6 +203,178 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
    newsprint: 'Newsprint',
  }
  
@@ -1379,7 +1409,10 @@ index 6a83202..fc88c9c 100644
 +          onMouseDown={(e) => e.stopPropagation()}
 +        >
 +          <div className="md-pv-row md-pv-row-toggle">
-+            <span className="md-pv-title">페이지 보기</span>
++            <div>
++              <div className="md-pv-title">페이지 보기</div>
++              <div className="md-pv-desc">문서를 용지 크기에 맞게 자동 구분</div>
++            </div>
 +            <label className={`md-pv-switch${prefs.enabled ? ' on' : ''}`}>
 +              <input
 +                type="checkbox"
@@ -1479,7 +1512,7 @@ index 6a83202..fc88c9c 100644
  /** Paper theme picker: a ribbon button with a small theme list. Selecting a
   *  theme persists through the caller and re-scopes the paper via
   *  data-markdown-theme (see markdown-themes.css). */
-@@ -391,6 +590,9 @@ export function Ribbon({
+@@ -391,6 +593,9 @@ export function Ribbon({
    quickPrintPrefStore,
    getPrintPageCount,
    onQuickPrintNotice,
@@ -1489,7 +1522,7 @@ index 6a83202..fc88c9c 100644
  }: Props) {
    const { t, lang } = useI18n()
    // Settings › Editors and AI: while AI is off the band has no AI entry at all
-@@ -531,6 +733,19 @@ export function Ribbon({
+@@ -531,6 +736,19 @@ export function Ribbon({
        },
      )
    }
@@ -1509,7 +1542,7 @@ index 6a83202..fc88c9c 100644
    viewTools.push({
      key: 'theme',
      node: (
-@@ -647,6 +862,8 @@ export function Ribbon({
+@@ -647,6 +865,8 @@ export function Ribbon({
      <div className={`ribbon ${collapse.rootClass}`} ref={collapse.rootRef}>
        {/* quick-access row above the toolbar (save / undo / redo / autosave), same as the docs QAT row */}
        <div className="ribbon-tabs">
@@ -1518,7 +1551,7 @@ index 6a83202..fc88c9c 100644
          <button
            type="button"
            className="qa-btn"
-@@ -725,6 +942,8 @@ export function Ribbon({
+@@ -725,6 +945,8 @@ export function Ribbon({
              onChange={(e) => onToggleAutoSave(e.target.checked)}
            />
          </label>
@@ -3712,10 +3745,10 @@ index 0000000..a0acc49
 +})
 diff --git a/apps/markdown/src/renderer/editor/pageView.ts b/apps/markdown/src/renderer/editor/pageView.ts
 new file mode 100644
-index 0000000..0ebc299
+index 0000000..a946b50
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/pageView.ts
-@@ -0,0 +1,400 @@
+@@ -0,0 +1,443 @@
 +import { Extension } from '@tiptap/core'
 +import { Plugin, PluginKey } from '@tiptap/pm/state'
 +import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
@@ -3756,9 +3789,17 @@ index 0000000..0ebc299
 +  enabled: boolean
 +}
 +
++export interface InlinePageBreak {
++  /** Y offset in CSS px relative to .doc-page top */
++  topPx: number
++  /** 1-based page number finishing at this line */
++  pageNumber: number
++}
++
 +export interface PageViewMetrics {
 +  totalPages: number
 +  pageStepPx: number
++  inlineBreaks: InlinePageBreak[]
 +}
 +
 +export const PAGE_GAP_PX = 28
@@ -3811,21 +3852,39 @@ index 0000000..0ebc299
 +  return { height, marginTop, marginBottom }
 +}
 +
-+function computePageLayout(view: EditorView, config: PageViewConfig): PageViewLayoutState {
++function offsetTopWithin(el: HTMLElement, ancestor: HTMLElement): number {
++  let top = 0
++  let cur: HTMLElement | null = el
++  while (cur && cur !== ancestor) {
++    top += cur.offsetTop
++    cur = cur.offsetParent as HTMLElement | null
++  }
++  return top
++}
++
++function computePageLayout(
++  view: EditorView,
++  config: PageViewConfig,
++): { layout: PageViewLayoutState; inlineBreaks: InlinePageBreak[] } {
 +  const { heightPx: pageHeightPx } = paperPixelSize(config.pageSize, config.landscape)
 +  const marginPx = marginInchesToPx(MARKDOWN_MARGIN_PRESETS[config.marginPreset])
 +  if (!config.enabled) {
 +    return {
-+      ...EMPTY_STATE,
-+      pageHeightPx,
-+      marginPx,
-+      showPageNumbers: config.showPageNumbers,
-+      enabled: false,
++      layout: {
++        ...EMPTY_STATE,
++        pageHeightPx,
++        marginPx,
++        showPageNumbers: config.showPageNumbers,
++        enabled: false,
++      },
++      inlineBreaks: [],
 +    }
 +  }
 +
++  const docPageEl = view.dom.closest<HTMLElement>('.doc-page')
 +  const contentHeightPx = Math.max(120, pageHeightPx - marginPx * 2)
 +  const breaks: PageBreakMark[] = []
++  const inlineBreaks: InlinePageBreak[] = []
 +  let currentPage = 1
 +  let usedPx = 0
 +  let prevMarginBottom = 0
@@ -3857,6 +3916,7 @@ index 0000000..0ebc299
 +    // CSS vertical margin collapsing between adjacent sibling blocks
 +    const collapsedGap = usedPx === 0 ? 0 : Math.max(prevMarginBottom, marginTop)
 +    const addedPx = collapsedGap + height
++    let usedBeforeBlock = usedPx + collapsedGap
 +
 +    if (forceBreakNext || (usedPx > 0 && usedPx + addedPx > contentHeightPx)) {
 +      const fillerPx = Math.max(0, Math.round(contentHeightPx - usedPx))
@@ -3868,6 +3928,7 @@ index 0000000..0ebc299
 +      })
 +      currentPage += 1
 +      usedPx = height
++      usedBeforeBlock = 0
 +      prevMarginBottom = marginBottom
 +      forceBreakNext = false
 +    } else {
@@ -3875,11 +3936,20 @@ index 0000000..0ebc299
 +      prevMarginBottom = marginBottom
 +    }
 +
-+    // If a single block is taller than a whole page, account for the extra pages it spans
++    // If a single block (e.g. a long list, table, or code block) is taller than one page,
++    // place visual page-boundary overlays at every paper-height multiple inside it.
 +    if (usedPx > contentHeightPx) {
-+      const extraPages = Math.floor((usedPx - 1) / contentHeightPx)
-+      currentPage += extraPages
-+      usedPx = usedPx - extraPages * contentHeightPx
++      const blockTop = docPageEl ? offsetTopWithin(dom, docPageEl) : dom.offsetTop
++      let cutOffset = contentHeightPx - usedBeforeBlock
++      while (cutOffset < height - 12) {
++        inlineBreaks.push({
++          topPx: Math.round(blockTop + cutOffset),
++          pageNumber: currentPage,
++        })
++        currentPage += 1
++        cutOffset += contentHeightPx
++      }
++      usedPx = Math.max(0, height - (cutOffset - contentHeightPx))
 +    }
 +  })
 +
@@ -3887,13 +3957,16 @@ index 0000000..0ebc299
 +  const lastPageFillerPx = Math.max(0, Math.round(contentHeightPx - usedPx))
 +
 +  return {
-+    breaks,
-+    lastPageFillerPx,
-+    totalPages,
-+    pageHeightPx,
-+    marginPx,
-+    showPageNumbers: config.showPageNumbers,
-+    enabled: true,
++    layout: {
++      breaks,
++      lastPageFillerPx,
++      totalPages,
++      pageHeightPx,
++      marginPx,
++      showPageNumbers: config.showPageNumbers,
++      enabled: true,
++    },
++    inlineBreaks,
 +  }
 +}
 +
@@ -4061,15 +4134,17 @@ index 0000000..0ebc299
 +            raf = 0
 +            if (destroyed) return
 +            const config = getConfig()
-+            const next = computePageLayout(editorView, config)
++            const { layout: next, inlineBreaks } = computePageLayout(editorView, config)
 +            const prev = pageViewKey.getState(editorView.state) ?? EMPTY_STATE
 +            onMetrics({
 +              totalPages: next.totalPages,
 +              pageStepPx: next.pageHeightPx + PAGE_GAP_PX,
++              inlineBreaks,
 +            })
 +            if (!sameLayout(prev, next)) {
 +              const tr = editorView.state.tr.setMeta(pageViewKey, next)
 +              tr.setMeta('addToHistory', false)
++              tr.setMeta('uiOnly', true)
 +              editorView.dispatch(tr)
 +            }
 +          }
@@ -4114,6 +4189,7 @@ index 0000000..0ebc299
 +  if (!view) return
 +  const tr = view.state.tr.setMeta('pageViewRefresh', true)
 +  tr.setMeta('addToHistory', false)
++  tr.setMeta('uiOnly', true)
 +  view.dispatch(tr)
 +}
 diff --git a/apps/markdown/src/renderer/editor/slashCommand.ts b/apps/markdown/src/renderer/editor/slashCommand.ts
@@ -4835,7 +4911,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..fe7ec20 100644
+index 3226442..6ae1efd 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -5192,7 +5268,7 @@ index 3226442..fe7ec20 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,327 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,362 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -5205,6 +5281,7 @@ index 3226442..fe7ec20 100644
 +}
 +
 +.doc-page.md-page-view {
++  position: relative;
 +  width: var(--pv-width, 794px);
 +  max-width: none;
 +  min-height: var(--pv-height, 1123px);
@@ -5213,6 +5290,34 @@ index 3226442..fe7ec20 100644
 +  box-sizing: border-box;
 +  border-radius: 2px;
 +  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.11), 0 0 0 1px var(--border);
++}
++
++/* Inline page-break overlay for tall single blocks (long lists, tables, code blocks) */
++.md-pv-inline-break {
++  position: absolute;
++  left: 0;
++  right: 0;
++  height: 0;
++  border-top: 1.5px dashed var(--accent);
++  opacity: 0.72;
++  pointer-events: none;
++  user-select: none;
++  z-index: 5;
++}
++
++.md-pv-inline-break-badge {
++  position: absolute;
++  right: 12px;
++  top: -11px;
++  padding: 2px 8px;
++  border-radius: 999px;
++  background: var(--surface);
++  border: 1px solid var(--border-strong);
++  font-size: 10.5px;
++  font-weight: 500;
++  color: var(--text-dim);
++  font-variant-numeric: tabular-nums;
++  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
 +}
 +
 +.md-pv-break-widget,
@@ -5356,6 +5461,12 @@ index 3226442..fe7ec20 100644
 +.md-pv-title {
 +  font-size: 13px;
 +  font-weight: 600;
++}
++
++.md-pv-desc {
++  font-size: 10.5px;
++  color: var(--text-dim);
++  margin-top: 1px;
 +}
 +
 +.md-pv-switch {
