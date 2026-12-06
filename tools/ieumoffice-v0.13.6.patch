@@ -2717,7 +2717,7 @@ index 0000000..858af50
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..164b8f1 100644
+index 6a83202..05a62a0 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -3443,13 +3443,57 @@ index 6a83202..164b8f1 100644
  }: Props) {
    const { t, lang } = useI18n()
    // Settings › Editors and AI: while AI is off the band has no AI entry at all
-@@ -401,6 +1043,42 @@ export function Ribbon({
+@@ -401,6 +1043,86 @@ export function Ribbon({
    })
    const [linkOpen, setLinkOpen] = useState(false)
    const [linkUrl, setLinkUrl] = useState('')
-+  const [ribbonTab, setRibbonTab] = useState<'home' | 'insert' | 'view'>('home')
++  const [ribbonTab, setRibbonTab] = useState<'home' | 'insert' | 'page' | 'view'>('home')
 +  const [peeking, setPeeking] = useState(false)
 +  const activeTab = sourceMode ? 'view' : ribbonTab
++
++  const handleClipboardCut = () => {
++    if (!editor || editor.state.selection.empty) return
++    const { from, to } = editor.state.selection
++    const text = editor.state.doc.textBetween(from, to, '\n')
++    editor.chain().focus().run()
++    if (!document.execCommand('cut')) {
++      void navigator.clipboard?.writeText(text).catch(() => {})
++      editor.chain().focus().deleteSelection().run()
++    }
++  }
++
++  const handleClipboardCopy = () => {
++    if (!editor || editor.state.selection.empty) return
++    const { from, to } = editor.state.selection
++    const text = editor.state.doc.textBetween(from, to, '\n')
++    editor.chain().focus().run()
++    if (!document.execCommand('copy')) {
++      void navigator.clipboard?.writeText(text).catch(() => {})
++    }
++  }
++
++  const handleClipboardPaste = (plainOnly: boolean) => {
++    if (!editor) return
++    void (async () => {
++      try {
++        const text = await navigator.clipboard.readText()
++        if (!text) return
++        if (plainOnly) {
++          const lines = text.replace(/\r\n/g, '\n').split('\n')
++          const content: Array<Record<string, unknown>> = []
++          lines.forEach((line, idx) => {
++            if (idx > 0) content.push({ type: 'hardBreak' })
++            if (line) content.push({ type: 'text', text: line })
++          })
++          editor.chain().focus().insertContent(content.length > 0 ? content : text).run()
++        } else {
++          editor.chain().focus().insertContent(text, { contentType: 'markdown' }).run()
++        }
++      } catch {
++        // clipboard read denied
++      }
++    })()
++  }
 +
 +  // Reset temporary peek whenever the ribbon is permanently expanded
 +  useEffect(() => {
@@ -3486,7 +3530,7 @@ index 6a83202..164b8f1 100644
    const linkInputRef = useRef<HTMLInputElement>(null)
    const linkAnchorRef = useRef<HTMLSpanElement>(null)
    const bodyRef = useRef<HTMLDivElement>(null)
-@@ -417,10 +1095,12 @@ export function Ribbon({
+@@ -417,10 +1139,12 @@ export function Ribbon({
          empty: e.isEmpty,
          bold: e.isActive('bold'),
          italic: e.isActive('italic'),
@@ -3499,7 +3543,7 @@ index 6a83202..164b8f1 100644
          bullet: e.isActive('bulletList'),
          ordered: e.isActive('orderedList'),
          task: e.isActive('taskList'),
-@@ -444,9 +1124,9 @@ export function Ribbon({
+@@ -444,9 +1168,9 @@ export function Ribbon({
    useCloseOnEscape(moreOpen, () => setMoreOpen(false), moreRef)
  
    // editor-shaped commands stand down while the pane hides the selection;
@@ -3511,7 +3555,7 @@ index 6a83202..164b8f1 100644
  
    const openLink = () => {
      if (!editor) return
-@@ -531,6 +1211,19 @@ export function Ribbon({
+@@ -531,6 +1255,19 @@ export function Ribbon({
        },
      )
    }
@@ -3531,7 +3575,7 @@ index 6a83202..164b8f1 100644
    viewTools.push({
      key: 'theme',
      node: (
-@@ -644,9 +1337,14 @@ export function Ribbon({
+@@ -644,9 +1381,76 @@ export function Ribbon({
    }, [foldedCount])
  
    return (
@@ -3541,44 +3585,16 @@ index 6a83202..164b8f1 100644
 +      className={`ribbon ${collapse.rootClass}${collapse.collapsed && peeking ? ' md-ribbon-peeking' : ''}`}
 +      ref={collapse.rootRef}
 +    >
-+      {/* quick-access row + Word/HWP-style Ribbon Tabs (홈 / 삽입 / 보기) */}
++      {/* Word + HWP top bar: Left = File & Tabs, Center = Command Search, Right = QAT & Settings */}
        <div className="ribbon-tabs">
 +        <DocumentMenu menu="file" />
-+        <DocumentMenu menu="tools" />
-         <button
-           type="button"
-           className="qa-btn"
-@@ -695,17 +1393,6 @@ export function Ribbon({
-         >
-           <IconRedo size={16} />
-         </button>
--        <button
--          type="button"
--          className="qa-btn"
--          data-tip={t('findTip')}
--          aria-label={t('findTip')}
--          disabled={findOff}
--          onMouseDown={(e) => e.preventDefault()}
--          onClick={onFind}
--        >
--          <IconSearch size={16} />
--        </button>
-         <QuickPrintButton
-           lang={lang}
-           disabled={disabled}
-@@ -716,6 +1403,68 @@ export function Ribbon({
-           onQuickPrint={onQuickPrint}
-           onNoPrinter={onQuickPrintNotice}
-         />
-+
-+        <span className="ribbon-tab-divider" aria-hidden="true" />
-+
 +        {!sourceMode && (
 +          <div className="md-ribbon-tablist" role="tablist" aria-label="리본 탭">
 +            {(
 +              [
 +                { id: 'home', label: '홈' },
 +                { id: 'insert', label: '삽입' },
++                { id: 'page', label: '쪽' },
 +                { id: 'view', label: '보기' },
 +              ] as const
 +            ).map((tab) => {
@@ -3614,28 +3630,69 @@ index 6a83202..164b8f1 100644
 +            })}
 +          </div>
 +        )}
++        <DocumentMenu menu="tools" />
 +
 +        <span className="ribbon-tabs-spacer" />
 +
 +        {onOpenCommandPalette && (
 +          <button
 +            type="button"
-+            className="md-cmd-trigger"
-+            data-tip="모든 명령 검색 (Ctrl+K)"
++            className="md-cmd-trigger md-cmd-trigger-wide"
++            data-tip="모든 명령 및 기능 검색 (Ctrl+K)"
 +            disabled={disabled}
 +            onMouseDown={(e) => e.preventDefault()}
 +            onClick={onOpenCommandPalette}
 +          >
 +            <IconSearch size={13} />
-+            <span>명령 검색</span>
++            <span>명령 및 기능 검색</span>
 +            <kbd>Ctrl+K</kbd>
 +          </button>
 +        )}
 +
-         <label className={`autosave-toggle${autoSave ? ' on' : ''}`} data-tip={t('autoSaveTip')}>
-           <span className="autosave-knob" />
-           <span className="autosave-text">{t('autoSave')}</span>
-@@ -725,247 +1474,795 @@ export function Ribbon({
++        <span className="ribbon-tabs-spacer" />
++
+         <button
+           type="button"
+           className="qa-btn"
+@@ -656,7 +1460,7 @@ export function Ribbon({
+           onMouseDown={(e) => e.preventDefault()}
+           onClick={onSave}
+         >
+-          <IconSave size={16} />
++          <IconSave size={15} />
+         </button>
+         <button
+           type="button"
+@@ -680,7 +1484,7 @@ export function Ribbon({
+             sourceHistory ? sourceHistory.undo() : editor?.chain().focus().undo().run()
+           }
+         >
+-          <IconUndo size={16} />
++          <IconUndo size={15} />
+         </button>
+         <button
+           type="button"
+@@ -693,18 +1497,7 @@ export function Ribbon({
+             sourceHistory ? sourceHistory.redo() : editor?.chain().focus().redo().run()
+           }
+         >
+-          <IconRedo size={16} />
+-        </button>
+-        <button
+-          type="button"
+-          className="qa-btn"
+-          data-tip={t('findTip')}
+-          aria-label={t('findTip')}
+-          disabled={findOff}
+-          onMouseDown={(e) => e.preventDefault()}
+-          onClick={onFind}
+-        >
+-          <IconSearch size={16} />
++          <IconRedo size={15} />
+         </button>
+         <QuickPrintButton
+           lang={lang}
+@@ -725,246 +1518,1030 @@ export function Ribbon({
              onChange={(e) => onToggleAutoSave(e.target.checked)}
            />
          </label>
@@ -3662,312 +3719,94 @@ index 6a83202..164b8f1 100644
  
 -      <div className={`ribbon-body${fold.tight ? ' tight' : ''}`} data-ribbon-body="" ref={bodyRef}>
 -        {aiOn && (
-+      <div
-+        className={`ribbon-body md-ribbon-multirow${ribbonDensity === 'compact' ? ' md-ribbon-compact' : ''}`}
-+        data-ribbon-body=""
-+        ref={bodyRef}
-+      >
-+        {activeTab === 'home' && !sourceMode && (
-           <>
-+            {/* 구획 1: 글꼴 (2행) */}
-+            <div className="ribbon-group">
-+              <div className="ribbon-group-items">
-+                <div className="rb-col">
-+                  <div className="rb-row">
-+                    <EditorFontPicker
-+                      font={editorFont}
-+                      disabled={disabled || sourceViewOpen}
-+                      onPick={onEditorFont}
-+                    />
-+                    <IconBtn
-+                      title={formatCommandTip('clearFormat')}
-+                      disabled={off}
-+                      onClick={() => editor?.chain().focus().unsetAllMarks().run()}
-+                    >
-+                      <IconClearFormat size={17} />
-+                    </IconBtn>
-+                  </div>
-+                  <div className="rb-row">
-+                    <IconBtn
-+                      title={formatCommandTip('bold')}
-+                      active={state?.bold}
-+                      disabled={off}
-+                      onClick={() => toggleStyle(editor, 'bold')}
-+                    >
-+                      <b>B</b>
-+                    </IconBtn>
-+                    <IconBtn
-+                      title={formatCommandTip('italic')}
-+                      active={state?.italic}
-+                      disabled={off}
-+                      onClick={() => toggleStyle(editor, 'italic')}
-+                    >
-+                      <i>I</i>
-+                    </IconBtn>
-+                    <IconBtn
-+                      title={formatCommandTip('underline')}
-+                      active={state?.underline}
-+                      disabled={off}
-+                      onClick={() => toggleStyle(editor, 'underline')}
-+                    >
-+                      <u>U</u>
-+                    </IconBtn>
-+                    <IconBtn
-+                      title={formatCommandTip('strike')}
-+                      active={state?.strike}
-+                      disabled={off}
-+                      onClick={() => toggleStyle(editor, 'strike')}
-+                    >
-+                      <s>ab</s>
-+                    </IconBtn>
-+                    <IconBtn
-+                      title={formatCommandTip('code')}
-+                      active={state?.code}
-+                      disabled={off}
-+                      onClick={() => toggleStyle(editor, 'code')}
-+                    >
-+                      <IconInlineCode size={17} />
-+                    </IconBtn>
-+                    <HighlightColorPicker editor={editor} active={state?.highlight} disabled={off} />
-+                    <TextColorPicker editor={editor} disabled={off} />
-+                    <BgColorPicker editor={editor} disabled={off} />
-+                  </div>
-+                </div>
-+              </div>
-+              <div className="ribbon-group-label">글꼴</div>
-+            </div>
-+
-+            <div className="rb-sep" />
-+
-+            {/* 구획 2: 문단 (2행 + 편집 기호 토글) */}
-+            <div className="ribbon-group">
-+              <div className="ribbon-group-items">
-+                <div className="rb-col">
-+                  <div className="rb-row">
-+                    <IconBtn
-+                      title={formatCommandTip('alignLeft')}
-+                      active={state?.align === 'left'}
-+                      disabled={off}
-+                      onClick={() => setBlockTextAlign(editor, 'left')}
-+                    >
-+                      <IconAlign kind="left" size={17} />
-+                    </IconBtn>
-+                    <IconBtn
-+                      title={formatCommandTip('alignCenter')}
-+                      active={state?.align === 'center'}
-+                      disabled={off}
-+                      onClick={() => setBlockTextAlign(editor, 'center')}
-+                    >
-+                      <IconAlign kind="center" size={17} />
-+                    </IconBtn>
-+                    <IconBtn
-+                      title={formatCommandTip('alignRight')}
-+                      active={state?.align === 'right'}
-+                      disabled={off}
-+                      onClick={() => setBlockTextAlign(editor, 'right')}
-+                    >
-+                      <IconAlign kind="right" size={17} />
-+                    </IconBtn>
-+                    <IconBtn
-+                      title={formatCommandTip('alignJustify')}
-+                      active={state?.align === 'justify'}
-+                      disabled={off}
-+                      onClick={() => setBlockTextAlign(editor, 'justify')}
-+                    >
-+                      <IconAlign kind="justify" size={17} />
-+                    </IconBtn>
-+                    {onToggleFormatMarks && (
-+                      <IconBtn
-+                        title={formatCommandTip('formatMarks')}
-+                        active={showFormatMarks}
-+                        disabled={disabled}
-+                        onClick={onToggleFormatMarks}
-+                      >
-+                        <span style={{ fontWeight: 600, fontSize: 14 }}>¶</span>
-+                      </IconBtn>
-+                    )}
-+                  </div>
-+                  <div className="rb-row">
-+                    <IconBtn
-+                      title={formatCommandTip('bullet')}
-+                      active={state?.bullet}
-+                      disabled={off}
-+                      onClick={() => toggleList(editor, 'bullet')}
-+                    >
-+                      <IconBullets size={17} />
-+                    </IconBtn>
-+                    <IconBtn
-+                      title={formatCommandTip('ordered')}
-+                      active={state?.ordered}
-+                      disabled={off}
-+                      onClick={() => toggleList(editor, 'ordered')}
-+                    >
-+                      <IconNumbered size={17} />
-+                    </IconBtn>
-+                    <IconBtn
-+                      title={formatCommandTip('task')}
-+                      active={state?.task}
-+                      disabled={off}
-+                      onClick={() => toggleList(editor, 'task')}
-+                    >
-+                      <IconTaskList size={17} />
-+                    </IconBtn>
-+                    <IconBtn
-+                      title={formatCommandTip('quote')}
-+                      active={state?.style === 'quote'}
-+                      disabled={off}
-+                      onClick={() => editor && applyBlockStyle(editor, 'quote')}
-+                    >
-+                      <IconQuoteSmall size={17} />
-+                    </IconBtn>
-+                    <span className="rb-link-anchor" ref={linkAnchorRef}>
-+                      <IconBtn title="링크 추가/편집" active={state?.link} disabled={off} onClick={openLink}>
-+                        <IconLink size={17} />
-+                      </IconBtn>
-+                      {linkOpen && (
-+                        <span className="rb-link-pop" onMouseDown={(e) => e.stopPropagation()}>
-+                          <input
-+                            ref={linkInputRef}
-+                            value={linkUrl}
-+                            placeholder={t('linkPlaceholder')}
-+                            onChange={(e) => setLinkUrl(e.target.value)}
-+                            onKeyDown={(e) => {
-+                              if (e.key === 'Enter' && linkUrl.trim()) applyLink()
-+                              if (e.key === 'Escape') setLinkOpen(false)
-+                            }}
-+                          />
-+                          <button type="button" disabled={!linkUrl.trim()} onClick={applyLink}>
-+                            {t('linkApply')}
-+                          </button>
-+                        </span>
-+                      )}
-+                    </span>
-+                  </div>
-+                </div>
-+              </div>
-+              <div className="ribbon-group-label">문단</div>
-+            </div>
-+
-+            <div className="rb-sep" />
-+
-+            {/* 구획 3: WordCraft 스타일 라이브 스타일 갤러리 */}
-+            <div className="ribbon-group">
-+              <div className="ribbon-group-items">
-+                <div className="md-style-gallery" role="group" aria-label="스타일 갤러리">
-+                  {(
-+                    [
-+                      { id: 'paragraph', label: '본문', sample: '가Aa', cls: 'st-p' },
-+                      { id: 'h1', label: '제목 1', sample: '제목 1', cls: 'st-h1' },
-+                      { id: 'h2', label: '제목 2', sample: '제목 2', cls: 'st-h2' },
-+                      { id: 'h3', label: '제목 3', sample: '제목 3', cls: 'st-h3' },
-+                      { id: 'quote', label: '인용구', sample: '“인용”', cls: 'st-q' },
-+                    ] as const
-+                  ).map((item) => (
-+                    <button
-+                      key={item.id}
-+                      type="button"
-+                      className={`md-style-card ${item.cls}${state?.style === item.id ? ' active' : ''}`}
-+                      data-tip={formatCommandTip(item.id)}
-+                      disabled={off}
-+                      onMouseDown={(e) => e.preventDefault()}
-+                      onClick={() => editor && applyBlockStyle(editor, item.id)}
-+                    >
-+                      <span className="md-style-sample">{item.sample}</span>
-+                      <span className="md-style-name">{item.label}</span>
-+                    </button>
-+                  ))}
-+                </div>
-+                <Dropdown
-+                  className="rb-style rb-style-more"
-+                  value={state?.style ?? 'paragraph'}
-+                  tip="모든 문단 스타일"
-+                  disabled={off}
-+                  options={BLOCK_STYLES.map((s) => ({
-+                    value: s,
-+                    label: t(BLOCK_STYLE_LABEL[s]),
-+                  }))}
-+                  onPick={(s) => editor && applyBlockStyle(editor, s)}
-+                />
-+              </div>
-+              <div className="ribbon-group-label">스타일</div>
-+            </div>
-+
-+            <div className="rb-sep" />
-+
-+            {/* 구획 4: 편집 (대형 찾기/바꾸기 + 소형 3행 스택) */}
-             <div className="ribbon-group">
-               <div className="ribbon-group-items">
-                 <button
-                   type="button"
+-          <>
+-            <div className="ribbon-group">
+-              <div className="ribbon-group-items">
+-                <button
+-                  type="button"
 -                  className={`rb-big ai-entry${aiOpen ? ' active' : ''}${isCompact('assistant') ? ' compact' : ''}`}
 -                  data-tip={t('aiOpenAssistant')}
 -                  data-fold-key="assistant"
 -                  disabled={disabled}
-+                  className="rb-big"
-+                  data-tip={formatCommandTip('replace')}
-+                  disabled={findOff}
-                   onMouseDown={(e) => e.preventDefault()}
+-                  onMouseDown={(e) => e.preventDefault()}
 -                  onClick={onToggleAi}
-+                  onClick={onReplace}
-                 >
-                   <span className="rb-big-icon">
+-                >
+-                  <span className="rb-big-icon">
 -                    <AiMark size={26} />
-+                    <IconFindReplaceBig size={22} />
-                   </span>
+-                  </span>
 -                  <span>{aiSubscriptionText(lang, 'aiAssistant')}</span>
-+                  <span>찾기/바꾸기</span>
-                 </button>
+-                </button>
 -                {inlinePresets.map(presetButton)}
-+                <div className="rb-col rb-col-3">
++      <div className="md-ribbon-card-shell" data-ribbon-body="">
++        <div
++          className={`ribbon-body md-ribbon-multirow${ribbonDensity === 'compact' ? ' md-ribbon-compact' : ''}`}
++          ref={bodyRef}
++        >
++          {activeTab === 'home' && !sourceMode && (
++            <>
++              {/* 구획 1: 클립보드 (MS Word 홈 탭 방식) */}
++              <div className="ribbon-group">
++                <div className="ribbon-group-items">
 +                  <button
 +                    type="button"
-+                    className="rb-small"
-+                    data-tip={formatCommandTip('find')}
-+                    disabled={findOff}
++                    className="rb-big"
++                    data-tip="붙여넣기 (Ctrl+V)"
++                    disabled={off}
 +                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={onFind}
++                    onClick={() => handleClipboardPaste(false)}
 +                  >
-+                    <span className="rb-small-icon">
-+                      <IconSearch size={14} />
++                    <span className="rb-big-icon">
++                      <svg width={21} height={21} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
++                        <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
++                        <rect x="8" y="2" width="8" height="4" rx="1" />
++                      </svg>
 +                    </span>
-+                    <span>찾기</span>
++                    <span>붙여넣기</span>
 +                  </button>
-+                  <button
-+                    type="button"
-+                    className={`rb-small${spellcheck ? ' active' : ''}`}
-+                    data-tip={formatCommandTip('spellcheck')}
-+                    disabled={disabled}
-+                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={onToggleSpellcheck}
-+                  >
-+                    <span className="rb-small-icon">
-+                      <IconSpellcheck size={14} />
-+                    </span>
-+                    <span>맞춤법</span>
-+                  </button>
-+                  {onToggleSplitView && (
++                  <div className="rb-col rb-col-3">
 +                    <button
 +                      type="button"
-+                      className={`rb-small${splitViewOpen ? ' active' : ''}`}
-+                      data-tip={formatCommandTip('splitView')}
-+                      disabled={disabled}
++                      className="rb-small"
++                      data-tip="잘라내기 (Ctrl+X)"
++                      disabled={off}
 +                      onMouseDown={(e) => e.preventDefault()}
-+                      onClick={onToggleSplitView}
++                      onClick={handleClipboardCut}
 +                    >
-+                      <span className="rb-small-icon">
-+                        <IconSourceCode size={14} />
-+                      </span>
-+                      <span>분할 보기</span>
++                      <span className="rb-small-icon">✂</span>
++                      <span>잘라내기</span>
 +                    </button>
-+                  )}
++                    <button
++                      type="button"
++                      className="rb-small"
++                      data-tip="복사 (Ctrl+C)"
++                      disabled={off}
++                      onMouseDown={(e) => e.preventDefault()}
++                      onClick={handleClipboardCopy}
++                    >
++                      <span className="rb-small-icon">❐</span>
++                      <span>복사</span>
++                    </button>
++                    <button
++                      type="button"
++                      className="rb-small"
++                      data-tip="서식 없이 일반 텍스트로 붙여넣기"
++                      disabled={off}
++                      onMouseDown={(e) => e.preventDefault()}
++                      onClick={() => handleClipboardPaste(true)}
++                    >
++                      <span className="rb-small-icon">T</span>
++                      <span>일반 텍스트</span>
++                    </button>
++                  </div>
 +                </div>
++                <div className="ribbon-group-label">클립보드</div>
                </div>
-+              <div className="ribbon-group-label">편집</div>
-             </div>
--
+-            </div>
+ 
 -            <div className="rb-sep" />
-           </>
-         )}
+-          </>
+-        )}
++              <div className="rb-sep" />
  
 -        {!sourceMode && (
 -          <div className="ribbon-group">
@@ -3983,75 +3822,79 @@ index 6a83202..164b8f1 100644
 -                }))}
 -                onPick={(s) => editor && applyBlockStyle(editor, s)}
 -              />
-+        {activeTab === 'insert' && !sourceMode && (
-+          <>
-+            {/* 삽입 탭 구획 1: 표 · 미디어 */}
-+            <div className="ribbon-group">
-+              <div className="ribbon-group-items">
-+                <button
-+                  type="button"
-+                  className="rb-big"
-+                  data-tip={formatCommandTip('table')}
-+                  disabled={off}
-+                  onMouseDown={(e) => e.preventDefault()}
-+                  onClick={() => editor && uiOp(editor, { op: 'insertTable', after: 'selection' })}
-+                >
-+                  <span className="rb-big-icon">
-+                    <IconTable size={22} />
-+                  </span>
-+                  <span>표</span>
-+                </button>
-+                <button
-+                  type="button"
-+                  className="rb-big"
-+                  data-tip={formatCommandTip('image')}
-+                  disabled={off || !imageEnabled}
-+                  onMouseDown={(e) => e.preventDefault()}
-+                  onClick={onInsertImage}
-+                >
-+                  <span className="rb-big-icon">
-+                    <IconPicture size={22} />
-+                  </span>
-+                  <span>이미지</span>
-+                </button>
-+                <div className="rb-col rb-col-3">
-+                  {onInsertAttachment && (
-+                    <button
-+                      type="button"
-+                      className="rb-small"
-+                      data-tip={formatCommandTip('attachment')}
-+                      disabled={off || !imageEnabled}
-+                      onMouseDown={(e) => e.preventDefault()}
-+                      onClick={onInsertAttachment}
-+                    >
-+                      <span className="rb-small-icon">
-+                        <IconLink size={14} />
-+                      </span>
-+                      <span>파일 첨부</span>
-+                    </button>
-+                  )}
-+                  <button
-+                    type="button"
-+                    className="rb-small"
-+                    data-tip={formatCommandTip('imageHost')}
-+                    disabled={disabled}
-+                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={onImageHost}
-+                  >
-+                    <span className="rb-small-icon">
-+                      <IconCloudUpload size={14} />
-+                    </span>
-+                    <span>이미지 호스트</span>
-+                  </button>
-+                </div>
-+              </div>
-+              <div className="ribbon-group-label">표 · 미디어</div>
-             </div>
+-            </div>
 -          </div>
 -        )}
++              {/* 구획 2: 글꼴 (2행) */}
++              <div className="ribbon-group">
++                <div className="ribbon-group-items">
++                  <div className="rb-col">
++                    <div className="rb-row">
++                      <EditorFontPicker
++                        font={editorFont}
++                        disabled={disabled || sourceViewOpen}
++                        onPick={onEditorFont}
++                      />
++                      <IconBtn
++                        title={formatCommandTip('clearFormat')}
++                        disabled={off}
++                        onClick={() => editor?.chain().focus().unsetAllMarks().run()}
++                      >
++                        <IconClearFormat size={17} />
++                      </IconBtn>
++                    </div>
++                    <div className="rb-row">
++                      <IconBtn
++                        title={formatCommandTip('bold')}
++                        active={state?.bold}
++                        disabled={off}
++                        onClick={() => toggleStyle(editor, 'bold')}
++                      >
++                        <b>B</b>
++                      </IconBtn>
++                      <IconBtn
++                        title={formatCommandTip('italic')}
++                        active={state?.italic}
++                        disabled={off}
++                        onClick={() => toggleStyle(editor, 'italic')}
++                      >
++                        <i>I</i>
++                      </IconBtn>
++                      <IconBtn
++                        title={formatCommandTip('underline')}
++                        active={state?.underline}
++                        disabled={off}
++                        onClick={() => toggleStyle(editor, 'underline')}
++                      >
++                        <u>U</u>
++                      </IconBtn>
++                      <IconBtn
++                        title={formatCommandTip('strike')}
++                        active={state?.strike}
++                        disabled={off}
++                        onClick={() => toggleStyle(editor, 'strike')}
++                      >
++                        <s>ab</s>
++                      </IconBtn>
++                      <IconBtn
++                        title={formatCommandTip('code')}
++                        active={state?.code}
++                        disabled={off}
++                        onClick={() => toggleStyle(editor, 'code')}
++                      >
++                        <IconInlineCode size={17} />
++                      </IconBtn>
++                      <HighlightColorPicker editor={editor} active={state?.highlight} disabled={off} />
++                      <TextColorPicker editor={editor} disabled={off} />
++                      <BgColorPicker editor={editor} disabled={off} />
++                    </div>
++                  </div>
++                </div>
++                <div className="ribbon-group-label">글꼴</div>
++              </div>
  
 -        {!sourceMode && <div className="rb-sep" />}
-+            <div className="rb-sep" />
++              <div className="rb-sep" />
  
 -        {!sourceMode && (
 -          <div className="ribbon-group">
@@ -4115,93 +3958,126 @@ index 6a83202..164b8f1 100644
 -                    <button type="button" disabled={!linkUrl.trim()} onClick={applyLink}>
 -                      {t('linkApply')}
 -                    </button>
-+            {/* 삽입 탭 구획 2: 구조 블록 (/명령 1:1 매핑) */}
-+            <div className="ribbon-group">
-+              <div className="ribbon-group-items">
-+                <button
-+                  type="button"
-+                  className="rb-big"
-+                  data-tip={formatCommandTip('callout')}
-+                  disabled={off}
-+                  onMouseDown={(e) => e.preventDefault()}
-+                  onClick={() => editor && insertCallout(editor, 'NOTE')}
-+                >
-+                  <span className="rb-big-icon">
-+                    <IconCalloutBtn size={22} />
-                   </span>
+-                  </span>
 -                )}
 -              </span>
 -              <IconBtn title={t('blockLink')} disabled={off} onClick={onCopyBlockLink}>
 -                <IconBlockLink size={ICON} />
 -              </IconBtn>
-+                  <span>콜아웃</span>
-+                </button>
-+                <button
-+                  type="button"
-+                  className="rb-big"
-+                  data-tip={formatCommandTip('toggle')}
-+                  disabled={off}
-+                  onMouseDown={(e) => e.preventDefault()}
-+                  onClick={() => editor && insertToggleBlock(editor)}
-+                >
-+                  <span className="rb-big-icon">
-+                    <IconToggleBtn size={22} />
-+                  </span>
-+                  <span>토글</span>
-+                </button>
-+                <div className="rb-col rb-col-3">
-+                  <button
-+                    type="button"
-+                    className="rb-small"
-+                    data-tip={formatCommandTip('codeBlock')}
-+                    disabled={off}
-+                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={() => editor && applyBlockStyle(editor, 'codeBlock')}
-+                  >
-+                    <span className="rb-small-icon">
-+                      <IconCodeBlockBtn size={14} />
-+                    </span>
-+                    <span>코드 블록</span>
-+                  </button>
-+                  <button
-+                    type="button"
-+                    className="rb-small"
-+                    data-tip={formatCommandTip('math')}
-+                    disabled={off}
-+                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={() =>
-+                      editor
-+                        ?.chain()
-+                        .focus()
-+                        .insertContent({ type: 'blockMath', attrs: { latex: 'E = mc^2' } })
-+                        .run()
-+                    }
-+                  >
-+                    <span className="rb-small-icon">∑</span>
-+                    <span>수식 블록</span>
-+                  </button>
-+                  <button
-+                    type="button"
-+                    className="rb-small"
-+                    data-tip={formatCommandTip('mermaid')}
-+                    disabled={off}
-+                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={() => editor && insertMermaidChart(editor, 'flowchart')}
-+                  >
-+                    <span className="rb-small-icon">
-+                      <IconGraph size={14} />
-+                    </span>
-+                    <span>Mermaid 차트</span>
-+                  </button>
-+                </div>
-+              </div>
-+              <div className="ribbon-group-label">구조 블록</div>
-             </div>
+-            </div>
 -          </div>
 -        )}
++              {/* 구획 3: 문단 (2행 + 편집 기호 토글) */}
++              <div className="ribbon-group">
++                <div className="ribbon-group-items">
++                  <div className="rb-col">
++                    <div className="rb-row">
++                      <IconBtn
++                        title={formatCommandTip('bullet')}
++                        active={state?.bullet}
++                        disabled={off}
++                        onClick={() => toggleList(editor, 'bullet')}
++                      >
++                        <IconBullets size={17} />
++                      </IconBtn>
++                      <IconBtn
++                        title={formatCommandTip('ordered')}
++                        active={state?.ordered}
++                        disabled={off}
++                        onClick={() => toggleList(editor, 'ordered')}
++                      >
++                        <IconNumbered size={17} />
++                      </IconBtn>
++                      <IconBtn
++                        title={formatCommandTip('task')}
++                        active={state?.task}
++                        disabled={off}
++                        onClick={() => toggleList(editor, 'task')}
++                      >
++                        <IconTaskList size={17} />
++                      </IconBtn>
++                      <IconBtn
++                        title={formatCommandTip('quote')}
++                        active={state?.style === 'quote'}
++                        disabled={off}
++                        onClick={() => editor && applyBlockStyle(editor, 'quote')}
++                      >
++                        <IconQuoteSmall size={17} />
++                      </IconBtn>
++                      {onToggleFormatMarks && (
++                        <IconBtn
++                          title={formatCommandTip('formatMarks')}
++                          active={showFormatMarks}
++                          disabled={disabled}
++                          onClick={onToggleFormatMarks}
++                        >
++                          <span style={{ fontWeight: 600, fontSize: 14 }}>¶</span>
++                        </IconBtn>
++                      )}
++                    </div>
++                    <div className="rb-row">
++                      <IconBtn
++                        title={formatCommandTip('alignLeft')}
++                        active={state?.align === 'left'}
++                        disabled={off}
++                        onClick={() => setBlockTextAlign(editor, 'left')}
++                      >
++                        <IconAlign kind="left" size={17} />
++                      </IconBtn>
++                      <IconBtn
++                        title={formatCommandTip('alignCenter')}
++                        active={state?.align === 'center'}
++                        disabled={off}
++                        onClick={() => setBlockTextAlign(editor, 'center')}
++                      >
++                        <IconAlign kind="center" size={17} />
++                      </IconBtn>
++                      <IconBtn
++                        title={formatCommandTip('alignRight')}
++                        active={state?.align === 'right'}
++                        disabled={off}
++                        onClick={() => setBlockTextAlign(editor, 'right')}
++                      >
++                        <IconAlign kind="right" size={17} />
++                      </IconBtn>
++                      <IconBtn
++                        title={formatCommandTip('alignJustify')}
++                        active={state?.align === 'justify'}
++                        disabled={off}
++                        onClick={() => setBlockTextAlign(editor, 'justify')}
++                      >
++                        <IconAlign kind="justify" size={17} />
++                      </IconBtn>
++                      <span className="rb-link-anchor" ref={linkAnchorRef}>
++                        <IconBtn title="링크 추가/편집" active={state?.link} disabled={off} onClick={openLink}>
++                          <IconLink size={17} />
++                        </IconBtn>
++                        {linkOpen && (
++                          <span className="rb-link-pop" onMouseDown={(e) => e.stopPropagation()}>
++                            <input
++                              ref={linkInputRef}
++                              value={linkUrl}
++                              placeholder={t('linkPlaceholder')}
++                              onChange={(e) => setLinkUrl(e.target.value)}
++                              onKeyDown={(e) => {
++                                if (e.key === 'Enter' && linkUrl.trim()) applyLink()
++                                if (e.key === 'Escape') setLinkOpen(false)
++                              }}
++                            />
++                            <button type="button" disabled={!linkUrl.trim()} onClick={applyLink}>
++                              {t('linkApply')}
++                            </button>
++                          </span>
++                        )}
++                      </span>
++                    </div>
++                  </div>
++                </div>
++                <div className="ribbon-group-label">단락</div>
++              </div>
  
 -        {!sourceMode && <div className="rb-sep" />}
-+            <div className="rb-sep" />
++              <div className="rb-sep" />
  
 -        {!sourceMode && (
 -          <div className="ribbon-group">
@@ -4230,99 +4106,53 @@ index 6a83202..164b8f1 100644
 -              >
 -                <IconTaskList size={ICON} />
 -              </IconBtn>
-+            {/* 삽입 탭 구획 3: 목차 · 링크 · 구분 */}
-+            <div className="ribbon-group">
-+              <div className="ribbon-group-items">
-+                <button
-+                  type="button"
-+                  className="rb-big"
-+                  data-tip={formatCommandTip('toc')}
-+                  disabled={off}
-+                  onMouseDown={(e) => e.preventDefault()}
-+                  onClick={() => editor && insertTableOfContents(editor)}
-+                >
-+                  <span className="rb-big-icon">
-+                    <IconOutlineView size={22} />
-+                  </span>
-+                  <span>목차 삽입</span>
-+                </button>
-+                <div className="rb-col rb-col-3">
-+                  <button
-+                    type="button"
-+                    className="rb-small"
-+                    data-tip={formatCommandTip('pageBreak')}
-+                    disabled={off}
-+                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={onInsertPageBreak}
-+                  >
-+                    <span className="rb-small-icon">
-+                      <IconPageBreakBtn size={14} />
-+                    </span>
-+                    <span>페이지 나누기</span>
-+                  </button>
-+                  <button
-+                    type="button"
-+                    className="rb-small"
-+                    data-tip={formatCommandTip('hr')}
-+                    disabled={off}
-+                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={() =>
-+                      editor && uiOp(editor, { op: 'insertHorizontalRule', after: 'selection' })
-+                    }
-+                  >
-+                    <span className="rb-small-icon">
-+                      <IconHr size={14} />
-+                    </span>
-+                    <span>구분선</span>
-+                  </button>
-+                  <button
-+                    type="button"
-+                    className="rb-small"
-+                    data-tip={formatCommandTip('todayDate')}
-+                    disabled={off}
-+                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={() =>
-+                      editor?.chain().focus().insertContent(formatLocalDate(new Date(), 'iso')).run()
-+                    }
-+                  >
-+                    <span className="rb-small-icon">📅</span>
-+                    <span>오늘 날짜</span>
-+                  </button>
-+                </div>
-+                <div className="rb-col rb-col-3">
-+                  <button
-+                    type="button"
-+                    className="rb-small"
-+                    data-tip={formatCommandTip('footnote')}
-+                    disabled={off}
-+                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={() => editor && insertFootnote(editor)}
-+                  >
-+                    <span className="rb-small-icon">[^]</span>
-+                    <span>각주</span>
-+                  </button>
-+                  <button
-+                    type="button"
-+                    className="rb-small"
-+                    data-tip={formatCommandTip('blockLink')}
-+                    disabled={off}
-+                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={onCopyBlockLink}
-+                  >
-+                    <span className="rb-small-icon">
-+                      <IconBlockLink size={14} />
-+                    </span>
-+                    <span>블록 링크</span>
-+                  </button>
-+                </div>
-+              </div>
-+              <div className="ribbon-group-label">목차 · 구분</div>
-             </div>
+-            </div>
 -          </div>
 -        )}
++              {/* 구획 4: MS Word 스타일 넓은 라이브 스타일 갤러리 */}
++              <div className="ribbon-group">
++                <div className="ribbon-group-items">
++                  <div className="md-style-gallery" role="group" aria-label="스타일 갤러리">
++                    {(
++                      [
++                        { id: 'paragraph', label: '표준', sample: '표준', cls: 'st-p' },
++                        { id: 'h1', label: '제목 1', sample: '제목 1', cls: 'st-h1' },
++                        { id: 'h2', label: '제목 2', sample: '제목 2', cls: 'st-h2' },
++                        { id: 'h3', label: '제목 3', sample: '제목 3', cls: 'st-h3' },
++                        { id: 'quote', label: '인용구', sample: '“인용”', cls: 'st-q' },
++                      ] as const
++                    ).map((item) => (
++                      <button
++                        key={item.id}
++                        type="button"
++                        className={`md-style-card ${item.cls}${state?.style === item.id ? ' active' : ''}`}
++                        data-tip={formatCommandTip(item.id)}
++                        disabled={off}
++                        onMouseDown={(e) => e.preventDefault()}
++                        onClick={() => editor && applyBlockStyle(editor, item.id)}
++                      >
++                        <span className="md-style-sample">{item.sample}</span>
++                        <span className="md-style-name">{item.label}</span>
++                      </button>
++                    ))}
++                  </div>
++                  <Dropdown
++                    className="rb-style rb-style-more"
++                    value={state?.style ?? 'paragraph'}
++                    tip="모든 문단 스타일"
++                    disabled={off}
++                    options={BLOCK_STYLES.map((s) => ({
++                      value: s,
++                      label: t(BLOCK_STYLE_LABEL[s]),
++                    }))}
++                    onPick={(s) => editor && applyBlockStyle(editor, s)}
++                  />
++                </div>
++                <div className="ribbon-group-label">스타일</div>
++              </div>
  
 -        {!sourceMode && <div className="rb-sep" />}
-+            <div className="rb-sep" />
++              <div className="rb-sep" />
  
 -        {!sourceMode && (
 -          <div className="ribbon-group">
@@ -4353,34 +4183,123 @@ index 6a83202..164b8f1 100644
 -              >
 -                <IconHr size={ICON} />
 -              </IconBtn>
-+            {/* 삽입 탭 구획 4: NoteCraft 스타일 빠른 표식 갤러리 */}
-+            <div className="ribbon-group">
-+              <div className="ribbon-group-items">
-+                <div className="md-tag-gallery" role="group" aria-label="빠른 표식">
-+                  {QUICK_NOTE_TAGS.map((tag) => (
+-            </div>
+-          </div>
+-        )}
++              {/* 구획 5: 편집 (MS Word 스타일 찾기 · 바꾸기 · 모두 선택 3행 스택) */}
++              <div className="ribbon-group">
++                <div className="ribbon-group-items">
++                  <div className="rb-col rb-col-3">
 +                    <button
-+                      key={tag.id}
 +                      type="button"
-+                      className="md-tag-pill"
-+                      data-tip={`${tag.label} 표식 삽입 (${tag.slashHint})`}
++                      className="rb-small"
++                      data-tip={formatCommandTip('find')}
++                      disabled={findOff}
++                      onMouseDown={(e) => e.preventDefault()}
++                      onClick={onFind}
++                    >
++                      <span className="rb-small-icon">
++                        <IconSearch size={14} />
++                      </span>
++                      <span>찾기</span>
++                    </button>
++                    <button
++                      type="button"
++                      className="rb-small"
++                      data-tip={formatCommandTip('replace')}
++                      disabled={findOff}
++                      onMouseDown={(e) => e.preventDefault()}
++                      onClick={onReplace}
++                    >
++                      <span className="rb-small-icon">
++                        <IconFindReplaceBig size={14} />
++                      </span>
++                      <span>바꾸기</span>
++                    </button>
++                    <button
++                      type="button"
++                      className="rb-small"
++                      data-tip="모두 선택 (Ctrl+A)"
 +                      disabled={off}
 +                      onMouseDown={(e) => e.preventDefault()}
-+                      onClick={() => editor && applyQuickNoteTag(editor, tag.id)}
++                      onClick={() => editor?.chain().focus().selectAll().run()}
 +                    >
-+                      <span>{tag.icon}</span>
-+                      <span>{tag.label}</span>
++                      <span className="rb-small-icon">☐</span>
++                      <span>모두 선택</span>
 +                    </button>
-+                  ))}
++                  </div>
 +                </div>
++                <div className="ribbon-group-label">편집</div>
 +              </div>
-+              <div className="ribbon-group-label">빠른 표식</div>
-             </div>
--          </div>
-+          </>
-         )}
++            </>
++          )}
  
 -        <div className="rb-spacer" />
--
++          {activeTab === 'insert' && !sourceMode && (
++            <>
++              {/* 삽입 탭 구획 1: 표 · 미디어 */}
++              <div className="ribbon-group">
++                <div className="ribbon-group-items">
++                  <button
++                    type="button"
++                    className="rb-big"
++                    data-tip={formatCommandTip('table')}
++                    disabled={off}
++                    onMouseDown={(e) => e.preventDefault()}
++                    onClick={() => editor && uiOp(editor, { op: 'insertTable', after: 'selection' })}
++                  >
++                    <span className="rb-big-icon">
++                      <IconTable size={22} />
++                    </span>
++                    <span>표</span>
++                  </button>
++                  <button
++                    type="button"
++                    className="rb-big"
++                    data-tip={formatCommandTip('image')}
++                    disabled={off || !imageEnabled}
++                    onMouseDown={(e) => e.preventDefault()}
++                    onClick={onInsertImage}
++                  >
++                    <span className="rb-big-icon">
++                      <IconPicture size={22} />
++                    </span>
++                    <span>이미지</span>
++                  </button>
++                  <div className="rb-col rb-col-3">
++                    {onInsertAttachment && (
++                      <button
++                        type="button"
++                        className="rb-small"
++                        data-tip={formatCommandTip('attachment')}
++                        disabled={off || !imageEnabled}
++                        onMouseDown={(e) => e.preventDefault()}
++                        onClick={onInsertAttachment}
++                      >
++                        <span className="rb-small-icon">
++                          <IconLink size={14} />
++                        </span>
++                        <span>파일 첨부</span>
++                      </button>
++                    )}
++                    <button
++                      type="button"
++                      className="rb-small"
++                      data-tip={formatCommandTip('imageHost')}
++                      disabled={disabled}
++                      onMouseDown={(e) => e.preventDefault()}
++                      onClick={onImageHost}
++                    >
++                      <span className="rb-small-icon">
++                        <IconCloudUpload size={14} />
++                      </span>
++                      <span>이미지 호스트</span>
++                    </button>
++                  </div>
++                </div>
++                <div className="ribbon-group-label">표 · 미디어</div>
++              </div>
+ 
 -        <div className="ribbon-group">
 -          <div className="ribbon-group-items" ref={viewRowRef}>
 -            {inlineTools.map(({ key, node }) => (
@@ -4406,50 +4325,190 @@ index 6a83202..164b8f1 100644
 -                      const btn = (e.target as Element).closest('button')
 -                      if (btn && !btn.hasAttribute('aria-haspopup')) setMoreOpen(false)
 -                    }}
-+        {activeTab === 'view' && (
-+          <>
-+            {/* 보기 탭 구획 1: 화면 모드 (페이지 보기 · 한 쪽 줄이기 · 분할 보기 · 소스 보기) */}
-+            <div className="ribbon-group">
-+              <div className="ribbon-group-items" ref={viewRowRef}>
-+                {!sourceMode && (
-+                  <PageViewPicker
-+                    prefs={pageViewPrefs}
-+                    disabled={disabled || sourceViewOpen}
-+                    onChange={onChangePageViewPrefs}
-+                    onInsertPageBreak={onInsertPageBreak}
-+                  />
-+                )}
-+                {!sourceMode && (
++              <div className="rb-sep" />
++
++              {/* 삽입 탭 구획 2: 구조 블록 (/명령 1:1 매핑) */}
++              <div className="ribbon-group">
++                <div className="ribbon-group-items">
 +                  <button
 +                    type="button"
-+                    className={`rb-big${pageViewPrefs.fitScalePercent < 100 ? ' active' : ''}`}
-+                    data-tip={formatCommandTip('fitOnePage')}
-+                    disabled={disabled || sourceViewOpen}
++                    className="rb-big"
++                    data-tip={formatCommandTip('callout')}
++                    disabled={off}
 +                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={() =>
-+                      onChangePageViewPrefs({
-+                        ...pageViewPrefs,
-+                        enabled: true,
-+                        fitScalePercent: nextFitScalePercent(pageViewPrefs.fitScalePercent),
-+                      })
-+                    }
++                    onClick={() => editor && insertCallout(editor, 'NOTE')}
++                  >
++                    <span className="rb-big-icon">
++                      <IconCalloutBtn size={22} />
++                    </span>
++                    <span>콜아웃</span>
++                  </button>
++                  <button
++                    type="button"
++                    className="rb-big"
++                    data-tip={formatCommandTip('toggle')}
++                    disabled={off}
++                    onMouseDown={(e) => e.preventDefault()}
++                    onClick={() => editor && insertToggleBlock(editor)}
                    >
 -                    {foldedPresets.map(presetButton)}
 -                    {foldedPresets.length > 0 && <div className="rb-sep" />}
 -                    {foldedTools.map(({ key, node }) => (
 -                      <Fragment key={key}>{node}</Fragment>
--                    ))}
--                  </div>
 +                    <span className="rb-big-icon">
-+                      <IconPageBreakBtn size={21} />
++                      <IconToggleBtn size={22} />
 +                    </span>
-+                    <span>
-+                      {pageViewPrefs.fitScalePercent < 100
-+                        ? `축소 ${pageViewPrefs.fitScalePercent}%`
-+                        : '한 쪽 줄이기'}
-+                    </span>
++                    <span>토글</span>
 +                  </button>
-                 )}
++                  <div className="rb-col rb-col-3">
++                    <button
++                      type="button"
++                      className="rb-small"
++                      data-tip={formatCommandTip('codeBlock')}
++                      disabled={off}
++                      onMouseDown={(e) => e.preventDefault()}
++                      onClick={() => editor && applyBlockStyle(editor, 'codeBlock')}
++                    >
++                      <span className="rb-small-icon">
++                        <IconCodeBlockBtn size={14} />
++                      </span>
++                      <span>코드 블록</span>
++                    </button>
++                    <button
++                      type="button"
++                      className="rb-small"
++                      data-tip={formatCommandTip('math')}
++                      disabled={off}
++                      onMouseDown={(e) => e.preventDefault()}
++                      onClick={() =>
++                        editor
++                          ?.chain()
++                          .focus()
++                          .insertContent({ type: 'blockMath', attrs: { latex: 'E = mc^2' } })
++                          .run()
++                      }
++                    >
++                      <span className="rb-small-icon">∑</span>
++                      <span>수식 블록</span>
++                    </button>
++                    <button
++                      type="button"
++                      className="rb-small"
++                      data-tip={formatCommandTip('mermaid')}
++                      disabled={off}
++                      onMouseDown={(e) => e.preventDefault()}
++                      onClick={() => editor && insertMermaidChart(editor, 'flowchart')}
++                    >
++                      <span className="rb-small-icon">
++                        <IconGraph size={14} />
++                      </span>
++                      <span>Mermaid 차트</span>
++                    </button>
++                  </div>
++                </div>
++                <div className="ribbon-group-label">구조 블록</div>
++              </div>
++
++              <div className="rb-sep" />
++
++              {/* 삽입 탭 구획 3: 목차 · 참조 · 구분 */}
++              <div className="ribbon-group">
++                <div className="ribbon-group-items">
++                  <button
++                    type="button"
++                    className="rb-big"
++                    data-tip={formatCommandTip('toc')}
++                    disabled={off}
++                    onMouseDown={(e) => e.preventDefault()}
++                    onClick={() => editor && insertTableOfContents(editor)}
++                  >
++                    <span className="rb-big-icon">
++                      <IconOutlineView size={22} />
++                    </span>
++                    <span>목차 삽입</span>
++                  </button>
++                  <div className="rb-col rb-col-3">
++                    <button
++                      type="button"
++                      className="rb-small"
++                      data-tip={formatCommandTip('hr')}
++                      disabled={off}
++                      onMouseDown={(e) => e.preventDefault()}
++                      onClick={() =>
++                        editor && uiOp(editor, { op: 'insertHorizontalRule', after: 'selection' })
++                      }
++                    >
++                      <span className="rb-small-icon">
++                        <IconHr size={14} />
++                      </span>
++                      <span>구분선</span>
++                    </button>
++                    <button
++                      type="button"
++                      className="rb-small"
++                      data-tip={formatCommandTip('todayDate')}
++                      disabled={off}
++                      onMouseDown={(e) => e.preventDefault()}
++                      onClick={() =>
++                        editor?.chain().focus().insertContent(formatLocalDate(new Date(), 'iso')).run()
++                      }
++                    >
++                      <span className="rb-small-icon">📅</span>
++                      <span>오늘 날짜</span>
++                    </button>
++                    <button
++                      type="button"
++                      className="rb-small"
++                      data-tip={formatCommandTip('footnote')}
++                      disabled={off}
++                      onMouseDown={(e) => e.preventDefault()}
++                      onClick={() => editor && insertFootnote(editor)}
++                    >
++                      <span className="rb-small-icon">[^]</span>
++                      <span>각주</span>
++                    </button>
++                  </div>
++                  <div className="rb-col rb-col-3">
++                    <button
++                      type="button"
++                      className="rb-small"
++                      data-tip={formatCommandTip('blockLink')}
++                      disabled={off}
++                      onMouseDown={(e) => e.preventDefault()}
++                      onClick={onCopyBlockLink}
++                    >
++                      <span className="rb-small-icon">
++                        <IconBlockLink size={14} />
++                      </span>
++                      <span>블록 링크</span>
++                    </button>
++                  </div>
++                </div>
++                <div className="ribbon-group-label">참조 · 구분</div>
++              </div>
++
++              <div className="rb-sep" />
++
++              {/* 삽입 탭 구획 4: 빠른 표식 갤러리 */}
++              <div className="ribbon-group">
++                <div className="ribbon-group-items">
++                  <div className="md-tag-gallery" role="group" aria-label="빠른 표식">
++                    {QUICK_NOTE_TAGS.map((tag) => (
++                      <button
++                        key={tag.id}
++                        type="button"
++                        className="md-tag-pill"
++                        data-tip={`${tag.label} 표식 삽입 (${tag.slashHint})`}
++                        disabled={off}
++                        onMouseDown={(e) => e.preventDefault()}
++                        onClick={() => editor && applyQuickNoteTag(editor, tag.id)}
++                      >
++                        <span>{tag.icon}</span>
++                        <span>{tag.label}</span>
++                      </button>
+                     ))}
+                   </div>
+-                )}
 -              </span>
 -            )}
 -            {/* never folds: whether withholding is on decides what the model is
@@ -4463,181 +4522,430 @@ index 6a83202..164b8f1 100644
 -              >
 -                <IconEyeOff size={ICON} />
 -              </IconBtn>
-+                {!sourceMode && onToggleSplitView && (
-+                  <button
-+                    type="button"
-+                    className={`rb-big${splitViewOpen ? ' active' : ''}`}
-+                    data-tip={formatCommandTip('splitView')}
-+                    disabled={disabled}
-+                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={onToggleSplitView}
-+                  >
-+                    <span className="rb-big-icon">
-+                      <svg width={21} height={21} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
-+                        <rect x="3" y="4" width="18" height="16" rx="2" />
-+                        <path d="M12 4v16" />
-+                      </svg>
-+                    </span>
-+                    <span>분할 보기</span>
-+                  </button>
-+                )}
-+                {!sourceMode && (
-+                  <button
-+                    type="button"
-+                    className={`rb-big${sourceViewOpen && !splitViewOpen ? ' active' : ''}`}
-+                    data-tip={formatCommandTip('sourceView')}
-+                    disabled={disabled}
-+                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={onToggleSource}
-+                  >
-+                    <span className="rb-big-icon">
-+                      <IconSourceCode size={21} />
-+                    </span>
-+                    <span>소스 보기</span>
-+                  </button>
-+                )}
+-            )}
+-          </div>
++                </div>
++                <div className="ribbon-group-label">빠른 표식</div>
 +              </div>
-+              <div className="ribbon-group-label">화면 모드</div>
-+            </div>
++            </>
++          )}
 +
-+            {!sourceMode && (
-+              <>
-+                <div className="rb-sep" />
++          {activeTab === 'page' && !sourceMode && (
++            <>
++              {/* 쪽 탭 구획 1: 페이지 보기 토글 */}
++              <div className="ribbon-group">
++                <div className="ribbon-group-items">
++                  <button
++                    type="button"
++                    className={`rb-big${pageViewPrefs.enabled ? ' active' : ''}`}
++                    data-tip="페이지 보기 켜기/끄기"
++                    disabled={disabled || (sourceViewOpen && !splitViewOpen)}
++                    onMouseDown={(e) => e.preventDefault()}
++                    onClick={() =>
++                      onChangePageViewPrefs({ ...pageViewPrefs, enabled: !pageViewPrefs.enabled })
++                    }
++                  >
++                    <span className="rb-big-icon">
++                      <IconPageView size={22} />
++                    </span>
++                    <span>페이지 보기</span>
++                  </button>
++                  <button
++                    type="button"
++                    className="rb-big"
++                    data-tip={formatCommandTip('pageBreak')}
++                    disabled={off}
++                    onMouseDown={(e) => e.preventDefault()}
++                    onClick={onInsertPageBreak}
++                  >
++                    <span className="rb-big-icon">
++                      <IconPageBreakBtn size={22} />
++                    </span>
++                    <span>쪽 나누기</span>
++                  </button>
++                </div>
++                <div className="ribbon-group-label">쪽 설정</div>
++              </div>
 +
-+                {/* 보기 탭 구획 2: 탐색 · 표시 */}
-+                <div className="ribbon-group">
-+                  <div className="ribbon-group-items">
++              <div className="rb-sep" />
++
++              {/* 쪽 탭 구획 2: 용지 크기 · 방향 (인라인 원클릭) */}
++              <div className="ribbon-group">
++                <div className="ribbon-group-items">
++                  <div className="rb-col">
++                    <div className="rb-row md-page-seg-row">
++                      {MARKDOWN_PAPER_SIZES.map((size) => (
++                        <button
++                          key={size}
++                          type="button"
++                          className={`md-page-chip${pageViewPrefs.pageSize === size ? ' active' : ''}`}
++                          disabled={disabled}
++                          onMouseDown={(e) => e.preventDefault()}
++                          onClick={() =>
++                            onChangePageViewPrefs({ ...pageViewPrefs, enabled: true, pageSize: size })
++                          }
++                        >
++                          {size}
++                        </button>
++                      ))}
++                    </div>
++                    <div className="rb-row md-page-seg-row">
++                      <button
++                        type="button"
++                        className={`md-page-chip${!pageViewPrefs.landscape ? ' active' : ''}`}
++                        disabled={disabled}
++                        onMouseDown={(e) => e.preventDefault()}
++                        onClick={() =>
++                          onChangePageViewPrefs({ ...pageViewPrefs, enabled: true, landscape: false })
++                        }
++                      >
++                        세로
++                      </button>
++                      <button
++                        type="button"
++                        className={`md-page-chip${pageViewPrefs.landscape ? ' active' : ''}`}
++                        disabled={disabled}
++                        onMouseDown={(e) => e.preventDefault()}
++                        onClick={() =>
++                          onChangePageViewPrefs({ ...pageViewPrefs, enabled: true, landscape: true })
++                        }
++                      >
++                        가로
++                      </button>
++                      <label className="md-page-check-inline">
++                        <input
++                          type="checkbox"
++                          checked={pageViewPrefs.showPageNumbers}
++                          onChange={(e) =>
++                            onChangePageViewPrefs({
++                              ...pageViewPrefs,
++                              showPageNumbers: e.target.checked,
++                            })
++                          }
++                        />
++                        <span>쪽 번호</span>
++                      </label>
++                    </div>
++                  </div>
++                </div>
++                <div className="ribbon-group-label">용지 · 방향</div>
++              </div>
++
++              <div className="rb-sep" />
++
++              {/* 쪽 탭 구획 3: 여백 · 한 쪽 줄이기 */}
++              <div className="ribbon-group">
++                <div className="ribbon-group-items">
++                  <div className="rb-col">
++                    <div className="rb-row md-page-seg-row">
++                      {MARGIN_PRESET_LABELS.map((item) => (
++                        <button
++                          key={item.id}
++                          type="button"
++                          className={`md-page-chip${pageViewPrefs.marginPreset === item.id ? ' active' : ''}`}
++                          disabled={disabled}
++                          onMouseDown={(e) => e.preventDefault()}
++                          onClick={() =>
++                            onChangePageViewPrefs({
++                              ...pageViewPrefs,
++                              enabled: true,
++                              marginPreset: item.id,
++                            })
++                          }
++                        >
++                          여백 {item.label}
++                        </button>
++                      ))}
++                    </div>
++                    <div className="rb-row md-page-seg-row">
++                      {([100, 94, 88, 82] as const).map((pct) => (
++                        <button
++                          key={pct}
++                          type="button"
++                          className={`md-page-chip${pageViewPrefs.fitScalePercent === pct ? ' active' : ''}`}
++                          disabled={disabled}
++                          onMouseDown={(e) => e.preventDefault()}
++                          onClick={() =>
++                            onChangePageViewPrefs({
++                              ...pageViewPrefs,
++                              enabled: true,
++                              fitScalePercent: pct,
++                            })
++                          }
++                        >
++                          {pct === 100 ? '원본 100%' : `축소 ${pct}%`}
++                        </button>
++                      ))}
++                    </div>
++                  </div>
++                </div>
++                <div className="ribbon-group-label">여백 · 한 쪽 줄이기</div>
++              </div>
++
++              <div className="rb-sep" />
++
++              {/* 쪽 탭 구획 4: 머리글 · 바닥글 */}
++              <div className="ribbon-group">
++                <div className="ribbon-group-items">
++                  <div className="rb-col">
++                    <input
++                      type="text"
++                      className="md-ribbon-hf-input"
++                      value={pageViewPrefs.headerText}
++                      placeholder="머리글 ({제목}, {날짜})"
++                      disabled={disabled}
++                      onChange={(e) =>
++                        onChangePageViewPrefs({ ...pageViewPrefs, headerText: e.target.value })
++                      }
++                    />
++                    <input
++                      type="text"
++                      className="md-ribbon-hf-input"
++                      value={pageViewPrefs.footerText}
++                      placeholder="바닥글 ({제목}, {날짜})"
++                      disabled={disabled}
++                      onChange={(e) =>
++                        onChangePageViewPrefs({ ...pageViewPrefs, footerText: e.target.value })
++                      }
++                    />
++                  </div>
++                </div>
++                <div className="ribbon-group-label">머리글 · 바닥글</div>
++              </div>
++
++              <div className="rb-sep" />
++
++              {/* 쪽 탭 구획 5: 인쇄 / PDF */}
++              <div className="ribbon-group">
++                <div className="ribbon-group-items">
++                  <button
++                    type="button"
++                    className="rb-big"
++                    data-tip="PDF로 저장 / 인쇄 미리보기 (Ctrl+P)"
++                    disabled={disabled}
++                    onMouseDown={(e) => e.preventDefault()}
++                    onClick={() => onOpenPrintDialog('pdf')}
++                  >
++                    <span className="rb-big-icon">
++                      <IconSave size={21} />
++                    </span>
++                    <span>PDF 저장</span>
++                  </button>
++                </div>
++                <div className="ribbon-group-label">출력</div>
++              </div>
++            </>
++          )}
++
++          {activeTab === 'view' && (
++            <>
++              {/* 보기 탭 구획 1: 화면 모드 */}
++              <div className="ribbon-group">
++                <div className="ribbon-group-items" ref={viewRowRef}>
++                  {!sourceMode && (
 +                    <button
 +                      type="button"
-+                      className={`rb-big${outlineOpen ? ' active' : ''}`}
-+                      data-tip={formatCommandTip('outline')}
++                      className={`rb-big${!sourceViewOpen && !splitViewOpen ? ' active' : ''}`}
++                      data-tip="일반 편집 화면"
 +                      disabled={disabled}
 +                      onMouseDown={(e) => e.preventDefault()}
-+                      onClick={onToggleOutline}
++                      onClick={() => {
++                        if (splitViewOpen && onToggleSplitView) onToggleSplitView()
++                        else if (sourceViewOpen) onToggleSource()
++                      }}
 +                    >
 +                      <span className="rb-big-icon">
-+                        <IconOutlineView size={22} />
++                        <IconPageView size={21} />
 +                      </span>
-+                      <span>개요(목차)</span>
++                      <span>편집 모드</span>
 +                    </button>
-+                    <div className="rb-col rb-col-3">
++                  )}
++                  {!sourceMode && onToggleSplitView && (
++                    <button
++                      type="button"
++                      className={`rb-big${splitViewOpen ? ' active' : ''}`}
++                      data-tip={formatCommandTip('splitView')}
++                      disabled={disabled}
++                      onMouseDown={(e) => e.preventDefault()}
++                      onClick={onToggleSplitView}
++                    >
++                      <span className="rb-big-icon">
++                        <svg width={21} height={21} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
++                          <rect x="3" y="4" width="18" height="16" rx="2" />
++                          <path d="M12 4v16" />
++                        </svg>
++                      </span>
++                      <span>분할 보기</span>
++                    </button>
++                  )}
++                  {!sourceMode && (
++                    <button
++                      type="button"
++                      className={`rb-big${sourceViewOpen && !splitViewOpen ? ' active' : ''}`}
++                      data-tip={formatCommandTip('sourceView')}
++                      disabled={disabled}
++                      onMouseDown={(e) => e.preventDefault()}
++                      onClick={onToggleSource}
++                    >
++                      <span className="rb-big-icon">
++                        <IconSourceCode size={21} />
++                      </span>
++                      <span>소스 보기</span>
++                    </button>
++                  )}
++                </div>
++                <div className="ribbon-group-label">화면 모드</div>
++              </div>
++
++              {!sourceMode && (
++                <>
++                  <div className="rb-sep" />
++
++                  {/* 보기 탭 구획 2: 탐색 패널 */}
++                  <div className="ribbon-group">
++                    <div className="ribbon-group-items">
 +                      <button
 +                        type="button"
-+                        className={`rb-small${frontmatterOpen ? ' active' : ''}`}
-+                        data-tip={formatCommandTip('frontmatter')}
++                        className={`rb-big${outlineOpen ? ' active' : ''}`}
++                        data-tip={formatCommandTip('outline')}
 +                        disabled={disabled}
 +                        onMouseDown={(e) => e.preventDefault()}
-+                        onClick={onToggleFrontmatter}
++                        onClick={onToggleOutline}
 +                      >
-+                        <span className="rb-small-icon">
-+                          <IconProperties size={14} />
++                        <span className="rb-big-icon">
++                          <IconOutlineView size={22} />
 +                        </span>
-+                        <span>문서 속성</span>
++                        <span>개요(목차)</span>
 +                      </button>
++                      <div className="rb-col rb-col-3">
++                        <button
++                          type="button"
++                          className={`rb-small${frontmatterOpen ? ' active' : ''}`}
++                          data-tip={formatCommandTip('frontmatter')}
++                          disabled={disabled}
++                          onMouseDown={(e) => e.preventDefault()}
++                          onClick={onToggleFrontmatter}
++                        >
++                          <span className="rb-small-icon">
++                            <IconProperties size={14} />
++                          </span>
++                          <span>문서 속성</span>
++                        </button>
++                        <button
++                          type="button"
++                          className={`rb-small${backlinksOpen ? ' active' : ''}`}
++                          data-tip={formatCommandTip('backlinks')}
++                          disabled={disabled}
++                          onMouseDown={(e) => e.preventDefault()}
++                          onClick={onToggleBacklinks}
++                        >
++                          <span className="rb-small-icon">
++                            <IconBacklinks size={14} />
++                          </span>
++                          <span>백링크</span>
++                        </button>
++                        <button
++                          type="button"
++                          className={`rb-small${tagsOpen ? ' active' : ''}`}
++                          data-tip={formatCommandTip('tags')}
++                          disabled={disabled}
++                          onMouseDown={(e) => e.preventDefault()}
++                          onClick={onToggleTags}
++                        >
++                          <span className="rb-small-icon">
++                            <IconTag size={14} />
++                          </span>
++                          <span>태그</span>
++                        </button>
++                      </div>
 +                      <button
 +                        type="button"
-+                        className={`rb-small${backlinksOpen ? ' active' : ''}`}
-+                        data-tip={formatCommandTip('backlinks')}
++                        className="rb-big"
++                        data-tip={formatCommandTip('graph')}
 +                        disabled={disabled}
 +                        onMouseDown={(e) => e.preventDefault()}
-+                        onClick={onToggleBacklinks}
++                        onClick={onOpenGraph}
 +                      >
-+                        <span className="rb-small-icon">
-+                          <IconBacklinks size={14} />
++                        <span className="rb-big-icon">
++                          <IconGraph size={22} />
 +                        </span>
-+                        <span>백링크</span>
-+                      </button>
-+                      <button
-+                        type="button"
-+                        className={`rb-small${tagsOpen ? ' active' : ''}`}
-+                        data-tip={formatCommandTip('tags')}
-+                        disabled={disabled}
-+                        onMouseDown={(e) => e.preventDefault()}
-+                        onClick={onToggleTags}
-+                      >
-+                        <span className="rb-small-icon">
-+                          <IconTag size={14} />
-+                        </span>
-+                        <span>태그</span>
++                        <span>그래프</span>
 +                      </button>
 +                    </div>
-+                    <button
-+                      type="button"
-+                      className="rb-big"
-+                      data-tip={formatCommandTip('graph')}
-+                      disabled={disabled}
-+                      onMouseDown={(e) => e.preventDefault()}
-+                      onClick={onOpenGraph}
-+                    >
-+                      <span className="rb-big-icon">
-+                        <IconGraph size={22} />
-+                      </span>
-+                      <span>그래프</span>
-+                    </button>
++                    <div className="ribbon-group-label">탐색 패널</div>
 +                  </div>
-+                  <div className="ribbon-group-label">탐색 패널</div>
-+                </div>
-+              </>
-             )}
--          </div>
--        </div>
++                </>
++              )}
 +
-+            <div className="rb-sep" />
++              <div className="rb-sep" />
 +
-+            {/* 보기 탭 구획 3: 표시 · 디자인 */}
-+            <div className="ribbon-group">
-+              <div className="ribbon-group-items">
-+                <div className="rb-col">
-+                  <div className="rb-row">
-+                    <ThemePicker
-+                      mdTheme={mdTheme}
-+                      disabled={disabled || sourceMode || (sourceViewOpen && !splitViewOpen)}
-+                      onPick={onMarkdownTheme}
-+                    />
-+                    {!sourceMode && (
-+                      <EditorFontPicker
-+                        font={editorFont}
-+                        disabled={disabled || (sourceViewOpen && !splitViewOpen)}
-+                        onPick={onEditorFont}
++              {/* 보기 탭 구획 3: 표시 · 디자인 */}
++              <div className="ribbon-group">
++                <div className="ribbon-group-items">
++                  <div className="rb-col">
++                    <div className="rb-row">
++                      <ThemePicker
++                        mdTheme={mdTheme}
++                        disabled={disabled || sourceMode || (sourceViewOpen && !splitViewOpen)}
++                        onPick={onMarkdownTheme}
 +                      />
-+                    )}
-+                  </div>
-+                  <div className="rb-row">
-+                    {onToggleFormatMarks && !sourceMode && (
++                      {!sourceMode && (
++                        <EditorFontPicker
++                          font={editorFont}
++                          disabled={disabled || (sourceViewOpen && !splitViewOpen)}
++                          onPick={onEditorFont}
++                        />
++                      )}
++                    </div>
++                    <div className="rb-row">
++                      {onToggleFormatMarks && !sourceMode && (
++                        <button
++                          type="button"
++                          className={`rb-small${showFormatMarks ? ' active' : ''}`}
++                          data-tip={formatCommandTip('formatMarks')}
++                          disabled={disabled}
++                          onMouseDown={(e) => e.preventDefault()}
++                          onClick={onToggleFormatMarks}
++                        >
++                          <span className="rb-small-icon">¶</span>
++                          <span>편집 기호</span>
++                        </button>
++                      )}
 +                      <button
 +                        type="button"
-+                        className={`rb-small${showFormatMarks ? ' active' : ''}`}
-+                        data-tip={formatCommandTip('formatMarks')}
++                        className={`rb-small${spellcheck ? ' active' : ''}`}
++                        data-tip={formatCommandTip('spellcheck')}
 +                        disabled={disabled}
 +                        onMouseDown={(e) => e.preventDefault()}
-+                        onClick={onToggleFormatMarks}
++                        onClick={onToggleSpellcheck}
 +                      >
-+                        <span className="rb-small-icon">¶</span>
-+                        <span>편집 기호</span>
++                        <span className="rb-small-icon">
++                          <IconSpellcheck size={14} />
++                        </span>
++                        <span>맞춤법</span>
 +                      </button>
-+                    )}
-+                    {onToggleRibbonDensity && (
-+                      <button
-+                        type="button"
-+                        className={`rb-small${ribbonDensity === 'compact' ? ' active' : ''}`}
-+                        data-tip={formatCommandTip('ribbonDensity')}
-+                        onMouseDown={(e) => e.preventDefault()}
-+                        onClick={onToggleRibbonDensity}
-+                      >
-+                        <span className="rb-small-icon">≡</span>
-+                        <span>{ribbonDensity === 'compact' ? '표준 리본' : '컴팩트 리본'}</span>
-+                      </button>
-+                    )}
++                      {onToggleRibbonDensity && (
++                        <button
++                          type="button"
++                          className={`rb-small${ribbonDensity === 'compact' ? ' active' : ''}`}
++                          data-tip={formatCommandTip('ribbonDensity')}
++                          onMouseDown={(e) => e.preventDefault()}
++                          onClick={onToggleRibbonDensity}
++                        >
++                          <span className="rb-small-icon">≡</span>
++                          <span>{ribbonDensity === 'compact' ? '표준 리본' : '컴팩트'}</span>
++                        </button>
++                      )}
++                    </div>
 +                  </div>
 +                </div>
++                <div className="ribbon-group-label">표시 · 디자인</div>
 +              </div>
-+              <div className="ribbon-group-label">표시 · 디자인</div>
-+            </div>
-+          </>
-+        )}
++            </>
++          )}
+         </div>
        </div>
        <RibbonCollapseButton state={collapse} label={t('ribbonCollapse')} />
-     </div>
 diff --git a/apps/markdown/src/renderer/components/SelectionFormatBar.tsx b/apps/markdown/src/renderer/components/SelectionFormatBar.tsx
 index 1f45752..f79feb5 100644
 --- a/apps/markdown/src/renderer/components/SelectionFormatBar.tsx
@@ -12876,7 +13184,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..d93e4aa 100644
+index 3226442..9727fa8 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -13233,7 +13541,7 @@ index 3226442..d93e4aa 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,2007 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,2132 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -15240,6 +15548,131 @@ index 3226442..d93e4aa 100644
 +  background: var(--surface);
 +  border-bottom: 1px solid var(--border-strong);
 +  box-shadow: 0 10px 28px var(--md-shadow-color, rgba(0, 0, 0, 0.14));
++}
++
++
++/* ---- MS Word Rounded White Card Ribbon + HWP Page Tab (v0.2.3) ---- */
++
++.ribbon {
++  background: var(--canvas);
++}
++
++.md-ribbon-card-shell {
++  padding: 2px 10px 6px;
++  background: var(--canvas);
++}
++
++.md-ribbon-card-shell > .ribbon-body.md-ribbon-multirow {
++  background: var(--surface);
++  border: 1px solid var(--border);
++  border-radius: 10px;
++  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.045);
++  height: 90px;
++  padding: 5px 10px 3px;
++}
++
++.md-ribbon-card-shell > .ribbon-body.md-ribbon-multirow.md-ribbon-compact {
++  height: 44px;
++  padding: 4px 10px;
++}
++
++.ribbon.ribbon-collapsed.md-ribbon-peeking .md-ribbon-card-shell[data-ribbon-body] {
++  display: block !important;
++  position: absolute;
++  top: 100%;
++  left: 0;
++  right: 0;
++  z-index: 65;
++  padding: 4px 10px 8px;
++  background: transparent;
++  border-bottom: none;
++  box-shadow: none;
++}
++
++.ribbon.ribbon-collapsed.md-ribbon-peeking .md-ribbon-card-shell > .ribbon-body {
++  box-shadow: 0 12px 32px var(--md-shadow-color, rgba(0, 0, 0, 0.16));
++  border-color: var(--border-strong);
++}
++
++.md-cmd-trigger-wide {
++  min-width: 196px;
++  justify-content: space-between;
++  padding: 0 10px;
++  background: var(--surface);
++}
++
++.md-cmd-trigger-wide span {
++  flex: 1;
++  text-align: left;
++}
++
++/* Wider MS Word-style Live Style Gallery cards */
++.md-style-card {
++  min-width: 60px;
++  padding: 3px 8px;
++}
++
++/* HWP-inspired Page Tab inline chips & header/footer inputs */
++.md-page-seg-row {
++  gap: 3px !important;
++}
++
++.md-page-chip {
++  height: 24px;
++  padding: 0 8px;
++  border: 1px solid var(--border);
++  border-radius: 5px;
++  background: var(--canvas);
++  color: var(--text-primary);
++  font: inherit;
++  font-size: 11.5px;
++  cursor: pointer;
++  white-space: nowrap;
++}
++
++.md-page-chip:hover:not(:disabled) {
++  background: var(--hover);
++  border-color: var(--border-strong);
++}
++
++.md-page-chip.active {
++  background: var(--accent-soft, rgba(37, 99, 235, 0.12));
++  border-color: var(--accent, #2563eb);
++  color: var(--accent, #2563eb);
++  font-weight: 600;
++}
++
++.md-page-chip:disabled {
++  opacity: 0.42;
++  cursor: default;
++}
++
++.md-page-check-inline {
++  display: inline-flex;
++  align-items: center;
++  gap: 4px;
++  margin-left: 6px;
++  font-size: 11.5px;
++  color: var(--text-primary);
++  cursor: pointer;
++  white-space: nowrap;
++}
++
++.md-ribbon-hf-input {
++  width: 158px;
++  height: 24px;
++  padding: 0 7px;
++  border: 1px solid var(--border);
++  border-radius: 5px;
++  background: var(--canvas);
++  color: var(--text);
++  font: inherit;
++  font-size: 11.5px;
++}
++
++.md-ribbon-hf-input:focus {
++  outline: none;
++  border-color: var(--accent, #2563eb);
 +}
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..fd5faee 100644
