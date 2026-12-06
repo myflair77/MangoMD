@@ -886,10 +886,18 @@ index 9e79b3e..cdbb210 100644
  // open documents dragged from the OS onto this tab as a new shell tab
  installDropOpenBridge()
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..857dc8d 100644
+index a202798..680fa6d 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
-@@ -95,6 +95,19 @@ import type { DiagramLanguage } from './editor/diagrams'
+@@ -79,6 +79,7 @@ import { ToastHost } from './components/toast'
+ import { showToast } from './components/toast-bus'
+ import { TableMenu } from './components/TableMenu'
+ import { SelectionFormatBar } from './components/SelectionFormatBar'
++import { EditorContextMenu } from './components/EditorContextMenu'
+ import { FrontmatterPanel } from './components/FrontmatterPanel'
+ import { AiAskPopover } from './components/AiAskPopover'
+ import { useAiVisible } from './ai-visibility'
+@@ -95,6 +96,19 @@ import type { DiagramLanguage } from './editor/diagrams'
  import type { ExportFormat, SaveMode } from '../shared/ipc'
  import { uiOp } from './editor/ops'
  import { hasRedactionIn } from './editor/Redaction'
@@ -909,7 +917,7 @@ index a202798..857dc8d 100644
  import { appendMarkdownAtEnd, joinNoteAppends } from './note-append'
  
  type LoadStatus = 'loading' | 'ready' | 'error'
-@@ -236,6 +249,23 @@ export default function App() {
+@@ -236,6 +250,23 @@ export default function App() {
    const [backlinksOpen, setBacklinksOpen] = useState(false)
    const [tagsOpen, setTagsOpen] = useState(false)
    const [graphOpen, setGraphOpen] = useState(false)
@@ -933,7 +941,7 @@ index a202798..857dc8d 100644
    const [sourceViewOpen, setSourceViewOpen] = useState(false)
    const [sourceText, setSourceText] = useState('')
    const sourceViewOpenRef = useRef(false)
-@@ -332,6 +362,20 @@ export default function App() {
+@@ -332,6 +363,20 @@ export default function App() {
      })()
    }, [])
  
@@ -954,7 +962,7 @@ index a202798..857dc8d 100644
    /**
     * Land on the heading a wiki link pointed at. The fragment waited in main
     * for this path — the shell activates an open tab without waking anything —
-@@ -396,7 +440,10 @@ export default function App() {
+@@ -396,7 +441,10 @@ export default function App() {
      return buildExtensions({
        slashController: controller,
        slashItems: () =>
@@ -966,7 +974,7 @@ index a202798..857dc8d 100644
        wikiSuggestController,
        wikiLink: {
          getDocumentPath: () => filePathRef.current ?? '',
-@@ -423,8 +470,28 @@ export default function App() {
+@@ -423,8 +471,28 @@ export default function App() {
          onCopied: (link) => showToast(translate('blockLinkCopied', { link })),
          onNothing: () => showToast(translate('blockLinkNone'), 'error'),
        },
@@ -996,7 +1004,7 @@ index a202798..857dc8d 100644
  
    // status-bar text statistics: Word's CJK counting rule (asian chars count
    // one by one, non-asian words by whitespace) shared with the docs status bar
-@@ -471,6 +538,28 @@ export default function App() {
+@@ -471,6 +539,28 @@ export default function App() {
      setImageBaseDir(filePath ? dirOf(filePath) : null)
    }, [filePath])
  
@@ -1025,7 +1033,7 @@ index a202798..857dc8d 100644
    /**
     * Read `path` and put it on the surface its extension calls for. Shared by
     * the initial load and by a rename that crossed surfaces, so a file cannot
-@@ -827,9 +916,14 @@ export default function App() {
+@@ -827,9 +917,14 @@ export default function App() {
          const imageSources = imageSourcesFromEditor(current)
          // Save As can write the rendered document as a PDF instead; the HTML
          // comes from what is on screen (pending edits included)
@@ -1041,7 +1049,7 @@ index a202798..857dc8d 100644
              : undefined
          const result = await window.markdownApi.save({
            text,
-@@ -837,7 +931,7 @@ export default function App() {
+@@ -837,7 +932,7 @@ export default function App() {
            mode,
            suggestedName,
            auto,
@@ -1050,7 +1058,7 @@ index a202798..857dc8d 100644
          })
          if (result.ok && 'path' in result) {
            // A PDF target is an export of this document: its path, unsaved edits
-@@ -950,11 +1044,13 @@ export default function App() {
+@@ -950,11 +1045,13 @@ export default function App() {
                ),
              ].map((image) => image.decode().catch(() => {})),
            )
@@ -1065,7 +1073,7 @@ index a202798..857dc8d 100644
            )
            if (!result.ok) throw new Error(result.error)
            if ('canceled' in result) {
-@@ -978,10 +1074,12 @@ export default function App() {
+@@ -978,10 +1075,12 @@ export default function App() {
        }
        try {
          if (format === 'pdf') {
@@ -1079,7 +1087,7 @@ index a202798..857dc8d 100644
              ...(outPath ? { outPath } : {}),
            })
            if (!result.ok) console.error('[markdown] pdf export failed:', result.error)
-@@ -1099,9 +1197,10 @@ export default function App() {
+@@ -1099,9 +1198,10 @@ export default function App() {
      } else {
        selectionRoot = selectionPrintRoot(current.view)
      }
@@ -1092,7 +1100,7 @@ index a202798..857dc8d 100644
        title,
      }
    }, [sourceMode])
-@@ -1126,7 +1225,7 @@ export default function App() {
+@@ -1126,7 +1226,7 @@ export default function App() {
          editor: {
            html: snap.html,
            pages: null,
@@ -1101,7 +1109,7 @@ index a202798..857dc8d 100644
            name: snap.title,
          },
          job: { deviceName: '', copies: 1, collate: true, duplex: 'simplex' },
-@@ -1148,7 +1247,7 @@ export default function App() {
+@@ -1148,7 +1248,7 @@ export default function App() {
      try {
        const res = await window.markdownApi.renderPrintPreview({
          html: snap.html,
@@ -1110,7 +1118,7 @@ index a202798..857dc8d 100644
        })
        if (!res.ok) return null
        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-@@ -1573,6 +1672,11 @@ export default function App() {
+@@ -1573,6 +1673,11 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -1122,7 +1130,7 @@ index a202798..857dc8d 100644
        />
        {status === 'loading' && <div className="center-note">{t('loading')}</div>}
        <div className="app-main" style={status === 'ready' ? undefined : { display: 'none' }}>
-@@ -1662,10 +1766,64 @@ export default function App() {
+@@ -1662,10 +1767,64 @@ export default function App() {
                <div
                  className={`editor-scroll${sourceViewOpen ? ' source-off' : ''}`}
                  ref={scrollRef}
@@ -1188,7 +1196,7 @@ index a202798..857dc8d 100644
                  </div>
                </div>
                {sourceViewOpen && (
-@@ -1698,6 +1856,12 @@ export default function App() {
+@@ -1698,6 +1857,12 @@ export default function App() {
                    })}
                  </span>
                )}
@@ -1201,7 +1209,20 @@ index a202798..857dc8d 100644
              </div>
              <div className="status-right">
                {statusText && (
-@@ -1798,6 +1962,7 @@ export default function App() {
+@@ -1781,6 +1946,12 @@ export default function App() {
+       {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
+         <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
+       )}
++      <EditorContextMenu
++        editor={editor}
++        enabled={status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && !(redactEnabled && aiOn)}
++        onInsertImage={insertImage}
++        onInsertAttachment={insertAttachment}
++      />
+       {editor && !sourceMode && status === 'ready' && aiOn && (
+         <AiAskPopover
+           editor={editor}
+@@ -1798,6 +1969,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -1274,6 +1295,972 @@ index 4630959..c42c843 100644
 -  return <AiVisibleContext.Provider value={visible}>{children}</AiVisibleContext.Provider>
 +  return <>{children}</>
  }
+diff --git a/apps/markdown/src/renderer/components/EditorContextMenu.tsx b/apps/markdown/src/renderer/components/EditorContextMenu.tsx
+new file mode 100644
+index 0000000..b281564
+--- /dev/null
++++ b/apps/markdown/src/renderer/components/EditorContextMenu.tsx
+@@ -0,0 +1,960 @@
++import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
++import type { Editor } from '@tiptap/core'
++import { applyBlockStyle, toggleList, toggleStyle } from '../editor/formatting'
++import { applyHighlightColor, HIGHLIGHT_COLORS } from '../editor/highlight'
++import { applyInlineColor, TEXT_COLOR_PALETTE } from '../editor/textColor'
++import {
++  currentBlockTextAlign,
++  setBlockTextAlign,
++  type BlockTextAlign,
++} from '../editor/textAlign'
++import { insertCallout } from '../editor/callout'
++import { insertToggleBlock } from '../editor/toggleBlock'
++import { insertPageBreak } from '../editor/pageBreak'
++import { insertFootnote } from '../editor/footnote'
++import { formatLocalDate } from '../editor/dateInsert'
++import { uiOp } from '../editor/ops'
++import {
++  applyTextToolToEditor,
++  insertMermaidChart,
++  MERMAID_CHART_TEMPLATES,
++  parseDelimitedTable,
++  type MermaidChartKind,
++  type TextToolAction,
++} from '../editor/contextMenuOps'
++import { showToast } from './toast-bus'
++
++export interface EditorContextMenuProps {
++  editor: Editor | null
++  enabled: boolean
++  onInsertImage?: () => void
++  onInsertAttachment?: () => void
++}
++
++type SubmenuId = 'format' | 'paragraph' | 'insert' | 'textTools' | 'chart' | null
++
++interface MenuPoint {
++  x: number
++  y: number
++}
++
++function Svg({ children }: { children: ReactNode }) {
++  return (
++    <svg
++      width={15}
++      height={15}
++      viewBox="0 0 24 24"
++      fill="none"
++      stroke="currentColor"
++      strokeWidth="1.8"
++      strokeLinecap="round"
++      strokeLinejoin="round"
++      aria-hidden
++    >
++      {children}
++    </svg>
++  )
++}
++
++const ICONS = {
++  link: (
++    <Svg>
++      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
++      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
++    </Svg>
++  ),
++  extLink: (
++    <Svg>
++      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
++      <polyline points="15 3 21 3 21 9" />
++      <line x1="10" y1="14" x2="21" y2="3" />
++    </Svg>
++  ),
++  format: (
++    <Svg>
++      <path d="m9.06 11.9 8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08" />
++      <path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z" />
++    </Svg>
++  ),
++  paragraph: (
++    <Svg>
++      <path d="M13 4v16" />
++      <path d="M17 4v16" />
++      <path d="M19 4H9.5a4.5 4.5 0 0 0 0 9H13" />
++    </Svg>
++  ),
++  insert: (
++    <Svg>
++      <path d="M3 6h12" />
++      <path d="M3 12h9" />
++      <path d="M3 18h6" />
++      <path d="M18 11v8" />
++      <path d="M14 15h8" />
++    </Svg>
++  ),
++  cut: (
++    <Svg>
++      <circle cx="6" cy="6" r="3" />
++      <circle cx="6" cy="18" r="3" />
++      <line x1="20" y1="4" x2="8.12" y2="15.88" />
++      <line x1="14.47" y1="14.48" x2="20" y2="20" />
++      <line x1="8.12" y1="8.12" x2="12" y2="12" />
++    </Svg>
++  ),
++  copy: (
++    <Svg>
++      <rect x="9" y="9" width="13" height="13" rx="2" />
++      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
++    </Svg>
++  ),
++  paste: (
++    <Svg>
++      <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
++      <rect x="8" y="2" width="8" height="4" rx="1" />
++      <path d="m9 14 2 2 4-4" />
++    </Svg>
++  ),
++  pastePlain: (
++    <Svg>
++      <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
++      <rect x="8" y="2" width="8" height="4" rx="1" />
++      <path d="M9 12h6" />
++      <path d="M12 12v6" />
++    </Svg>
++  ),
++  selectAll: (
++    <Svg>
++      <rect x="4" y="4" width="16" height="16" rx="2" strokeDasharray="3 2.5" />
++    </Svg>
++  ),
++  textTools: (
++    <Svg>
++      <path d="M4 17h16" />
++      <path d="M6 13v-2a2 2 0 0 1 4 0v2" />
++      <path d="M6 12h4" />
++      <path d="M14 7v6" />
++      <path d="M14 10a2 2 0 1 1 0 3" />
++    </Svg>
++  ),
++  pasteTable: (
++    <Svg>
++      <rect x="3" y="4" width="14" height="16" rx="2" />
++      <path d="M3 10h14" />
++      <path d="M9 4v16" />
++      <path d="M19 12h3" />
++      <path d="m20 9 3 3-3 3" />
++    </Svg>
++  ),
++  chart: (
++    <Svg>
++      <path d="M21.21 15.89A10 10 0 1 1 8 2.83" />
++      <path d="M22 12A10 10 0 0 0 12 2v10z" />
++    </Svg>
++  ),
++  chevron: (
++    <svg width={13} height={13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
++      <path d="m9 18 6-6-6-6" />
++    </svg>
++  ),
++}
++
++const ALIGN_LABELS: Array<{ align: BlockTextAlign; label: string }> = [
++  { align: 'left', label: '왼쪽 맞춤' },
++  { align: 'center', label: '가운데 맞춤' },
++  { align: 'right', label: '오른쪽 맞춤' },
++  { align: 'justify', label: '양쪽 맞춤' },
++]
++
++const TEXT_TOOL_ITEMS: Array<{ action: TextToolAction; label: string }> = [
++  { action: 'upper', label: '대문자로 변환 (UPPERCASE)' },
++  { action: 'lower', label: '소문자로 변환 (lowercase)' },
++  { action: 'title', label: '단어 첫 글자 대문자 (Title Case)' },
++  { action: 'trim', label: '줄 앞뒤 공백 정리' },
++  { action: 'removeEmpty', label: '빈 줄 제거' },
++  { action: 'sortAsc', label: '선택 줄 오름차순 정렬' },
++  { action: 'sortDesc', label: '선택 줄 내림차순 정렬' },
++  { action: 'dedupe', label: '중복 줄 제거' },
++]
++
++/**
++ * Obsidian-style right-click context menu for the Markdown editor.
++ * Shift+Right-Click bypasses this menu to open the native browser menu.
++ */
++export function EditorContextMenu({
++  editor,
++  enabled,
++  onInsertImage,
++  onInsertAttachment,
++}: EditorContextMenuProps) {
++  const [point, setPoint] = useState<MenuPoint | null>(null)
++  const [adjusted, setAdjusted] = useState<MenuPoint | null>(null)
++  const [submenu, setSubmenu] = useState<SubmenuId>(null)
++  const [flipSubmenu, setFlipSubmenu] = useState(false)
++  const [flipUpSubmenu, setFlipUpSubmenu] = useState(false)
++  const [linkDialog, setLinkDialog] = useState<{ url: string; label: string; hasSelection: boolean } | null>(
++    null,
++  )
++  const menuRef = useRef<HTMLDivElement>(null)
++  const linkInputRef = useRef<HTMLInputElement>(null)
++
++  const close = useCallback(() => {
++    setPoint(null)
++    setAdjusted(null)
++    setSubmenu(null)
++  }, [])
++
++  useEffect(() => {
++    if (!editor || !enabled) return
++    const dom = editor.view.dom
++    const onContextMenu = (event: MouseEvent) => {
++      if (event.shiftKey) return
++      event.preventDefault()
++      setSubmenu(null)
++      setPoint({ x: event.clientX, y: event.clientY })
++      setAdjusted({ x: event.clientX, y: event.clientY })
++    }
++    dom.addEventListener('contextmenu', onContextMenu)
++    return () => dom.removeEventListener('contextmenu', onContextMenu)
++  }, [editor, enabled])
++
++  useLayoutEffect(() => {
++    if (!point || !menuRef.current) return
++    const rect = menuRef.current.getBoundingClientRect()
++    const pad = 8
++    const x = Math.max(pad, Math.min(point.x, window.innerWidth - rect.width - pad))
++    const y = Math.max(pad, Math.min(point.y, window.innerHeight - rect.height - pad))
++    setAdjusted({ x, y })
++    setFlipSubmenu(x + rect.width + 230 > window.innerWidth)
++    setFlipUpSubmenu(y + rect.height * 0.5 > window.innerHeight * 0.6)
++  }, [point])
++
++  useEffect(() => {
++    if (!point) return
++    const onMouseDown = (e: MouseEvent) => {
++      if (menuRef.current?.contains(e.target as Node)) return
++      close()
++    }
++    const onKeyDown = (e: KeyboardEvent) => {
++      if (e.key === 'Escape') close()
++    }
++    const onDismiss = () => close()
++    const timer = window.setTimeout(() => {
++      window.addEventListener('mousedown', onMouseDown)
++      window.addEventListener('keydown', onKeyDown)
++      window.addEventListener('resize', onDismiss)
++    }, 0)
++    return () => {
++      window.clearTimeout(timer)
++      window.removeEventListener('mousedown', onMouseDown)
++      window.removeEventListener('keydown', onKeyDown)
++      window.removeEventListener('resize', onDismiss)
++    }
++  }, [point, close])
++
++  useEffect(() => {
++    if (linkDialog) {
++      window.setTimeout(() => linkInputRef.current?.focus(), 0)
++    }
++  }, [linkDialog])
++
++  if (!editor) return null
++
++  const hasSelection = !editor.state.selection.empty
++  const currentAlign = currentBlockTextAlign(editor)
++
++  const runAndClose = (fn: () => void) => {
++    close()
++    fn()
++  }
++
++  const handleAddWikiLink = () => {
++    runAndClose(() => {
++      const { from, to, empty } = editor.state.selection
++      if (!empty) {
++        const selected = editor.state.doc.textBetween(from, to, ' ').trim()
++        if (selected) {
++          editor.chain().focus().insertContentAt({ from, to }, `[[${selected}]]`).run()
++          return
++        }
++      }
++      editor.chain().focus().insertContent('[[').run()
++    })
++  }
++
++  const handleOpenExternalLink = () => {
++    const { from, to, empty } = editor.state.selection
++    const selected = empty ? '' : editor.state.doc.textBetween(from, to, ' ')
++    const existingHref = String(editor.getAttributes('link')?.href ?? '')
++    close()
++    setLinkDialog({
++      url: existingHref || 'https://',
++      label: selected,
++      hasSelection: !empty,
++    })
++  }
++
++  const submitExternalLink = () => {
++    if (!linkDialog) return
++    const url = linkDialog.url.trim()
++    setLinkDialog(null)
++    if (!url || url === 'https://') {
++      editor.chain().focus().unsetLink().run()
++      return
++    }
++    const href = /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(url) ? url : `https://${url}`
++    if (linkDialog.hasSelection) {
++      uiOp(editor, { op: 'setLink', target: 'selection', href })
++    } else {
++      const text = linkDialog.label.trim() || href
++      editor
++        .chain()
++        .focus()
++        .insertContent({
++          type: 'text',
++          text,
++          marks: [{ type: 'link', attrs: { href } }],
++        })
++        .run()
++    }
++  }
++
++  const handleCut = () => {
++    runAndClose(() => {
++      if (editor.state.selection.empty) return
++      const { from, to } = editor.state.selection
++      const text = editor.state.doc.textBetween(from, to, '\n')
++      editor.chain().focus().run()
++      const ok = document.execCommand('cut')
++      if (!ok) {
++        void navigator.clipboard?.writeText(text).catch(() => {})
++        editor.chain().focus().deleteSelection().run()
++      }
++    })
++  }
++
++  const handleCopy = () => {
++    runAndClose(() => {
++      if (editor.state.selection.empty) return
++      const { from, to } = editor.state.selection
++      const text = editor.state.doc.textBetween(from, to, '\n')
++      editor.chain().focus().run()
++      const ok = document.execCommand('copy')
++      if (!ok) {
++        void navigator.clipboard?.writeText(text).catch(() => {})
++      }
++    })
++  }
++
++  const handlePaste = (plainOnly: boolean) => {
++    runAndClose(() => {
++      void (async () => {
++        try {
++          const text = await navigator.clipboard.readText()
++          if (!text) return
++          if (plainOnly) {
++            const lines = text.replace(/\r\n/g, '\n').split('\n')
++            const content: Array<Record<string, unknown>> = []
++            lines.forEach((line, idx) => {
++              if (idx > 0) content.push({ type: 'hardBreak' })
++              if (line) content.push({ type: 'text', text: line })
++            })
++            editor.chain().focus().insertContent(content.length > 0 ? content : text).run()
++          } else {
++            editor.chain().focus().insertContent(text, { contentType: 'markdown' }).run()
++          }
++        } catch {
++          showToast('클립보드를 읽을 수 없습니다.')
++        }
++      })()
++    })
++  }
++
++  const handlePasteTable = () => {
++    runAndClose(() => {
++      void (async () => {
++        try {
++          const raw = await navigator.clipboard.readText()
++          const mdTable = parseDelimitedTable(raw)
++          if (!mdTable) {
++            showToast('클립보드에 표 형식(탭/쉼표 구분) 데이터가 없습니다.')
++            return
++          }
++          editor.chain().focus().insertContent(mdTable, { contentType: 'markdown' }).run()
++        } catch {
++          showToast('클립보드를 읽을 수 없습니다.')
++        }
++      })()
++    })
++  }
++
++  return (
++    <>
++      {point && adjusted && (
++        <div
++          ref={menuRef}
++          className={`md-ctx-menu${flipSubmenu ? ' flip-sub' : ''}${flipUpSubmenu ? ' flip-up' : ''}`}
++          style={{ left: adjusted.x, top: adjusted.y }}
++          role="menu"
++          aria-label="편집기 컨텍스트 메뉴"
++          onMouseDown={(e) => {
++            e.preventDefault()
++            e.stopPropagation()
++          }}
++        >
++          {/* 1. 링크 그룹 */}
++          <button
++            type="button"
++            className="md-ctx-item"
++            role="menuitem"
++            onMouseEnter={() => setSubmenu(null)}
++            onClick={handleAddWikiLink}
++          >
++            <span className="md-ctx-icon">{ICONS.link}</span>
++            <span className="md-ctx-label">링크 추가</span>
++          </button>
++          <button
++            type="button"
++            className="md-ctx-item"
++            role="menuitem"
++            onMouseEnter={() => setSubmenu(null)}
++            onClick={handleOpenExternalLink}
++          >
++            <span className="md-ctx-icon">{ICONS.extLink}</span>
++            <span className="md-ctx-label">외부 링크 추가</span>
++          </button>
++
++          <div className="md-ctx-sep" role="separator" />
++
++          {/* 2. 서식 / 단락 / 삽입 서브메뉴 그룹 */}
++          <div
++            className={`md-ctx-sub-wrap${submenu === 'format' ? ' open' : ''}`}
++            onMouseEnter={() => setSubmenu('format')}
++          >
++            <button type="button" className="md-ctx-item" role="menuitem" aria-haspopup="menu">
++              <span className="md-ctx-icon">{ICONS.format}</span>
++              <span className="md-ctx-label">서식</span>
++              <span className="md-ctx-chevron">{ICONS.chevron}</span>
++            </button>
++            {submenu === 'format' && (
++              <div className="md-ctx-submenu" role="menu">
++                <button
++                  type="button"
++                  className={`md-ctx-item${editor.isActive('bold') ? ' active' : ''}`}
++                  onClick={() => runAndClose(() => toggleStyle(editor, 'bold'))}
++                >
++                  <span className="md-ctx-label">
++                    <strong>굵게</strong>
++                  </span>
++                  <span className="md-ctx-kbd">Ctrl+B</span>
++                </button>
++                <button
++                  type="button"
++                  className={`md-ctx-item${editor.isActive('italic') ? ' active' : ''}`}
++                  onClick={() => runAndClose(() => toggleStyle(editor, 'italic'))}
++                >
++                  <span className="md-ctx-label">
++                    <em>기울임</em>
++                  </span>
++                  <span className="md-ctx-kbd">Ctrl+I</span>
++                </button>
++                <button
++                  type="button"
++                  className={`md-ctx-item${editor.isActive('underline') ? ' active' : ''}`}
++                  onClick={() => runAndClose(() => toggleStyle(editor, 'underline'))}
++                >
++                  <span className="md-ctx-label">
++                    <u>밑줄</u>
++                  </span>
++                  <span className="md-ctx-kbd">Ctrl+U</span>
++                </button>
++                <button
++                  type="button"
++                  className={`md-ctx-item${editor.isActive('strike') ? ' active' : ''}`}
++                  onClick={() => runAndClose(() => toggleStyle(editor, 'strike'))}
++                >
++                  <span className="md-ctx-label">
++                    <s>취소선</s>
++                  </span>
++                  <span className="md-ctx-kbd">Ctrl+Shift+X</span>
++                </button>
++                <button
++                  type="button"
++                  className={`md-ctx-item${editor.isActive('code') ? ' active' : ''}`}
++                  onClick={() => runAndClose(() => toggleStyle(editor, 'code'))}
++                >
++                  <span className="md-ctx-label">인라인 코드</span>
++                  <span className="md-ctx-kbd">`code`</span>
++                </button>
++                <div className="md-ctx-sep" role="separator" />
++                <div className="md-ctx-swatch-group">
++                  <div className="md-ctx-swatch-title">형광색</div>
++                  <div className="md-ctx-swatches">
++                    {HIGHLIGHT_COLORS.map((c) => (
++                      <button
++                        key={c.id}
++                        type="button"
++                        className="md-ctx-swatch"
++                        title={c.label}
++                        style={{ backgroundColor: c.swatch }}
++                        onClick={() => runAndClose(() => applyHighlightColor(editor, c.id))}
++                      />
++                    ))}
++                    <button
++                      type="button"
++                      className="md-ctx-swatch clear"
++                      title="형광색 해제"
++                      onClick={() => runAndClose(() => applyHighlightColor(editor, null))}
++                    >
++                      ×
++                    </button>
++                  </div>
++                </div>
++                <div className="md-ctx-swatch-group">
++                  <div className="md-ctx-swatch-title">글자색</div>
++                  <div className="md-ctx-swatches">
++                    {TEXT_COLOR_PALETTE.filter((c) => c.id !== 'default').map((c) => (
++                      <button
++                        key={`fg-${c.id}`}
++                        type="button"
++                        className="md-ctx-swatch"
++                        title={c.label}
++                        style={{ backgroundColor: c.text }}
++                        onClick={() => runAndClose(() => applyInlineColor(editor, 'color', c.text))}
++                      />
++                    ))}
++                    <button
++                      type="button"
++                      className="md-ctx-swatch clear"
++                      title="글자색 초기화"
++                      onClick={() => runAndClose(() => applyInlineColor(editor, 'color', ''))}
++                    >
++                      ×
++                    </button>
++                  </div>
++                </div>
++                <div className="md-ctx-swatch-group">
++                  <div className="md-ctx-swatch-title">배경색</div>
++                  <div className="md-ctx-swatches">
++                    {TEXT_COLOR_PALETTE.filter((c) => c.id !== 'default').map((c) => (
++                      <button
++                        key={`bg-${c.id}`}
++                        type="button"
++                        className="md-ctx-swatch"
++                        title={c.label}
++                        style={{ backgroundColor: c.background }}
++                        onClick={() =>
++                          runAndClose(() => applyInlineColor(editor, 'background', c.background))
++                        }
++                      />
++                    ))}
++                    <button
++                      type="button"
++                      className="md-ctx-swatch clear"
++                      title="배경색 초기화"
++                      onClick={() =>
++                        runAndClose(() => applyInlineColor(editor, 'background', ''))
++                      }
++                    >
++                      ×
++                    </button>
++                  </div>
++                </div>
++                <div className="md-ctx-sep" role="separator" />
++                <button
++                  type="button"
++                  className="md-ctx-item"
++                  onClick={() =>
++                    runAndClose(() => editor.chain().focus().unsetAllMarks().run())
++                  }
++                >
++                  <span className="md-ctx-label">서식 지우기</span>
++                </button>
++              </div>
++            )}
++          </div>
++
++          <div
++            className={`md-ctx-sub-wrap${submenu === 'paragraph' ? ' open' : ''}`}
++            onMouseEnter={() => setSubmenu('paragraph')}
++          >
++            <button type="button" className="md-ctx-item" role="menuitem" aria-haspopup="menu">
++              <span className="md-ctx-icon">{ICONS.paragraph}</span>
++              <span className="md-ctx-label">단락</span>
++              <span className="md-ctx-chevron">{ICONS.chevron}</span>
++            </button>
++            {submenu === 'paragraph' && (
++              <div className="md-ctx-submenu" role="menu">
++                <button
++                  type="button"
++                  className={`md-ctx-item${editor.isActive('paragraph') ? ' active' : ''}`}
++                  onClick={() => runAndClose(() => applyBlockStyle(editor, 'paragraph'))}
++                >
++                  <span className="md-ctx-label">본문</span>
++                </button>
++                {([1, 2, 3, 4] as const).map((level) => (
++                  <button
++                    key={level}
++                    type="button"
++                    className={`md-ctx-item${editor.isActive('heading', { level }) ? ' active' : ''}`}
++                    onClick={() =>
++                      runAndClose(() => applyBlockStyle(editor, `h${level}` as 'h1' | 'h2' | 'h3' | 'h4'))
++                    }
++                  >
++                    <span className="md-ctx-label">제목 {level}</span>
++                    <span className="md-ctx-kbd">H{level}</span>
++                  </button>
++                ))}
++                <div className="md-ctx-sep" role="separator" />
++                <button
++                  type="button"
++                  className={`md-ctx-item${editor.isActive('bulletList') ? ' active' : ''}`}
++                  onClick={() => runAndClose(() => toggleList(editor, 'bullet'))}
++                >
++                  <span className="md-ctx-label">글머리 기호 목록</span>
++                </button>
++                <button
++                  type="button"
++                  className={`md-ctx-item${editor.isActive('orderedList') ? ' active' : ''}`}
++                  onClick={() => runAndClose(() => toggleList(editor, 'ordered'))}
++                >
++                  <span className="md-ctx-label">번호 매기기 목록</span>
++                </button>
++                <button
++                  type="button"
++                  className={`md-ctx-item${editor.isActive('taskList') ? ' active' : ''}`}
++                  onClick={() => runAndClose(() => toggleList(editor, 'task'))}
++                >
++                  <span className="md-ctx-label">체크박스 목록</span>
++                </button>
++                <div className="md-ctx-sep" role="separator" />
++                <button
++                  type="button"
++                  className={`md-ctx-item${editor.isActive('blockquote') ? ' active' : ''}`}
++                  onClick={() => runAndClose(() => applyBlockStyle(editor, 'quote'))}
++                >
++                  <span className="md-ctx-label">인용구</span>
++                </button>
++                <button
++                  type="button"
++                  className="md-ctx-item"
++                  onClick={() => runAndClose(() => insertCallout(editor, 'NOTE'))}
++                >
++                  <span className="md-ctx-label">콜아웃</span>
++                </button>
++                <button
++                  type="button"
++                  className="md-ctx-item"
++                  onClick={() => runAndClose(() => insertToggleBlock(editor))}
++                >
++                  <span className="md-ctx-label">토글 블록</span>
++                </button>
++                <div className="md-ctx-sep" role="separator" />
++                {ALIGN_LABELS.map((item) => (
++                  <button
++                    key={item.align}
++                    type="button"
++                    className={`md-ctx-item${currentAlign === item.align ? ' active' : ''}`}
++                    onClick={() => runAndClose(() => setBlockTextAlign(editor, item.align))}
++                  >
++                    <span className="md-ctx-label">{item.label}</span>
++                  </button>
++                ))}
++              </div>
++            )}
++          </div>
++
++          <div
++            className={`md-ctx-sub-wrap${submenu === 'insert' ? ' open' : ''}`}
++            onMouseEnter={() => setSubmenu('insert')}
++          >
++            <button type="button" className="md-ctx-item" role="menuitem" aria-haspopup="menu">
++              <span className="md-ctx-icon">{ICONS.insert}</span>
++              <span className="md-ctx-label">삽입</span>
++              <span className="md-ctx-chevron">{ICONS.chevron}</span>
++            </button>
++            {submenu === 'insert' && (
++              <div className="md-ctx-submenu" role="menu">
++                <button
++                  type="button"
++                  className="md-ctx-item"
++                  onClick={() =>
++                    runAndClose(() =>
++                      uiOp(editor, { op: 'insertTable', after: 'selection', rows: 3, cols: 3 }),
++                    )
++                  }
++                >
++                  <span className="md-ctx-label">표 (3×3)</span>
++                </button>
++                {onInsertImage && (
++                  <button
++                    type="button"
++                    className="md-ctx-item"
++                    onClick={() => runAndClose(onInsertImage)}
++                  >
++                    <span className="md-ctx-label">이미지</span>
++                  </button>
++                )}
++                {onInsertAttachment && (
++                  <button
++                    type="button"
++                    className="md-ctx-item"
++                    onClick={() => runAndClose(onInsertAttachment)}
++                  >
++                    <span className="md-ctx-label">파일 첨부</span>
++                  </button>
++                )}
++                <button
++                  type="button"
++                  className="md-ctx-item"
++                  onClick={() => runAndClose(() => applyBlockStyle(editor, 'codeBlock'))}
++                >
++                  <span className="md-ctx-label">코드 블록</span>
++                </button>
++                <button
++                  type="button"
++                  className="md-ctx-item"
++                  onClick={() =>
++                    runAndClose(() =>
++                      editor
++                        .chain()
++                        .focus()
++                        .insertContent({ type: 'blockMath', attrs: { latex: 'E = mc^2' } })
++                        .run(),
++                    )
++                  }
++                >
++                  <span className="md-ctx-label">수식 블록</span>
++                </button>
++                <div className="md-ctx-sep" role="separator" />
++                <button
++                  type="button"
++                  className="md-ctx-item"
++                  onClick={() =>
++                    runAndClose(() =>
++                      uiOp(editor, { op: 'insertHorizontalRule', after: 'selection' }),
++                    )
++                  }
++                >
++                  <span className="md-ctx-label">구분선</span>
++                </button>
++                <button
++                  type="button"
++                  className="md-ctx-item"
++                  onClick={() => runAndClose(() => insertPageBreak(editor))}
++                >
++                  <span className="md-ctx-label">페이지 나누기</span>
++                </button>
++                <button
++                  type="button"
++                  className="md-ctx-item"
++                  onClick={() =>
++                    runAndClose(() =>
++                      editor.chain().focus().insertContent(formatLocalDate(new Date(), 'iso')).run(),
++                    )
++                  }
++                >
++                  <span className="md-ctx-label">오늘 날짜</span>
++                  <span className="md-ctx-kbd">{formatLocalDate(new Date(), 'iso')}</span>
++                </button>
++                <button
++                  type="button"
++                  className="md-ctx-item"
++                  onClick={() => runAndClose(() => insertFootnote(editor))}
++                >
++                  <span className="md-ctx-label">각주</span>
++                </button>
++              </div>
++            )}
++          </div>
++
++          <div className="md-ctx-sep" role="separator" />
++
++          {/* 3. 클립보드 / 편집 기본 그룹 */}
++          <button
++            type="button"
++            className="md-ctx-item"
++            role="menuitem"
++            disabled={!hasSelection}
++            onMouseEnter={() => setSubmenu(null)}
++            onClick={handleCut}
++          >
++            <span className="md-ctx-icon">{ICONS.cut}</span>
++            <span className="md-ctx-label">잘라내기</span>
++            <span className="md-ctx-kbd">Ctrl+X</span>
++          </button>
++          <button
++            type="button"
++            className="md-ctx-item"
++            role="menuitem"
++            disabled={!hasSelection}
++            onMouseEnter={() => setSubmenu(null)}
++            onClick={handleCopy}
++          >
++            <span className="md-ctx-icon">{ICONS.copy}</span>
++            <span className="md-ctx-label">복사</span>
++            <span className="md-ctx-kbd">Ctrl+C</span>
++          </button>
++          <button
++            type="button"
++            className="md-ctx-item"
++            role="menuitem"
++            onMouseEnter={() => setSubmenu(null)}
++            onClick={() => handlePaste(false)}
++          >
++            <span className="md-ctx-icon">{ICONS.paste}</span>
++            <span className="md-ctx-label">붙여넣기</span>
++            <span className="md-ctx-kbd">Ctrl+V</span>
++          </button>
++          <button
++            type="button"
++            className="md-ctx-item"
++            role="menuitem"
++            onMouseEnter={() => setSubmenu(null)}
++            onClick={() => handlePaste(true)}
++          >
++            <span className="md-ctx-icon">{ICONS.pastePlain}</span>
++            <span className="md-ctx-label">일반 텍스트로 붙여넣기</span>
++          </button>
++          <button
++            type="button"
++            className="md-ctx-item"
++            role="menuitem"
++            onMouseEnter={() => setSubmenu(null)}
++            onClick={() => runAndClose(() => editor.chain().focus().selectAll().run())}
++          >
++            <span className="md-ctx-icon">{ICONS.selectAll}</span>
++            <span className="md-ctx-label">모두 선택</span>
++            <span className="md-ctx-kbd">Ctrl+A</span>
++          </button>
++
++          <div className="md-ctx-sep" role="separator" />
++
++          {/* 4. Text Tools */}
++          <div
++            className={`md-ctx-sub-wrap${submenu === 'textTools' ? ' open' : ''}`}
++            onMouseEnter={() => setSubmenu('textTools')}
++          >
++            <button
++              type="button"
++              className="md-ctx-item"
++              role="menuitem"
++              aria-haspopup="menu"
++              disabled={!hasSelection}
++            >
++              <span className="md-ctx-icon">{ICONS.textTools}</span>
++              <span className="md-ctx-label">텍스트 도구</span>
++              <span className="md-ctx-chevron">{ICONS.chevron}</span>
++            </button>
++            {submenu === 'textTools' && hasSelection && (
++              <div className="md-ctx-submenu" role="menu">
++                {TEXT_TOOL_ITEMS.map((item) => (
++                  <button
++                    key={item.action}
++                    type="button"
++                    className="md-ctx-item"
++                    onClick={() => runAndClose(() => applyTextToolToEditor(editor, item.action))}
++                  >
++                    <span className="md-ctx-label">{item.label}</span>
++                  </button>
++                ))}
++              </div>
++            )}
++          </div>
++
++          <div className="md-ctx-sep" role="separator" />
++
++          {/* 5. 클립보드 표 붙여넣기 & 차트 삽입 */}
++          <button
++            type="button"
++            className="md-ctx-item"
++            role="menuitem"
++            onMouseEnter={() => setSubmenu(null)}
++            onClick={handlePasteTable}
++          >
++            <span className="md-ctx-icon">{ICONS.pasteTable}</span>
++            <span className="md-ctx-label">클립보드에서 표 붙여넣기</span>
++          </button>
++          <div
++            className={`md-ctx-sub-wrap${submenu === 'chart' ? ' open' : ''}`}
++            onMouseEnter={() => setSubmenu('chart')}
++          >
++            <button type="button" className="md-ctx-item" role="menuitem" aria-haspopup="menu">
++              <span className="md-ctx-icon">{ICONS.chart}</span>
++              <span className="md-ctx-label">차트 삽입</span>
++              <span className="md-ctx-chevron">{ICONS.chevron}</span>
++            </button>
++            {submenu === 'chart' && (
++              <div className="md-ctx-submenu" role="menu">
++                {(Object.keys(MERMAID_CHART_TEMPLATES) as MermaidChartKind[]).map((kind) => (
++                  <button
++                    key={kind}
++                    type="button"
++                    className="md-ctx-item"
++                    onClick={() => runAndClose(() => insertMermaidChart(editor, kind))}
++                  >
++                    <span className="md-ctx-label">{MERMAID_CHART_TEMPLATES[kind].label}</span>
++                  </button>
++                ))}
++              </div>
++            )}
++          </div>
++        </div>
++      )}
++
++      {linkDialog && (
++        <div
++          className="md-ctx-modal-backdrop"
++          onMouseDown={(e) => {
++            if (e.target === e.currentTarget) setLinkDialog(null)
++          }}
++        >
++          <form
++            className="md-ctx-modal"
++            onSubmit={(e) => {
++              e.preventDefault()
++              submitExternalLink()
++            }}
++          >
++            <div className="md-ctx-modal-title">외부 링크 추가</div>
++            {!linkDialog.hasSelection && (
++              <label className="md-ctx-modal-field">
++                <span>표시 텍스트</span>
++                <input
++                  type="text"
++                  value={linkDialog.label}
++                  placeholder="링크 텍스트 (비워두면 URL 사용)"
++                  onChange={(e) =>
++                    setLinkDialog((prev) => (prev ? { ...prev, label: e.target.value } : null))
++                  }
++                />
++              </label>
++            )}
++            <label className="md-ctx-modal-field">
++              <span>URL</span>
++              <input
++                ref={linkInputRef}
++                type="text"
++                value={linkDialog.url}
++                placeholder="https://example.com"
++                onChange={(e) =>
++                  setLinkDialog((prev) => (prev ? { ...prev, url: e.target.value } : null))
++                }
++                onKeyDown={(e) => {
++                  if (e.key === 'Escape') setLinkDialog(null)
++                }}
++              />
++            </label>
++            <div className="md-ctx-modal-actions">
++              <button type="button" className="md-ctx-modal-btn" onClick={() => setLinkDialog(null)}>
++                취소
++              </button>
++              <button type="submit" className="md-ctx-modal-btn primary">
++                적용
++              </button>
++            </div>
++          </form>
++        </div>
++      )}
++    </>
++  )
++}
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
 index 6a83202..349a21c 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
@@ -4528,6 +5515,219 @@ index 0000000..31730ea
 +    }
 +  },
 +})
+diff --git a/apps/markdown/src/renderer/editor/contextMenuOps.ts b/apps/markdown/src/renderer/editor/contextMenuOps.ts
+new file mode 100644
+index 0000000..7f16a53
+--- /dev/null
++++ b/apps/markdown/src/renderer/editor/contextMenuOps.ts
+@@ -0,0 +1,207 @@
++import type { Editor } from '@tiptap/core'
++
++export type TextToolAction =
++  | 'upper'
++  | 'lower'
++  | 'title'
++  | 'trim'
++  | 'removeEmpty'
++  | 'sortAsc'
++  | 'sortDesc'
++  | 'dedupe'
++
++/** Pure text transformation used by the right-click Text Tools submenu. */
++export function transformTextTool(text: string, action: TextToolAction): string {
++  switch (action) {
++    case 'upper':
++      return text.toUpperCase()
++    case 'lower':
++      return text.toLowerCase()
++    case 'title':
++      return text.replace(
++        /(^|[\s\-_/([{'"`])(\p{L})/gu,
++        (_m, prefix: string, ch: string) => `${prefix}${ch.toUpperCase()}`,
++      )
++    case 'trim':
++      return text
++        .split('\n')
++        .map((line) => line.trim())
++        .join('\n')
++    case 'removeEmpty':
++      return text
++        .split('\n')
++        .filter((line) => line.trim().length > 0)
++        .join('\n')
++    case 'sortAsc':
++      return text
++        .split('\n')
++        .sort((a, b) => a.localeCompare(b, 'ko', { numeric: true, sensitivity: 'base' }))
++        .join('\n')
++    case 'sortDesc':
++      return text
++        .split('\n')
++        .sort((a, b) => b.localeCompare(a, 'ko', { numeric: true, sensitivity: 'base' }))
++        .join('\n')
++    case 'dedupe': {
++      const seen = new Set<string>()
++      return text
++        .split('\n')
++        .filter((line) => {
++          if (seen.has(line)) return false
++          seen.add(line)
++          return true
++        })
++        .join('\n')
++    }
++  }
++}
++
++/** Apply a Text Tools action to the current non-empty selection in the editor. */
++export function applyTextToolToEditor(editor: Editor, action: TextToolAction): boolean {
++  const { from, to, empty } = editor.state.selection
++  if (empty) return false
++  const selected = editor.state.doc.textBetween(from, to, '\n')
++  if (!selected) return false
++  const next = transformTextTool(selected, action)
++  if (next === selected) return false
++  return editor
++    .chain()
++    .focus()
++    .insertContentAt({ from, to }, next)
++    .run()
++}
++
++function splitCsvRow(line: string, delimiter: ',' | '\t'): string[] {
++  if (delimiter === '\t') {
++    return line.split('\t').map((cell) => cell.trim())
++  }
++  const cells: string[] = []
++  let cur = ''
++  let inQuotes = false
++  for (let i = 0; i < line.length; i++) {
++    const ch = line[i]!
++    if (inQuotes) {
++      if (ch === '"' && line[i + 1] === '"') {
++        cur += '"'
++        i += 1
++      } else if (ch === '"') {
++        inQuotes = false
++      } else {
++        cur += ch
++      }
++    } else if (ch === '"') {
++      inQuotes = true
++    } else if (ch === ',') {
++      cells.push(cur.trim())
++      cur = ''
++    } else {
++      cur += ch
++    }
++  }
++  cells.push(cur.trim())
++  return cells
++}
++
++function escapeCell(cell: string): string {
++  return cell.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
++}
++
++/**
++ * Convert clipboard TSV (Excel / Google Sheets) or CSV text into a GFM markdown table.
++ * Returns null if the clipboard text does not look like tabular data.
++ */
++export function parseDelimitedTable(raw: string): string | null {
++  const lines = raw
++    .replace(/\r\n/g, '\n')
++    .replace(/\r/g, '\n')
++    .split('\n')
++    .filter((line) => line.trim().length > 0)
++  if (lines.length === 0) return null
++
++  const hasTabs = lines.some((l) => l.includes('\t'))
++  const hasCommas = !hasTabs && lines.some((l) => l.includes(','))
++  if (!hasTabs && !hasCommas) return null
++
++  const delimiter: '\t' | ',' = hasTabs ? '\t' : ','
++  const rows = lines.map((line) => splitCsvRow(line, delimiter))
++  const colCount = Math.max(...rows.map((r) => r.length))
++  if (colCount < 2) return null
++
++  const normalized = rows.map((r) => {
++    const padded = [...r]
++    while (padded.length < colCount) padded.push('')
++    return padded.map(escapeCell)
++  })
++
++  const header = `| ${normalized[0]!.join(' | ')} |`
++  const sep = `| ${Array.from({ length: colCount }, () => '---').join(' | ')} |`
++  const body = normalized.slice(1).map((r) => `| ${r.join(' | ')} |`)
++  if (body.length === 0) {
++    body.push(`| ${Array.from({ length: colCount }, () => '').join(' | ')} |`)
++  }
++  return [header, sep, ...body].join('\n')
++}
++
++export type MermaidChartKind = 'pie' | 'bar' | 'flowchart' | 'gantt'
++
++export const MERMAID_CHART_TEMPLATES: Record<
++  MermaidChartKind,
++  { label: string; code: string }
++> = {
++  pie: {
++    label: '원형 차트 (Pie)',
++    code: [
++      'pie showData',
++      '    title 항목별 비중',
++      '    "항목 A" : 45',
++      '    "항목 B" : 30',
++      '    "항목 C" : 25',
++    ].join('\n'),
++  },
++  bar: {
++    label: '막대 차트 (Bar)',
++    code: [
++      'xychart-beta',
++      '    title "분기별 실적"',
++      '    x-axis [1분기, 2분기, 3분기, 4분기]',
++      '    y-axis "금액" 0 --> 100',
++      '    bar [42, 58, 74, 86]',
++    ].join('\n'),
++  },
++  flowchart: {
++    label: '순서도 (Flowchart)',
++    code: [
++      'flowchart TD',
++      '    A[시작] --> B{조건 확인}',
++      '    B -->|예| C[처리 완료]',
++      '    B -->|아니오| D[재검토]',
++    ].join('\n'),
++  },
++  gantt: {
++    label: '일정 차트 (Gantt)',
++    code: [
++      'gantt',
++      '    title 프로젝트 일정',
++      '    dateFormat YYYY-MM-DD',
++      '    section 기획',
++      '    요구사항 정리 :a1, 2026-01-01, 5d',
++      '    section 실행',
++      '    개발 및 검증 :after a1, 10d',
++    ].join('\n'),
++  },
++}
++
++/** Insert a Mermaid diagram/chart code block at the current selection. */
++export function insertMermaidChart(editor: Editor, kind: MermaidChartKind): boolean {
++  const tpl = MERMAID_CHART_TEMPLATES[kind]
++  if (!tpl) return false
++  return editor
++    .chain()
++    .focus()
++    .insertContent({
++      type: 'codeBlock',
++      attrs: { language: 'mermaid' },
++      content: [{ type: 'text', text: tpl.code }],
++    })
++    .run()
++}
 diff --git a/apps/markdown/src/renderer/editor/dateInsert.ts b/apps/markdown/src/renderer/editor/dateInsert.ts
 new file mode 100644
 index 0000000..44af072
@@ -9042,7 +10242,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..e955d27 100644
+index 3226442..d94f513 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -9399,7 +10599,7 @@ index 3226442..e955d27 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,1081 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,1322 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -10481,6 +11681,247 @@ index 3226442..e955d27 100644
 +  background: var(--canvas) !important;
 +  color: var(--text-dim) !important;
 +}
++
++
++/* ---- Obsidian-style Editor Right-Click Context Menu ---- */
++
++.md-ctx-menu {
++  position: fixed;
++  z-index: 95;
++  min-width: 224px;
++  max-width: 270px;
++  padding: 5px;
++  border-radius: 10px;
++  background: var(--surface);
++  border: 1px solid var(--border-strong);
++  box-shadow: 0 10px 30px var(--md-shadow-color, rgba(0, 0, 0, 0.16));
++  display: flex;
++  flex-direction: column;
++  gap: 1px;
++  font-size: 13px;
++  color: var(--text);
++  user-select: none;
++}
++
++.md-ctx-item {
++  display: flex;
++  align-items: center;
++  gap: 9px;
++  width: 100%;
++  padding: 6px 9px;
++  border: none;
++  border-radius: 6px;
++  background: transparent;
++  color: var(--text);
++  font: inherit;
++  text-align: left;
++  cursor: pointer;
++  line-height: 1.3;
++}
++
++.md-ctx-item:hover:not(:disabled),
++.md-ctx-sub-wrap.open > .md-ctx-item:not(:disabled) {
++  background: var(--hover);
++}
++
++.md-ctx-item.active {
++  background: var(--accent-soft, rgba(37, 99, 235, 0.12));
++  color: var(--accent-dark, var(--accent));
++}
++
++.md-ctx-item:disabled {
++  opacity: 0.42;
++  cursor: default;
++}
++
++.md-ctx-icon {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  width: 16px;
++  height: 16px;
++  flex-shrink: 0;
++  color: var(--text-dim);
++}
++
++.md-ctx-item:hover:not(:disabled) .md-ctx-icon {
++  color: var(--text);
++}
++
++.md-ctx-label {
++  flex: 1;
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++.md-ctx-kbd {
++  font-size: 11px;
++  color: var(--text-dim);
++  flex-shrink: 0;
++  margin-left: 8px;
++}
++
++.md-ctx-chevron {
++  display: inline-flex;
++  align-items: center;
++  color: var(--text-dim);
++  flex-shrink: 0;
++}
++
++.md-ctx-sep {
++  height: 1px;
++  background: var(--border);
++  margin: 4px 6px;
++}
++
++.md-ctx-sub-wrap {
++  position: relative;
++}
++
++.md-ctx-submenu {
++  position: absolute;
++  top: -5px;
++  left: calc(100% + 2px);
++  min-width: 214px;
++  max-width: 260px;
++  max-height: calc(100vh - 24px);
++  overflow-y: auto;
++  padding: 5px;
++  border-radius: 10px;
++  background: var(--surface);
++  border: 1px solid var(--border-strong);
++  box-shadow: 0 10px 30px var(--md-shadow-color, rgba(0, 0, 0, 0.18));
++  display: flex;
++  flex-direction: column;
++  gap: 1px;
++  z-index: 96;
++}
++
++.md-ctx-menu.flip-sub .md-ctx-submenu {
++  left: auto;
++  right: calc(100% + 2px);
++}
++
++.md-ctx-menu.flip-up .md-ctx-submenu {
++  top: auto;
++  bottom: -5px;
++}
++
++.md-ctx-swatch-group {
++  padding: 4px 8px 6px;
++  display: flex;
++  flex-direction: column;
++  gap: 5px;
++}
++
++.md-ctx-swatch-title {
++  font-size: 11px;
++  font-weight: 600;
++  color: var(--text-dim);
++}
++
++.md-ctx-swatches {
++  display: flex;
++  flex-wrap: wrap;
++  gap: 4px;
++}
++
++.md-ctx-swatch {
++  width: 20px;
++  height: 20px;
++  padding: 0;
++  border: 1px solid var(--border-strong);
++  border-radius: 5px;
++  cursor: pointer;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  font-size: 11px;
++  color: var(--text-dim);
++  background: var(--canvas);
++}
++
++.md-ctx-swatch:hover {
++  transform: scale(1.1);
++}
++
++.md-ctx-modal-backdrop {
++  position: fixed;
++  inset: 0;
++  z-index: 120;
++  background: rgba(0, 0, 0, 0.28);
++  display: flex;
++  align-items: center;
++  justify-content: center;
++}
++
++.md-ctx-modal {
++  width: min(380px, calc(100vw - 32px));
++  padding: 16px;
++  border-radius: 12px;
++  background: var(--surface);
++  border: 1px solid var(--border-strong);
++  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.24);
++  display: flex;
++  flex-direction: column;
++  gap: 12px;
++  color: var(--text);
++}
++
++.md-ctx-modal-title {
++  font-size: 14px;
++  font-weight: 600;
++}
++
++.md-ctx-modal-field {
++  display: flex;
++  flex-direction: column;
++  gap: 4px;
++  font-size: 12px;
++  color: var(--text-dim);
++}
++
++.md-ctx-modal-field input {
++  height: 32px;
++  padding: 0 9px;
++  border: 1px solid var(--border-strong);
++  border-radius: 6px;
++  background: var(--canvas);
++  color: var(--text);
++  font: inherit;
++  font-size: 13px;
++}
++
++.md-ctx-modal-actions {
++  display: flex;
++  justify-content: flex-end;
++  gap: 8px;
++  margin-top: 2px;
++}
++
++.md-ctx-modal-btn {
++  height: 30px;
++  padding: 0 12px;
++  border: 1px solid var(--border-strong);
++  border-radius: 6px;
++  background: var(--surface);
++  color: var(--text);
++  font: inherit;
++  font-size: 12px;
++  cursor: pointer;
++}
++
++.md-ctx-modal-btn:hover {
++  background: var(--hover);
++}
++
++.md-ctx-modal-btn.primary {
++  background: var(--accent, #2563eb);
++  border-color: transparent;
++  color: #ffffff;
++}
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..fd5faee 100644
 --- a/apps/markdown/src/shared/ipc.ts
@@ -10907,6 +12348,93 @@ index 113ee12..b891b2a 100644
 +    el.remove()
 +  })
  })
+diff --git a/apps/markdown/tests/context-menu-ops.test.ts b/apps/markdown/tests/context-menu-ops.test.ts
+new file mode 100644
+index 0000000..0130b0d
+--- /dev/null
++++ b/apps/markdown/tests/context-menu-ops.test.ts
+@@ -0,0 +1,81 @@
++/** @vitest-environment jsdom */
++import { describe, expect, it } from 'vitest'
++import { Editor } from '@tiptap/core'
++import { buildExtensions } from '../src/renderer/editor/extensions'
++import {
++  applyTextToolToEditor,
++  insertMermaidChart,
++  parseDelimitedTable,
++  transformTextTool,
++} from '../src/renderer/editor/contextMenuOps'
++
++function makeEditor(markdown = ''): Editor {
++  const editor = new Editor({
++    extensions: [
++      ...buildExtensions({
++        slashController: {
++          onOpen: () => {},
++          onUpdate: () => {},
++          onKeyDown: () => false,
++          onClose: () => {},
++        },
++        slashItems: () => [],
++      }),
++    ],
++  })
++  if (markdown) {
++    editor.commands.setContent(markdown, { contentType: 'markdown' })
++  }
++  return editor
++}
++
++describe('Context menu Text Tools', () => {
++  it('transforms case, trims, removes empty lines, sorts, and deduplicates', () => {
++    expect(transformTextTool('hello world', 'upper')).toBe('HELLO WORLD')
++    expect(transformTextTool('Hello WORLD', 'lower')).toBe('hello world')
++    expect(transformTextTool('hello world-test', 'title')).toBe('Hello World-Test')
++    expect(transformTextTool('  a  \n  b  ', 'trim')).toBe('a\nb')
++    expect(transformTextTool('a\n\n  \nb', 'removeEmpty')).toBe('a\nb')
++    expect(transformTextTool('다\n가\n나', 'sortAsc')).toBe('가\n나\n다')
++    expect(transformTextTool('가\n다\n나', 'sortDesc')).toBe('다\n나\n가')
++    expect(transformTextTool('a\nb\na\nc\nb', 'dedupe')).toBe('a\nb\nc')
++  })
++
++  it('applies text tool directly to editor selection', () => {
++    const editor = makeEditor('hello world')
++    editor.commands.setTextSelection({ from: 1, to: 12 })
++    expect(applyTextToolToEditor(editor, 'upper')).toBe(true)
++    expect(editor.getText()).toContain('HELLO WORLD')
++    editor.destroy()
++  })
++})
++
++describe('Context menu Paste Table & Insert Chart', () => {
++  it('converts Excel TSV and quoted CSV into GFM markdown tables', () => {
++    const tsv = '항목\t금액\t비고\n예산\t1000\t정상\n집행\t850\t진행중'
++    expect(parseDelimitedTable(tsv)).toBe(
++      [
++        '| 항목 | 금액 | 비고 |',
++        '| --- | --- | --- |',
++        '| 예산 | 1000 | 정상 |',
++        '| 집행 | 850 | 진행중 |',
++      ].join('\n'),
++    )
++
++    const csv = '"이름","설명"\n"A, B","x|y"'
++    expect(parseDelimitedTable(csv)).toBe(
++      ['| 이름 | 설명 |', '| --- | --- |', '| A, B | x\\|y |'].join('\n'),
++    )
++
++    expect(parseDelimitedTable('일반 문장 한 줄')).toBeNull()
++  })
++
++  it('inserts Mermaid chart code blocks cleanly', () => {
++    const editor = makeEditor('')
++    expect(insertMermaidChart(editor, 'pie')).toBe(true)
++    const md = editor.getMarkdown()
++    expect(md).toContain('```mermaid')
++    expect(md).toContain('pie showData')
++    editor.destroy()
++  })
++})
 diff --git a/apps/markdown/tests/korean-bold-and-underline.test.ts b/apps/markdown/tests/korean-bold-and-underline.test.ts
 new file mode 100644
 index 0000000..fb53b49
