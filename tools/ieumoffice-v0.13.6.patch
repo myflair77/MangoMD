@@ -4441,10 +4441,10 @@ index 0000000..a0acc49
 +})
 diff --git a/apps/markdown/src/renderer/editor/pageView.ts b/apps/markdown/src/renderer/editor/pageView.ts
 new file mode 100644
-index 0000000..a946b50
+index 0000000..9893cab
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/pageView.ts
-@@ -0,0 +1,443 @@
+@@ -0,0 +1,547 @@
 +import { Extension } from '@tiptap/core'
 +import { Plugin, PluginKey } from '@tiptap/pm/state'
 +import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
@@ -4465,7 +4465,7 @@ index 0000000..a946b50
 +}
 +
 +export interface PageBreakMark {
-+  /** ProseMirror position before the block that starts the next page */
++  /** ProseMirror position before the block/list-item that starts the next page */
 +  pos: number
 +  /** Remaining whitespace to pad at the bottom of the finishing page */
 +  fillerPx: number
@@ -4473,6 +4473,10 @@ index 0000000..a946b50
 +  pageNumber: number
 +  /** Whether this break was caused by an explicit manual pageBreak node */
 +  manual: boolean
++  /** Horizontal offset from .doc-page left edge (for breaks inside indented lists) */
++  indentLeftPx: number
++  /** Full .doc-page width in CSS px */
++  pageWidthPx: number
 +}
 +
 +export interface PageViewLayoutState {
@@ -4531,7 +4535,9 @@ index 0000000..a946b50
 +      x.pos !== y.pos ||
 +      x.pageNumber !== y.pageNumber ||
 +      x.manual !== y.manual ||
-+      Math.abs(x.fillerPx - y.fillerPx) > 1
++      Math.abs(x.fillerPx - y.fillerPx) > 1 ||
++      Math.abs(x.indentLeftPx - y.indentLeftPx) > 1 ||
++      x.pageWidthPx !== y.pageWidthPx
 +    ) {
 +      return false
 +    }
@@ -4558,11 +4564,52 @@ index 0000000..a946b50
 +  return top
 +}
 +
++function snapOffsetToChildBoundary(
++  dom: HTMLElement,
++  docPageEl: HTMLElement | null,
++  blockTop: number,
++  targetOffset: number,
++  minOffset: number,
++): number {
++  const candidates =
++    dom.tagName === 'UL' || dom.tagName === 'OL'
++      ? Array.from(dom.querySelectorAll<HTMLElement>(':scope > li'))
++      : dom.classList.contains('tableWrapper') || dom.tagName === 'TABLE'
++        ? Array.from(dom.querySelectorAll<HTMLElement>('tbody > tr, thead > tr'))
++        : []
++  if (candidates.length === 0) return targetOffset
++
++  let best = -1
++  for (const child of candidates) {
++    const childTop = (docPageEl ? offsetTopWithin(child, docPageEl) : child.offsetTop) - blockTop
++    if (childTop > minOffset + 24 && childTop <= targetOffset + 8) {
++      best = childTop
++    }
++  }
++  // Only snap if a clean child boundary sits within the lower half of the page
++  return best > targetOffset - 220 ? best : targetOffset
++}
++
++function offsetLeftWithin(el: HTMLElement, ancestor: HTMLElement): number {
++  let left = 0
++  let cur: HTMLElement | null = el
++  while (cur && cur !== ancestor) {
++    left += cur.offsetLeft
++    cur = cur.offsetParent as HTMLElement | null
++  }
++  return left
++}
++
++const LIST_NODE_NAMES = new Set(['bulletList', 'orderedList', 'taskList'])
++
 +function computePageLayout(
 +  view: EditorView,
 +  config: PageViewConfig,
 +): { layout: PageViewLayoutState; inlineBreaks: InlinePageBreak[] } {
-+  const { heightPx: pageHeightPx } = paperPixelSize(config.pageSize, config.landscape)
++  const { widthPx: pageWidthPx, heightPx: pageHeightPx } = paperPixelSize(
++    config.pageSize,
++    config.landscape,
++  )
 +  const marginPx = marginInchesToPx(MARKDOWN_MARGIN_PRESETS[config.marginPreset])
 +  if (!config.enabled) {
 +    return {
@@ -4586,6 +4633,64 @@ index 0000000..a946b50
 +  let prevMarginBottom = 0
 +  let forceBreakNext = false
 +
++  /** Place one logical unit (top-level block OR individual list item) on the current page. */
++  const placeUnit = (pos: number, dom: HTMLElement, indentLeftPx: number): void => {
++    const { height, marginTop, marginBottom } = measureBlockHeight(dom)
++    // CSS vertical margin collapsing between adjacent sibling blocks
++    const collapsedGap = usedPx === 0 ? 0 : Math.max(prevMarginBottom, marginTop)
++    const addedPx = collapsedGap + height
++    const isOversizedBlock = height > contentHeightPx
++    const remainingOnPage = contentHeightPx - usedPx
++    let usedBeforeBlock = usedPx + collapsedGap
++
++    // Never push an oversized single block (e.g. a 1.5-page table or giant code block)
++    // onto a new page when the current page still has meaningful space (>= 120px).
++    const shouldBreakBefore =
++      forceBreakNext ||
++      (usedPx > 0 &&
++        usedPx + addedPx > contentHeightPx &&
++        (!isOversizedBlock || remainingOnPage < 120))
++
++    if (shouldBreakBefore) {
++      const fillerPx = Math.max(0, Math.round(contentHeightPx - usedPx))
++      breaks.push({
++        pos,
++        fillerPx,
++        pageNumber: currentPage,
++        manual: false,
++        indentLeftPx,
++        pageWidthPx,
++      })
++      currentPage += 1
++      usedPx = height
++      usedBeforeBlock = 0
++      prevMarginBottom = marginBottom
++      forceBreakNext = false
++    } else {
++      usedPx += addedPx
++      prevMarginBottom = marginBottom
++    }
++
++    // If a single atomic unit (e.g. a very tall table or code block) still spans
++    // multiple pages, draw subtle boundary overlays inside it (snapping to <tr> when possible).
++    if (usedPx > contentHeightPx) {
++      const blockTop = docPageEl ? offsetTopWithin(dom, docPageEl) : dom.offsetTop
++      let prevCut = 0
++      let rawCut = contentHeightPx - usedBeforeBlock
++      while (rawCut < height - 12) {
++        const snapped = snapOffsetToChildBoundary(dom, docPageEl, blockTop, rawCut, prevCut)
++        inlineBreaks.push({
++          topPx: Math.round(blockTop + snapped),
++          pageNumber: currentPage,
++        })
++        currentPage += 1
++        prevCut = snapped
++        rawCut = snapped + contentHeightPx
++      }
++      usedPx = Math.max(0, height - prevCut)
++    }
++  }
++
 +  view.state.doc.forEach((node, offset) => {
 +    const pos = offset
 +    if (node.type.name === 'pageBreak') {
@@ -4598,6 +4703,8 @@ index 0000000..a946b50
 +        fillerPx,
 +        pageNumber: currentPage,
 +        manual: true,
++        indentLeftPx: marginPx,
++        pageWidthPx,
 +      })
 +      currentPage += 1
 +      usedPx = 0
@@ -4606,47 +4713,41 @@ index 0000000..a946b50
 +      return
 +    }
 +
++    // Treat each item inside a top-level bullet/ordered/task list as its own unit
++    // so long lists flow naturally across pages item-by-item instead of pushing
++    // the entire <ul>/<ol> to the next page and leaving huge blank gaps.
++    if (LIST_NODE_NAMES.has(node.type.name) && node.childCount > 0) {
++      const listDom = view.nodeDOM(pos)
++      const listStyle = listDom instanceof HTMLElement ? window.getComputedStyle(listDom) : null
++      const listMarginTop = listStyle ? parseFloat(listStyle.marginTop) || 0 : 0
++      const listMarginBottom = listStyle ? parseFloat(listStyle.marginBottom) || 0 : 0
++      const listPadLeft = listStyle ? parseFloat(listStyle.paddingLeft) || 0 : 0
++      const listLeft =
++        listDom instanceof HTMLElement && docPageEl
++          ? offsetLeftWithin(listDom, docPageEl) + listPadLeft
++          : marginPx + listPadLeft
++
++      if (usedPx > 0) {
++        prevMarginBottom = Math.max(prevMarginBottom, listMarginTop)
++      }
++
++      node.forEach((itemNode, itemOffset, itemIndex) => {
++        const itemPos = pos + 1 + itemOffset
++        const itemDom = view.nodeDOM(itemPos)
++        if (!(itemDom instanceof HTMLElement)) return
++        // First item breaks BEFORE the list wrapper itself if needed; subsequent items break inside the list
++        const breakPos = itemIndex === 0 ? pos : itemPos
++        const breakIndent = itemIndex === 0 ? marginPx : Math.round(listLeft)
++        placeUnit(breakPos, itemDom, breakIndent)
++      })
++
++      prevMarginBottom = Math.max(prevMarginBottom, listMarginBottom)
++      return
++    }
++
 +    const dom = view.nodeDOM(pos)
 +    if (!(dom instanceof HTMLElement)) return
-+    const { height, marginTop, marginBottom } = measureBlockHeight(dom)
-+    // CSS vertical margin collapsing between adjacent sibling blocks
-+    const collapsedGap = usedPx === 0 ? 0 : Math.max(prevMarginBottom, marginTop)
-+    const addedPx = collapsedGap + height
-+    let usedBeforeBlock = usedPx + collapsedGap
-+
-+    if (forceBreakNext || (usedPx > 0 && usedPx + addedPx > contentHeightPx)) {
-+      const fillerPx = Math.max(0, Math.round(contentHeightPx - usedPx))
-+      breaks.push({
-+        pos,
-+        fillerPx,
-+        pageNumber: currentPage,
-+        manual: false,
-+      })
-+      currentPage += 1
-+      usedPx = height
-+      usedBeforeBlock = 0
-+      prevMarginBottom = marginBottom
-+      forceBreakNext = false
-+    } else {
-+      usedPx += addedPx
-+      prevMarginBottom = marginBottom
-+    }
-+
-+    // If a single block (e.g. a long list, table, or code block) is taller than one page,
-+    // place visual page-boundary overlays at every paper-height multiple inside it.
-+    if (usedPx > contentHeightPx) {
-+      const blockTop = docPageEl ? offsetTopWithin(dom, docPageEl) : dom.offsetTop
-+      let cutOffset = contentHeightPx - usedBeforeBlock
-+      while (cutOffset < height - 12) {
-+        inlineBreaks.push({
-+          topPx: Math.round(blockTop + cutOffset),
-+          pageNumber: currentPage,
-+        })
-+        currentPage += 1
-+        cutOffset += contentHeightPx
-+      }
-+      usedPx = Math.max(0, height - (cutOffset - contentHeightPx))
-+    }
++    placeUnit(pos, dom, marginPx)
 +  })
 +
 +  const totalPages = Math.max(1, currentPage)
@@ -4676,6 +4777,9 @@ index 0000000..a946b50
 +  wrap.className = 'md-pv-break-widget'
 +  wrap.contentEditable = 'false'
 +  wrap.dataset.page = String(mark.pageNumber)
++  wrap.style.marginLeft = `${-mark.indentLeftPx}px`
++  wrap.style.marginRight = '0'
++  wrap.style.width = `${mark.pageWidthPx}px`
 +
 +  if (mark.fillerPx > 0) {
 +    const filler = document.createElement('div')
@@ -4796,7 +4900,7 @@ index 0000000..a946b50
 +                    ),
 +                  {
 +                    side: -1,
-+                    key: `pv-break-${mark.pageNumber}-${mark.fillerPx}-${layout.totalPages}-${layout.marginPx}-${layout.showPageNumbers ? 1 : 0}`,
++                    key: `pv-break-${mark.pageNumber}-${mark.fillerPx}-${mark.indentLeftPx}-${mark.pageWidthPx}-${layout.totalPages}-${layout.marginPx}-${layout.showPageNumbers ? 1 : 0}`,
 +                    ignoreSelection: true,
 +                  },
 +                ),
