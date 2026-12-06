@@ -5457,10 +5457,10 @@ index 0000000..a0acc49
 +})
 diff --git a/apps/markdown/src/renderer/editor/pageView.ts b/apps/markdown/src/renderer/editor/pageView.ts
 new file mode 100644
-index 0000000..9cadc20
+index 0000000..c206a7b
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/pageView.ts
-@@ -0,0 +1,716 @@
+@@ -0,0 +1,723 @@
 +import { Extension } from '@tiptap/core'
 +import { Plugin, PluginKey } from '@tiptap/pm/state'
 +import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
@@ -5641,7 +5641,13 @@ index 0000000..9cadc20
 +  }
 +
 +  const docPageEl = view.dom.closest<HTMLElement>('.doc-page')
-+  const contentHeightPx = Math.max(120, pageHeightPx - marginPx * 2)
++  // Match print-pdf.ts bottom margin floor (0.45in when page numbers are on) and keep
++  // a 12px safety buffer so sub-pixel font differences in Chromium printToPDF never
++  // spill a trailing line onto an extra page before the explicit page break.
++  const bottomMarginPx = config.showPageNumbers
++    ? Math.max(marginPx, marginInchesToPx(0.45))
++    : marginPx
++  const contentHeightPx = Math.max(120, pageHeightPx - marginPx - bottomMarginPx - 12)
 +  const breaks: PageBreakMark[] = []
 +  const inlineBreaks: InlinePageBreak[] = []
 +  let currentPage = 1
@@ -5962,6 +5968,7 @@ index 0000000..9cadc20
 +  wrap.className = 'md-pv-break-widget'
 +  wrap.contentEditable = 'false'
 +  wrap.dataset.page = String(mark.pageNumber)
++  wrap.dataset.manual = mark.manual ? 'true' : 'false'
 +  wrap.style.marginLeft = `${-mark.indentLeftPx}px`
 +  wrap.style.marginRight = '0'
 +  wrap.style.width = `${mark.pageWidthPx}px`
@@ -7533,7 +7540,7 @@ index 78f2d60..fd7755b 100644
    if (!target.ok || 'canceled' in target) return target
    let task: import('pdfjs-dist').PDFDocumentLoadingTask | undefined
 diff --git a/apps/markdown/src/renderer/export/printHtml.ts b/apps/markdown/src/renderer/export/printHtml.ts
-index 3fe20d0..650a0a1 100644
+index 3fe20d0..b23a40f 100644
 --- a/apps/markdown/src/renderer/export/printHtml.ts
 +++ b/apps/markdown/src/renderer/export/printHtml.ts
 @@ -1,5 +1,5 @@
@@ -7543,12 +7550,16 @@ index 3fe20d0..650a0a1 100644
  import { AI_MARK_CLASS } from '../editor/aiHighlight'
  
  /** `[[target|alias]]` as one whole literal; mirrors the editor's link regex */
-@@ -11,9 +11,11 @@ const WIKI_ALIAS_RE = /^\[\[[^[\]|\n]+\|([^[\]\n]+)\]\]$/
+@@ -11,9 +11,15 @@ const WIKI_ALIAS_RE = /^\[\[[^[\]|\n]+\|([^[\]\n]+)\]\]$/
   * margin win over the `margins` that printToPDF and print() are given, so a
   * margin of 0 here put the text on the paper's edge, where printers clip it.
   */
 -const PRINT_CSS = `
-+function buildPrintCss(marginIn: number, showPageNumbers: boolean): string {
++function buildPrintCss(
++  marginIn: number,
++  showPageNumbers: boolean,
++  preservePageViewBreaks: boolean,
++): string {
 +  const bottomIn = showPageNumbers ? Math.max(marginIn, 0.45) : marginIn
 +  return `
  @page {
@@ -7557,7 +7568,16 @@ index 3fe20d0..650a0a1 100644
    size: auto;
  }
  * { box-sizing: border-box; }
-@@ -35,11 +37,30 @@ ul, ol { padding-left: 1.6em; margin: 0.6em 0; }
+@@ -25,7 +31,7 @@ body {
+   line-height: 1.7;
+   word-wrap: break-word;
+ }
+-h1, h2, h3, h4, h5, h6 { line-height: 1.3; margin: 1.3em 0 0.5em; font-weight: 650; break-after: avoid; }
++h1, h2, h3, h4, h5, h6 { line-height: 1.3; margin: 1.3em 0 0.5em; font-weight: 650; break-after: ${preservePageViewBreaks ? 'auto' : 'avoid'}; }
+ h1 { font-size: 2em; padding-bottom: 0.25em; border-bottom: 1px solid #e4e7eb; }
+ h2 { font-size: 1.5em; }
+ h3 { font-size: 1.25em; }
+@@ -35,11 +41,31 @@ ul, ol { padding-left: 1.6em; margin: 0.6em 0; }
  li > p { margin: 0.15em 0; }
  blockquote { margin: 0.8em 0; padding: 0.1em 1em; border-left: 3px solid #d0d5db; color: #57606a; }
  code { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 0.875em; background: rgba(129,139,152,0.14); border-radius: 4px; padding: 0.15em 0.35em; }
@@ -7568,6 +7588,7 @@ index 3fe20d0..650a0a1 100644
  a { color: #0a69da; }
  img { max-width: 100%; height: auto; }
 +.md-page-break,
++.md-pv-print-break,
 +div[data-type='pageBreak'],
 +div[style*='page-break-after'],
 +div[style*='break-after'] {
@@ -7589,7 +7610,7 @@ index 3fe20d0..650a0a1 100644
  .md-diagram-preview { margin: 0.8em 0; text-align: center; break-inside: avoid; }
  .md-diagram-preview svg { max-width: 100%; height: auto; }
  .tableWrapper { margin: 0.8em 0; }
-@@ -57,20 +78,38 @@ sup.md-footnote-ref { color: #0a69da; font-size: 0.78em; }
+@@ -57,20 +83,38 @@ sup.md-footnote-ref { color: #0a69da; font-size: 0.78em; }
  .md-footnote-def-label { white-space: pre; }
  .md-footnote-def-body > p { margin: 0.15em 0; }
  .md-footnote-def + .md-footnote-def { margin-top: 0.2em; }
@@ -7630,15 +7651,29 @@ index 3fe20d0..650a0a1 100644
    const clone = editorRoot.cloneNode(true) as HTMLElement
    clone.removeAttribute('contenteditable')
    for (const el of clone.querySelectorAll('[contenteditable]'))
-@@ -83,11 +122,18 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -83,11 +127,32 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
      if (mark.tagName === 'SPAN' && mark.attributes.length === 0)
        mark.replaceWith(...mark.childNodes)
    }
 -  // editor-only code block chrome (language picker + copy button) must not print
-+  // editor-only chrome (code block bar, page view visual dividers/footers, filter banners, separators) must not print
++  // When Page View is active, convert visual automatic page-break widgets into
++  // real CSS page breaks so exported PDFs and prints match Page View 1:1.
++  // Manual pageBreak nodes already carry page-break-after, so skip their companion widget.
++  const preservePageViewBreaks = Boolean(editorRoot.closest('.md-page-view'))
++  for (const brk of clone.querySelectorAll<HTMLElement>('.md-pv-break-widget')) {
++    if (preservePageViewBreaks && brk.dataset.manual !== 'true') {
++      const marker = document.createElement('div')
++      marker.className = 'md-pv-print-break'
++      marker.setAttribute('style', 'page-break-after: always; break-after: page;')
++      brk.replaceWith(marker)
++    } else {
++      brk.remove()
++    }
++  }
++  // editor-only chrome (code block bar, page view end-filler footer, filter banners, separators) must not print
    for (const bar of clone.querySelectorAll(
 -    '.md-codeblock-bar, .md-diagram-error, .ProseMirror-separator',
-+    '.md-codeblock-bar, .md-diagram-error, .ProseMirror-separator, .md-pv-break-widget, .md-pv-footer-widget, .md-table-filter-banner',
++    '.md-codeblock-bar, .md-diagram-error, .ProseMirror-separator, .md-pv-footer-widget, .md-table-filter-banner',
    ))
      bar.remove()
 +  // remove screen-only margin offsets applied by Page View decoration
@@ -7651,17 +7686,17 @@ index 3fe20d0..650a0a1 100644
    // an aliased wiki link prints as its alias, from the literal rather than the
    // view's hidden spans: a link under the caret has none, as it shows its syntax
    for (const link of clone.querySelectorAll('a.wiki-link')) {
-@@ -107,6 +153,9 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -107,6 +172,9 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
    // <base> lets the inlined KaTeX CSS resolve its relative font URLs from the
    // print iframe (which otherwise has no document URL to resolve against)
    const escapedBase = document.baseURI.replace(/"/g, '&quot;')
 +  const marginIn = options?.marginIn ?? MARKDOWN_PRINT_OPTIONS.marginIn
 +  const showPageNumbers = options?.showPageNumbers !== false
-+  const printCss = buildPrintCss(marginIn, showPageNumbers)
++  const printCss = buildPrintCss(marginIn, showPageNumbers, preservePageViewBreaks)
    return [
      '<!doctype html>',
      '<html>',
-@@ -115,7 +164,7 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -115,7 +183,7 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
      `<base href="${escapedBase}">`,
      `<title>${escapedTitle}</title>`,
      `<style>${katexCss}</style>`,
@@ -7941,7 +7976,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..8e898de 100644
+index 3226442..3113080 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -8298,7 +8333,7 @@ index 3226442..8e898de 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,880 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,948 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -9179,6 +9214,74 @@ index 3226442..8e898de 100644
 +  cursor: pointer;
 +  user-select: none;
 +}
++
++/* ---- Page View Print-Parity Typography (matches printHtml.ts 1:1) ---- */
++
++.doc-page.md-page-view .doc-editor {
++  font-size: 12pt;
++  line-height: 1.7;
++  word-wrap: break-word;
++}
++
++.doc-page.md-page-view .doc-editor :is(h1, h2, h3, h4, h5, h6) {
++  line-height: 1.3;
++  margin: 1.3em 0 0.5em;
++  font-weight: 650;
++}
++
++.doc-page.md-page-view .doc-editor h1 {
++  font-size: 2em;
++  padding-bottom: 0.25em;
++}
++
++.doc-page.md-page-view .doc-editor h2 {
++  font-size: 1.5em;
++}
++
++.doc-page.md-page-view .doc-editor h3 {
++  font-size: 1.25em;
++}
++
++.doc-page.md-page-view .doc-editor h4 {
++  font-size: 1.1em;
++}
++
++.doc-page.md-page-view .doc-editor p {
++  margin: 0.6em 0;
++}
++
++.doc-page.md-page-view .doc-editor :is(ul, ol) {
++  padding-left: 1.6em;
++  margin: 0.6em 0;
++}
++
++.doc-page.md-page-view .doc-editor li > p {
++  margin: 0.15em 0;
++}
++
++.doc-page.md-page-view .doc-editor blockquote {
++  margin: 0.8em 0;
++  padding: 0.1em 1em;
++}
++
++.doc-page.md-page-view .doc-editor pre {
++  padding: 12px 16px;
++  margin: 0.8em 0;
++  white-space: pre-wrap;
++}
++
++.doc-page.md-page-view .doc-editor pre code {
++  font-size: 0.85em;
++  line-height: 1.6;
++}
++
++.doc-page.md-page-view .doc-editor hr {
++  margin: 1.6em 0;
++}
++
++.doc-page.md-page-view .doc-editor :is(th, td) {
++  padding: 6px 10px;
++}
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..fd5faee 100644
 --- a/apps/markdown/src/shared/ipc.ts
@@ -9826,10 +9929,10 @@ index 0000000..742a671
 +})
 diff --git a/apps/markdown/tests/page-view-and-break.test.ts b/apps/markdown/tests/page-view-and-break.test.ts
 new file mode 100644
-index 0000000..24ec471
+index 0000000..9be57ce
 --- /dev/null
 +++ b/apps/markdown/tests/page-view-and-break.test.ts
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,143 @@
 +/** @vitest-environment jsdom */
 +import { describe, expect, it } from 'vitest'
 +import {
@@ -9952,6 +10055,25 @@ index 0000000..24ec471
 +    expect(body).not.toContain('md-page-break-label')
 +    expect(html).toContain('margin: 0.95in 0.95in 0.95in 0.95in;')
 +    expect(body).toContain('data-type="pageBreak"')
++  })
++
++  it('converts Page View automatic break widgets into real CSS print breaks when inside .md-page-view', () => {
++    const page = document.createElement('div')
++    page.className = 'doc-page md-page-view'
++    const root = document.createElement('div')
++    root.innerHTML =
++      '<p>Page 1</p>' +
++      '<div class="md-pv-break-widget" data-manual="false"><span>1 / 2</span></div>' +
++      '<p>Page 2</p>' +
++      '<div class="md-pv-break-widget" data-manual="true"><span>2 / 3</span></div>' +
++      '<p>Page 3</p>'
++    page.appendChild(root)
++
++    const html = buildPrintHtml(root, 'Doc', MARKDOWN_PRINT_OPTIONS)
++    const body = html.slice(html.indexOf('<body>'))
++    expect(body).not.toContain('md-pv-break-widget')
++    // Automatic break converted to real print break; manual companion widget removed (no double break)
++    expect(body.match(/class="md-pv-print-break"/g)?.length).toBe(1)
 +  })
 +})
 diff --git a/apps/markdown/tests/print-layout-main.test.ts b/apps/markdown/tests/print-layout-main.test.ts
