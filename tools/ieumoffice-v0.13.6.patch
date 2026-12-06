@@ -2362,7 +2362,7 @@ index 0000000..6349f33
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..848b32b 100644
+index 6a83202..bb41f7c 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -2370,7 +2370,7 @@ index 6a83202..848b32b 100644
  import { Fragment, useEffect, useRef, useState } from 'react'
  import type { ReactNode, RefObject } from 'react'
  import type { Editor } from '@tiptap/core'
-@@ -22,7 +23,21 @@ import { editorFontChoices, useSystemFonts } from '../editor-font'
+@@ -22,7 +23,23 @@ import { editorFontChoices, useSystemFonts } from '../editor-font'
  import { useRibbonFold } from './ribbon-overflow'
  import { useAiVisible } from '../ai-visibility'
  import { MARKDOWN_THEME_IDS, type MarkdownTheme } from '../../shared/markdown-theme'
@@ -2389,10 +2389,12 @@ index 6a83202..848b32b 100644
 +  setBlockTextAlign,
 +  type BlockTextAlign,
 +} from '../editor/textAlign'
++import { insertCallout } from '../editor/callout'
++import { insertToggleBlock } from '../editor/toggleBlock'
  import {
    applyBlockStyle,
    BLOCK_STYLES,
-@@ -65,6 +80,7 @@ interface Props {
+@@ -65,6 +82,7 @@ interface Props {
    onSave: () => void
    onSaveAs: () => void
    onFind: () => void
@@ -2400,7 +2402,7 @@ index 6a83202..848b32b 100644
    autoSave: boolean
    onToggleAutoSave: (on: boolean) => void
    imageEnabled: boolean
-@@ -112,6 +128,9 @@ interface Props {
+@@ -112,6 +130,9 @@ interface Props {
    quickPrintPrefStore?: QuickPrintPrefStore
    getPrintPageCount?: () => number | null | Promise<number | null>
    onQuickPrintNotice?: (message: string) => void
@@ -2410,7 +2412,7 @@ index 6a83202..848b32b 100644
  }
  
  /** doc + sparkle / pen + sparkle / lines + sparkle, same glyphs as the docs ribbon */
-@@ -164,6 +183,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
+@@ -164,6 +185,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
    )
  }
  
@@ -2436,7 +2438,7 @@ index 6a83202..848b32b 100644
  const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> = {
    'notion-light': 'Notion Light',
    'notion-dark': 'Notion Dark',
-@@ -173,6 +211,426 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
+@@ -173,6 +213,426 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
    newsprint: 'Newsprint',
  }
  
@@ -2863,7 +2865,132 @@ index 6a83202..848b32b 100644
  /** Paper theme picker: a ribbon button with a small theme list. Selecting a
   *  theme persists through the caller and re-scopes the paper via
   *  data-markdown-theme (see markdown-themes.css). */
-@@ -355,6 +813,7 @@ export function Ribbon({
+@@ -348,6 +808,124 @@ function IconBtn({
+   )
+ }
+ 
++function IconQuoteSmall({ size = 17 }: { size?: number }) {
++  return (
++    <svg
++      width={size}
++      height={size}
++      viewBox="0 0 24 24"
++      fill="none"
++      stroke="currentColor"
++      strokeWidth="1.7"
++      strokeLinecap="round"
++      strokeLinejoin="round"
++      aria-hidden
++    >
++      <path d="M3 21c3 0 7-1 7-8V5c0-1.25-.756-2.017-2-2H4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2 1 0 1 0 1 1v1c0 1-1 2-2 2s-1 .008-1 1.031V21z" />
++      <path d="M15 21c3 0 7-1 7-8V5c0-1.25-.757-2.017-2-2h-4c-1.25 0-2 .75-2 1.972V11c0 1.25.75 2 2 2h.75c0 2.25.25 4-2.75 4v3z" />
++    </svg>
++  )
++}
++
++function IconCalloutBtn({ size = 17 }: { size?: number }) {
++  return (
++    <svg
++      width={size}
++      height={size}
++      viewBox="0 0 24 24"
++      fill="none"
++      stroke="currentColor"
++      strokeWidth="1.7"
++      strokeLinecap="round"
++      strokeLinejoin="round"
++      aria-hidden
++    >
++      <rect x="3" y="4" width="18" height="16" rx="2.5" />
++      <path d="M8 9h8" />
++      <path d="M8 13h6" />
++    </svg>
++  )
++}
++
++function IconToggleBtn({ size = 17 }: { size?: number }) {
++  return (
++    <svg
++      width={size}
++      height={size}
++      viewBox="0 0 24 24"
++      fill="none"
++      stroke="currentColor"
++      strokeWidth="1.7"
++      strokeLinecap="round"
++      strokeLinejoin="round"
++      aria-hidden
++    >
++      <path d="M6 9l6 6 6-6" />
++    </svg>
++  )
++}
++
++function IconCodeBlockBtn({ size = 17 }: { size?: number }) {
++  return (
++    <svg
++      width={size}
++      height={size}
++      viewBox="0 0 24 24"
++      fill="none"
++      stroke="currentColor"
++      strokeWidth="1.7"
++      strokeLinecap="round"
++      strokeLinejoin="round"
++      aria-hidden
++    >
++      <rect x="3" y="4" width="18" height="16" rx="2.5" />
++      <path d="M9.5 9.5 7 12l2.5 2.5" />
++      <path d="M14.5 9.5 17 12l-2.5 2.5" />
++    </svg>
++  )
++}
++
++function IconPageBreakBtn({ size = 17 }: { size?: number }) {
++  return (
++    <svg
++      width={size}
++      height={size}
++      viewBox="0 0 24 24"
++      fill="none"
++      stroke="currentColor"
++      strokeWidth="1.7"
++      strokeLinecap="round"
++      strokeLinejoin="round"
++      aria-hidden
++    >
++      <path d="M6 3h12v5H6z" />
++      <path d="M6 16h12v5H6z" />
++      <path d="M3 12h3m4 0h4m4 0h3" />
++    </svg>
++  )
++}
++
++function IconFindReplaceBig({ size = 22 }: { size?: number }) {
++  return (
++    <svg
++      width={size}
++      height={size}
++      viewBox="0 0 24 24"
++      fill="none"
++      stroke="currentColor"
++      strokeWidth="1.65"
++      strokeLinecap="round"
++      strokeLinejoin="round"
++      aria-hidden
++    >
++      <circle cx="10" cy="10" r="6" />
++      <path d="m14.5 14.5 4.5 4.5" />
++      <path d="M17 5h4v4" />
++      <path d="M21 5l-3.5 3.5" />
++    </svg>
++  )
++}
++
+ export function Ribbon({
+   editor,
+   disabled,
+@@ -355,6 +933,7 @@ export function Ribbon({
    onSave,
    onSaveAs,
    onFind,
@@ -2871,7 +2998,7 @@ index 6a83202..848b32b 100644
    autoSave,
    onToggleAutoSave,
    imageEnabled,
-@@ -391,6 +850,9 @@ export function Ribbon({
+@@ -391,6 +970,9 @@ export function Ribbon({
    quickPrintPrefStore,
    getPrintPageCount,
    onQuickPrintNotice,
@@ -2881,7 +3008,7 @@ index 6a83202..848b32b 100644
  }: Props) {
    const { t, lang } = useI18n()
    // Settings › Editors and AI: while AI is off the band has no AI entry at all
-@@ -417,10 +879,12 @@ export function Ribbon({
+@@ -417,10 +999,12 @@ export function Ribbon({
          empty: e.isEmpty,
          bold: e.isActive('bold'),
          italic: e.isActive('italic'),
@@ -2894,7 +3021,7 @@ index 6a83202..848b32b 100644
          bullet: e.isActive('bulletList'),
          ordered: e.isActive('orderedList'),
          task: e.isActive('taskList'),
-@@ -444,9 +908,9 @@ export function Ribbon({
+@@ -444,9 +1028,9 @@ export function Ribbon({
    useCloseOnEscape(moreOpen, () => setMoreOpen(false), moreRef)
  
    // editor-shaped commands stand down while the pane hides the selection;
@@ -2906,7 +3033,7 @@ index 6a83202..848b32b 100644
  
    const openLink = () => {
      if (!editor) return
-@@ -531,6 +995,19 @@ export function Ribbon({
+@@ -531,6 +1115,19 @@ export function Ribbon({
        },
      )
    }
@@ -2926,7 +3053,7 @@ index 6a83202..848b32b 100644
    viewTools.push({
      key: 'theme',
      node: (
-@@ -647,6 +1124,8 @@ export function Ribbon({
+@@ -647,6 +1244,8 @@ export function Ribbon({
      <div className={`ribbon ${collapse.rootClass}`} ref={collapse.rootRef}>
        {/* quick-access row above the toolbar (save / undo / redo / autosave), same as the docs QAT row */}
        <div className="ribbon-tabs">
@@ -2935,7 +3062,7 @@ index 6a83202..848b32b 100644
          <button
            type="button"
            className="qa-btn"
-@@ -706,6 +1185,17 @@ export function Ribbon({
+@@ -706,6 +1305,17 @@ export function Ribbon({
          >
            <IconSearch size={16} />
          </button>
@@ -2953,7 +3080,7 @@ index 6a83202..848b32b 100644
          <QuickPrintButton
            lang={lang}
            disabled={disabled}
-@@ -725,6 +1215,8 @@ export function Ribbon({
+@@ -725,246 +1335,397 @@ export function Ribbon({
              onChange={(e) => onToggleAutoSave(e.target.checked)}
            />
          </label>
@@ -2962,100 +3089,609 @@ index 6a83202..848b32b 100644
          <RibbonExpandButton state={collapse} label={t('ribbonExpand')} />
        </div>
  
-@@ -795,20 +1287,20 @@ export function Ribbon({
-                 <i>I</i>
-               </IconBtn>
-               <IconBtn
+-      <div className={`ribbon-body${fold.tight ? ' tight' : ''}`} data-ribbon-body="" ref={bodyRef}>
+-        {aiOn && (
++      <div className="ribbon-body md-ribbon-multirow" data-ribbon-body="" ref={bodyRef}>
++        {!sourceMode && (
+           <>
++            {/* 구획 1: 글꼴 · 서식 (2행) */}
+             <div className="ribbon-group">
+               <div className="ribbon-group-items">
+-                <button
+-                  type="button"
+-                  className={`rb-big ai-entry${aiOpen ? ' active' : ''}${isCompact('assistant') ? ' compact' : ''}`}
+-                  data-tip={t('aiOpenAssistant')}
+-                  data-fold-key="assistant"
+-                  disabled={disabled}
+-                  onMouseDown={(e) => e.preventDefault()}
+-                  onClick={onToggleAi}
+-                >
+-                  <span className="rb-big-icon">
+-                    <AiMark size={26} />
+-                  </span>
+-                  <span>{aiSubscriptionText(lang, 'aiAssistant')}</span>
+-                </button>
+-                {inlinePresets.map(presetButton)}
++                <div className="rb-col">
++                  <div className="rb-row">
++                    <Dropdown
++                      className="rb-style"
++                      value={state?.style ?? 'paragraph'}
++                      disabled={off}
++                      options={BLOCK_STYLES.map((s) => ({
++                        value: s,
++                        label: t(BLOCK_STYLE_LABEL[s]),
++                      }))}
++                      onPick={(s) => editor && applyBlockStyle(editor, s)}
++                    />
++                    <EditorFontPicker
++                      font={editorFont}
++                      disabled={disabled || sourceViewOpen}
++                      onPick={onEditorFont}
++                    />
++                    <IconBtn
++                      title="서식 지우기"
++                      disabled={off}
++                      onClick={() => editor?.chain().focus().unsetAllMarks().run()}
++                    >
++                      <IconClearFormat size={17} />
++                    </IconBtn>
++                  </div>
++                  <div className="rb-row">
++                    <IconBtn
++                      title={t('bold')}
++                      active={state?.bold}
++                      disabled={off}
++                      onClick={() => toggleStyle(editor, 'bold')}
++                    >
++                      <b>B</b>
++                    </IconBtn>
++                    <IconBtn
++                      title={t('italic')}
++                      active={state?.italic}
++                      disabled={off}
++                      onClick={() => toggleStyle(editor, 'italic')}
++                    >
++                      <i>I</i>
++                    </IconBtn>
++                    <IconBtn
++                      title="밑줄 (Ctrl+U)"
++                      active={state?.underline}
++                      disabled={off}
++                      onClick={() => toggleStyle(editor, 'underline')}
++                    >
++                      <u>U</u>
++                    </IconBtn>
++                    <IconBtn
++                      title={t('strike')}
++                      active={state?.strike}
++                      disabled={off}
++                      onClick={() => toggleStyle(editor, 'strike')}
++                    >
++                      <s>ab</s>
++                    </IconBtn>
++                    <IconBtn
++                      title={t('inlineCode')}
++                      active={state?.code}
++                      disabled={off}
++                      onClick={() => toggleStyle(editor, 'code')}
++                    >
++                      <IconInlineCode size={17} />
++                    </IconBtn>
++                    <HighlightColorPicker editor={editor} active={state?.highlight} disabled={off} />
++                    <TextColorPicker editor={editor} disabled={off} />
++                    <BgColorPicker editor={editor} disabled={off} />
++                  </div>
++                </div>
+               </div>
++              <div className="ribbon-group-label">글꼴 · 서식</div>
+             </div>
+ 
+             <div className="rb-sep" />
+-          </>
+-        )}
+ 
+-        {!sourceMode && (
+-          <div className="ribbon-group">
+-            <div className="ribbon-group-items" data-fold-key="style">
+-              <Dropdown
+-                className={`rb-style${fold.style ? ' narrow' : ''}`}
+-                value={state?.style ?? 'paragraph'}
+-                tip={fold.style ? styleLabel : undefined}
+-                disabled={off}
+-                options={BLOCK_STYLES.map((s) => ({
+-                  value: s,
+-                  label: t(BLOCK_STYLE_LABEL[s]),
+-                }))}
+-                onPick={(s) => editor && applyBlockStyle(editor, s)}
+-              />
++            {/* 구획 2: 문단 · 목록 (2행) */}
++            <div className="ribbon-group">
++              <div className="ribbon-group-items">
++                <div className="rb-col">
++                  <div className="rb-row">
++                    <IconBtn
++                      title="왼쪽 맞춤"
++                      active={state?.align === 'left'}
++                      disabled={off}
++                      onClick={() => setBlockTextAlign(editor, 'left')}
++                    >
++                      <IconAlign kind="left" size={17} />
++                    </IconBtn>
++                    <IconBtn
++                      title="가운데 맞춤"
++                      active={state?.align === 'center'}
++                      disabled={off}
++                      onClick={() => setBlockTextAlign(editor, 'center')}
++                    >
++                      <IconAlign kind="center" size={17} />
++                    </IconBtn>
++                    <IconBtn
++                      title="오른쪽 맞춤"
++                      active={state?.align === 'right'}
++                      disabled={off}
++                      onClick={() => setBlockTextAlign(editor, 'right')}
++                    >
++                      <IconAlign kind="right" size={17} />
++                    </IconBtn>
++                    <IconBtn
++                      title="양쪽 맞춤"
++                      active={state?.align === 'justify'}
++                      disabled={off}
++                      onClick={() => setBlockTextAlign(editor, 'justify')}
++                    >
++                      <IconAlign kind="justify" size={17} />
++                    </IconBtn>
++                  </div>
++                  <div className="rb-row">
++                    <IconBtn
++                      title={t('bulletList')}
++                      active={state?.bullet}
++                      disabled={off}
++                      onClick={() => toggleList(editor, 'bullet')}
++                    >
++                      <IconBullets size={17} />
++                    </IconBtn>
++                    <IconBtn
++                      title={t('orderedList')}
++                      active={state?.ordered}
++                      disabled={off}
++                      onClick={() => toggleList(editor, 'ordered')}
++                    >
++                      <IconNumbered size={17} />
++                    </IconBtn>
++                    <IconBtn
++                      title={t('taskList')}
++                      active={state?.task}
++                      disabled={off}
++                      onClick={() => toggleList(editor, 'task')}
++                    >
++                      <IconTaskList size={17} />
++                    </IconBtn>
++                    <IconBtn
++                      title="인용구"
++                      active={state?.style === 'quote'}
++                      disabled={off}
++                      onClick={() => editor && applyBlockStyle(editor, 'quote')}
++                    >
++                      <IconQuoteSmall size={17} />
++                    </IconBtn>
++                  </div>
++                </div>
++              </div>
++              <div className="ribbon-group-label">문단 · 목록</div>
+             </div>
+-          </div>
+-        )}
+ 
+-        {!sourceMode && <div className="rb-sep" />}
++            <div className="rb-sep" />
+ 
+-        {!sourceMode && (
+-          <div className="ribbon-group">
+-            <div className="ribbon-group-items">
+-              <IconBtn
+-                title={t('bold')}
+-                active={state?.bold}
+-                disabled={off}
+-                onClick={() => toggleStyle(editor, 'bold')}
+-              >
+-                <b>B</b>
+-              </IconBtn>
+-              <IconBtn
+-                title={t('italic')}
+-                active={state?.italic}
+-                disabled={off}
+-                onClick={() => toggleStyle(editor, 'italic')}
+-              >
+-                <i>I</i>
+-              </IconBtn>
+-              <IconBtn
 -                title={t('strike')}
 -                active={state?.strike}
-+                title="밑줄 (Ctrl+U)"
-+                active={state?.underline}
-                 disabled={off}
+-                disabled={off}
 -                onClick={() => toggleStyle(editor, 'strike')}
-+                onClick={() => toggleStyle(editor, 'underline')}
-               >
+-              >
 -                <s>ab</s>
-+                <u>U</u>
-               </IconBtn>
-               <IconBtn
+-              </IconBtn>
+-              <IconBtn
 -                title={t('highlight')}
 -                active={state?.highlight}
-+                title={t('strike')}
-+                active={state?.strike}
-                 disabled={off}
+-                disabled={off}
 -                onClick={() => toggleStyle(editor, 'highlight')}
-+                onClick={() => toggleStyle(editor, 'strike')}
-               >
+-              >
 -                <mark>ab</mark>
-+                <s>ab</s>
-               </IconBtn>
-               <IconBtn
-                 title={t('inlineCode')}
-@@ -818,6 +1310,16 @@ export function Ribbon({
+-              </IconBtn>
+-              <IconBtn
+-                title={t('inlineCode')}
+-                active={state?.code}
+-                disabled={off}
+-                onClick={() => toggleStyle(editor, 'code')}
+-              >
+-                <IconInlineCode size={ICON} />
+-              </IconBtn>
+-              <span className="rb-link-anchor" ref={linkAnchorRef}>
+-                <IconBtn title={t('link')} active={state?.link} disabled={off} onClick={openLink}>
+-                  <IconLink size={ICON} />
+-                </IconBtn>
+-                {linkOpen && (
+-                  <span className="rb-link-pop" onMouseDown={(e) => e.stopPropagation()}>
+-                    <input
+-                      ref={linkInputRef}
+-                      value={linkUrl}
+-                      placeholder={t('linkPlaceholder')}
+-                      onChange={(e) => setLinkUrl(e.target.value)}
+-                      onKeyDown={(e) => {
+-                        if (e.key === 'Enter' && linkUrl.trim()) applyLink()
+-                        if (e.key === 'Escape') setLinkOpen(false)
+-                      }}
+-                    />
+-                    <button type="button" disabled={!linkUrl.trim()} onClick={applyLink}>
+-                      {t('linkApply')}
+-                    </button>
+-                  </span>
+-                )}
+-              </span>
+-              <IconBtn title={t('blockLink')} disabled={off} onClick={onCopyBlockLink}>
+-                <IconBlockLink size={ICON} />
+-              </IconBtn>
++            {/* 구획 3: 삽입 (2행) */}
++            <div className="ribbon-group">
++              <div className="ribbon-group-items">
++                <div className="rb-col">
++                  <div className="rb-row">
++                    <span className="rb-link-anchor" ref={linkAnchorRef}>
++                      <IconBtn title={t('link')} active={state?.link} disabled={off} onClick={openLink}>
++                        <IconLink size={17} />
++                      </IconBtn>
++                      {linkOpen && (
++                        <span className="rb-link-pop" onMouseDown={(e) => e.stopPropagation()}>
++                          <input
++                            ref={linkInputRef}
++                            value={linkUrl}
++                            placeholder={t('linkPlaceholder')}
++                            onChange={(e) => setLinkUrl(e.target.value)}
++                            onKeyDown={(e) => {
++                              if (e.key === 'Enter' && linkUrl.trim()) applyLink()
++                              if (e.key === 'Escape') setLinkOpen(false)
++                            }}
++                          />
++                          <button type="button" disabled={!linkUrl.trim()} onClick={applyLink}>
++                            {t('linkApply')}
++                          </button>
++                        </span>
++                      )}
++                    </span>
++                    <IconBtn
++                      title={t('insertTable')}
++                      disabled={off}
++                      onClick={() => editor && uiOp(editor, { op: 'insertTable', after: 'selection' })}
++                    >
++                      <IconTable size={17} />
++                    </IconBtn>
++                    <IconBtn
++                      title={t('insertImage')}
++                      disabled={off || !imageEnabled}
++                      onClick={onInsertImage}
++                    >
++                      <IconPicture size={17} />
++                    </IconBtn>
++                    <IconBtn
++                      title={t('insertHr')}
++                      disabled={off}
++                      onClick={() =>
++                        editor && uiOp(editor, { op: 'insertHorizontalRule', after: 'selection' })
++                      }
++                    >
++                      <IconHr size={17} />
++                    </IconBtn>
++                  </div>
++                  <div className="rb-row">
++                    <IconBtn
++                      title="콜아웃 삽입"
++                      disabled={off}
++                      onClick={() => editor && insertCallout(editor, 'NOTE')}
++                    >
++                      <IconCalloutBtn size={17} />
++                    </IconBtn>
++                    <IconBtn
++                      title="토글 블록 삽입"
++                      disabled={off}
++                      onClick={() => editor && insertToggleBlock(editor)}
++                    >
++                      <IconToggleBtn size={17} />
++                    </IconBtn>
++                    <IconBtn
++                      title="코드 블록"
++                      active={state?.style === 'codeBlock'}
++                      disabled={off}
++                      onClick={() => editor && applyBlockStyle(editor, 'codeBlock')}
++                    >
++                      <IconCodeBlockBtn size={17} />
++                    </IconBtn>
++                    <IconBtn
++                      title="페이지 나누기 삽입"
++                      disabled={off}
++                      onClick={onInsertPageBreak}
++                    >
++                      <IconPageBreakBtn size={17} />
++                    </IconBtn>
++                  </div>
++                </div>
++              </div>
++              <div className="ribbon-group-label">삽입</div>
+             </div>
+-          </div>
+-        )}
+ 
+-        {!sourceMode && <div className="rb-sep" />}
++            <div className="rb-sep" />
+ 
+-        {!sourceMode && (
+-          <div className="ribbon-group">
+-            <div className="ribbon-group-items">
+-              <IconBtn
+-                title={t('bulletList')}
+-                active={state?.bullet}
+-                disabled={off}
+-                onClick={() => toggleList(editor, 'bullet')}
+-              >
+-                <IconBullets size={ICON} />
+-              </IconBtn>
+-              <IconBtn
+-                title={t('orderedList')}
+-                active={state?.ordered}
+-                disabled={off}
+-                onClick={() => toggleList(editor, 'ordered')}
+-              >
+-                <IconNumbered size={ICON} />
+-              </IconBtn>
+-              <IconBtn
+-                title={t('taskList')}
+-                active={state?.task}
+-                disabled={off}
+-                onClick={() => toggleList(editor, 'task')}
+-              >
+-                <IconTaskList size={ICON} />
+-              </IconBtn>
++            {/* 구획 4: 보기 · 문서 (2행) */}
++            <div className="ribbon-group">
++              <div className="ribbon-group-items" ref={viewRowRef}>
++                <div className="rb-col">
++                  <div className="rb-row">
++                    <IconBtn
++                      title={t('sourceView')}
++                      shortcut={SOURCE_VIEW_SHORTCUT}
++                      active={sourceViewOpen}
++                      disabled={disabled}
++                      onClick={onToggleSource}
++                    >
++                      <IconSourceCode size={17} />
++                    </IconBtn>
++                    <IconBtn
++                      title={t('outline')}
++                      active={outlineOpen}
++                      disabled={disabled}
++                      onClick={onToggleOutline}
++                    >
++                      <IconOutlineView size={17} />
++                    </IconBtn>
++                    <PageViewPicker
++                      prefs={pageViewPrefs}
++                      disabled={disabled || sourceViewOpen}
++                      onChange={onChangePageViewPrefs}
++                      onInsertPageBreak={onInsertPageBreak}
++                    />
++                    <ThemePicker
++                      mdTheme={mdTheme}
++                      disabled={disabled || sourceViewOpen}
++                      onPick={onMarkdownTheme}
++                    />
++                  </div>
++                  <div className="rb-row">
++                    <IconBtn
++                      title={t('fmProperties')}
++                      active={frontmatterOpen}
++                      disabled={disabled}
++                      onClick={onToggleFrontmatter}
++                    >
++                      <IconProperties size={17} />
++                    </IconBtn>
++                    <IconBtn
++                      title={t('backlinks')}
++                      active={backlinksOpen}
++                      disabled={disabled}
++                      onClick={onToggleBacklinks}
++                    >
++                      <IconBacklinks size={17} />
++                    </IconBtn>
++                    <IconBtn
++                      title={t('tags')}
++                      active={tagsOpen}
++                      disabled={disabled}
++                      onClick={onToggleTags}
++                    >
++                      <IconTag size={17} />
++                    </IconBtn>
++                    <IconBtn title={t('graph')} disabled={disabled} onClick={onOpenGraph}>
++                      <IconGraph size={17} />
++                    </IconBtn>
++                  </div>
++                </div>
++              </div>
++              <div className="ribbon-group-label">보기 · 문서</div>
+             </div>
+-          </div>
+-        )}
+-
+-        {!sourceMode && <div className="rb-sep" />}
+ 
+-        {!sourceMode && (
+-          <div className="ribbon-group">
+-            <div className="ribbon-group-items">
+-              <IconBtn
+-                title={t('insertTable')}
+-                disabled={off}
+-                onClick={() => editor && uiOp(editor, { op: 'insertTable', after: 'selection' })}
+-              >
+-                <IconTable size={ICON} />
+-              </IconBtn>
+-              <IconBtn
+-                title={t('insertImage')}
+-                disabled={off || !imageEnabled}
+-                onClick={onInsertImage}
+-              >
+-                <IconPicture size={ICON} />
+-              </IconBtn>
+-              <IconBtn title={t('imageHostTitle')} onClick={onImageHost}>
+-                <IconCloudUpload size={ICON} />
+-              </IconBtn>
+-              <IconBtn
+-                title={t('insertHr')}
+-                disabled={off}
+-                onClick={() =>
+-                  editor && uiOp(editor, { op: 'insertHorizontalRule', after: 'selection' })
+-                }
+-              >
+-                <IconHr size={ICON} />
+-              </IconBtn>
+-            </div>
+-          </div>
++            <div className="rb-sep" />
++          </>
+         )}
+ 
+-        <div className="rb-spacer" />
+-
++        {/* 구획 5: 도구 (MangoPDF 스타일 큰 버튼 + 2~3행 소형 버튼 스택) */}
+         <div className="ribbon-group">
+-          <div className="ribbon-group-items" ref={viewRowRef}>
+-            {inlineTools.map(({ key, node }) => (
+-              <Fragment key={key}>{node}</Fragment>
+-            ))}
+-            {foldedCount > 0 && (
+-              <span className="rb-more-wrap" ref={moreRef}>
+-                <IconBtn
+-                  title={t('ribbonMore')}
+-                  hasPopup
+-                  active={moreOpen}
+-                  onClick={() => setMoreOpen((v) => !v)}
+-                >
+-                  <IconMore size={ICON} />
+-                </IconBtn>
+-                {moreOpen && (
+-                  <div
+-                    className="rb-more-pop"
+-                    role="group"
+-                    aria-label={t('ribbonMore')}
+-                    onClick={(e) => {
+-                      // a command closes the flyout; a menu trigger keeps it as the menu's anchor
+-                      const btn = (e.target as Element).closest('button')
+-                      if (btn && !btn.hasAttribute('aria-haspopup')) setMoreOpen(false)
+-                    }}
+-                  >
+-                    {foldedPresets.map(presetButton)}
+-                    {foldedPresets.length > 0 && <div className="rb-sep" />}
+-                    {foldedTools.map(({ key, node }) => (
+-                      <Fragment key={key}>{node}</Fragment>
+-                    ))}
+-                  </div>
+-                )}
++          <div className="ribbon-group-items">
++            <button
++              type="button"
++              className="rb-big"
++              data-tip="찾기 및 바꾸기 (Ctrl+H)"
++              disabled={findOff}
++              onMouseDown={(e) => e.preventDefault()}
++              onClick={onReplace}
++            >
++              <span className="rb-big-icon">
++                <IconFindReplaceBig size={22} />
+               </span>
+-            )}
+-            {/* never folds: whether withholding is on decides what the model is
+-                sent, so its state stays in sight at every width */}
+-            {!sourceMode && aiOn && (
+-              <IconBtn
+-                title={t('redactEnable')}
+-                active={redactEnabled}
++              <span>찾기/바꾸기</span>
++            </button>
++            <div className="rb-col rb-col-3">
++              {!sourceMode && (
++                <button
++                  type="button"
++                  className="rb-small"
++                  data-tip={t('imageHostTitle')}
++                  disabled={disabled}
++                  onMouseDown={(e) => e.preventDefault()}
++                  onClick={onImageHost}
++                >
++                  <span className="rb-small-icon">
++                    <IconCloudUpload size={14} />
++                  </span>
++                  <span>이미지 호스트</span>
++                </button>
++              )}
++              <button
++                type="button"
++                className={`rb-small${spellcheck ? ' active' : ''}`}
++                data-tip={t('spellcheck')}
+                 disabled={disabled}
+-                onClick={() => onToggleRedact(!redactEnabled)}
++                onMouseDown={(e) => e.preventDefault()}
++                onClick={onToggleSpellcheck}
                >
-                 <IconInlineCode size={ICON} />
-               </IconBtn>
-+              <HighlightColorPicker editor={editor} active={state?.highlight} disabled={off} />
-+              <TextColorPicker editor={editor} disabled={off} />
-+              <BgColorPicker editor={editor} disabled={off} />
-+              <IconBtn
-+                title="서식 지우기"
-+                disabled={off}
-+                onClick={() => editor?.chain().focus().unsetAllMarks().run()}
-+              >
-+                <IconClearFormat size={ICON} />
-+              </IconBtn>
-               <span className="rb-link-anchor" ref={linkAnchorRef}>
-                 <IconBtn title={t('link')} active={state?.link} disabled={off} onClick={openLink}>
-                   <IconLink size={ICON} />
-@@ -849,6 +1351,47 @@ export function Ribbon({
- 
-         {!sourceMode && <div className="rb-sep" />}
- 
-+        {!sourceMode && (
-+          <div className="ribbon-group">
-+            <div className="ribbon-group-items">
-+              <IconBtn
-+                title="왼쪽 맞춤"
-+                active={state?.align === 'left'}
-+                disabled={off}
-+                onClick={() => setBlockTextAlign(editor, 'left')}
-+              >
-+                <IconAlign kind="left" size={ICON} />
-+              </IconBtn>
-+              <IconBtn
-+                title="가운데 맞춤"
-+                active={state?.align === 'center'}
-+                disabled={off}
-+                onClick={() => setBlockTextAlign(editor, 'center')}
-+              >
-+                <IconAlign kind="center" size={ICON} />
-+              </IconBtn>
-+              <IconBtn
-+                title="오른쪽 맞춤"
-+                active={state?.align === 'right'}
-+                disabled={off}
-+                onClick={() => setBlockTextAlign(editor, 'right')}
-+              >
-+                <IconAlign kind="right" size={ICON} />
-+              </IconBtn>
-+              <IconBtn
-+                title="양쪽 맞춤"
-+                active={state?.align === 'justify'}
-+                disabled={off}
-+                onClick={() => setBlockTextAlign(editor, 'justify')}
-+              >
-+                <IconAlign kind="justify" size={ICON} />
-+              </IconBtn>
+-                <IconEyeOff size={ICON} />
+-              </IconBtn>
+-            )}
++                <span className="rb-small-icon">
++                  <IconSpellcheck size={14} />
++                </span>
++                <span>맞춤법</span>
++              </button>
++              {!sourceMode && (
++                <button
++                  type="button"
++                  className="rb-small"
++                  data-tip={t('blockLink')}
++                  disabled={off}
++                  onMouseDown={(e) => e.preventDefault()}
++                  onClick={onCopyBlockLink}
++                >
++                  <span className="rb-small-icon">
++                    <IconBlockLink size={14} />
++                  </span>
++                  <span>블록 링크</span>
++                </button>
++              )}
 +            </div>
-+          </div>
-+        )}
-+
-+        {!sourceMode && <div className="rb-sep" />}
-+
-         {!sourceMode && (
-           <div className="ribbon-group">
-             <div className="ribbon-group-items">
+           </div>
++          <div className="ribbon-group-label">도구</div>
+         </div>
+       </div>
+       <RibbonCollapseButton state={collapse} label={t('ribbonCollapse')} />
 diff --git a/apps/markdown/src/renderer/components/SelectionFormatBar.tsx b/apps/markdown/src/renderer/components/SelectionFormatBar.tsx
 index 1f45752..f79feb5 100644
 --- a/apps/markdown/src/renderer/components/SelectionFormatBar.tsx
@@ -10494,7 +11130,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..d94f513 100644
+index 3226442..49878b3 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -10851,7 +11487,7 @@ index 3226442..d94f513 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,1322 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,1461 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -12173,6 +12809,145 @@ index 3226442..d94f513 100644
 +  background: var(--accent, #2563eb);
 +  border-color: transparent;
 +  color: #ffffff;
++}
++
++
++/* ---- MangoPDF-style Multi-Row Grouped Ribbon ---- */
++
++.ribbon-body.md-ribbon-multirow {
++  height: 88px;
++  padding: 5px 12px 3px;
++  align-items: stretch;
++  gap: 0;
++  overflow-x: auto;
++  overflow-y: hidden;
++  scrollbar-width: thin;
++}
++
++.ribbon-body.md-ribbon-multirow > .ribbon-group {
++  display: flex;
++  flex-direction: column;
++  justify-content: space-between;
++  padding: 0 5px;
++  flex-shrink: 0;
++}
++
++.ribbon-body.md-ribbon-multirow > .ribbon-group > .ribbon-group-items {
++  display: flex;
++  align-items: center;
++  gap: 4px;
++  flex: 1;
++}
++
++.ribbon-group-label {
++  font-size: 10.5px;
++  line-height: 1.2;
++  color: var(--text-dim);
++  text-align: center;
++  padding-top: 2px;
++  user-select: none;
++  white-space: nowrap;
++}
++
++.ribbon-body.md-ribbon-multirow .rb-col {
++  display: flex;
++  flex-direction: column;
++  justify-content: center;
++  gap: 3px;
++}
++
++.ribbon-body.md-ribbon-multirow .rb-col-3 {
++  gap: 1px;
++}
++
++.ribbon-body.md-ribbon-multirow .rb-row {
++  display: flex;
++  align-items: center;
++  gap: 2px;
++}
++
++.ribbon-body.md-ribbon-multirow .rb-btn {
++  min-width: 26px;
++  height: 26px;
++  padding: 0 4px;
++  font-size: 14px;
++  border-radius: 4px;
++}
++
++.ribbon-body.md-ribbon-multirow .rb-style.gs-dd {
++  min-width: 82px;
++  max-width: 104px;
++}
++
++.ribbon-body.md-ribbon-multirow .rb-style .gs-dd-btn,
++.ribbon-body.md-ribbon-multirow .md-font-dd .gs-dd-btn {
++  height: 26px;
++  min-height: 26px;
++  padding: 0 7px;
++  font-size: 12px;
++}
++
++.ribbon-body.md-ribbon-multirow .md-font-dd.gs-dd {
++  min-width: 96px;
++  max-width: 118px;
++}
++
++.ribbon-body.md-ribbon-multirow .rb-big {
++  padding: 3px 8px 4px;
++  gap: 2px;
++  font-size: 11.5px;
++  border-radius: 5px;
++}
++
++.ribbon-body.md-ribbon-multirow .rb-big:hover:not(:disabled) {
++  background: var(--hover);
++}
++
++.ribbon-body.md-ribbon-multirow .rb-big-icon {
++  min-height: 24px;
++  padding: 2px 4px;
++}
++
++.ribbon-body.md-ribbon-multirow .rb-small {
++  display: inline-flex;
++  align-items: center;
++  gap: 5px;
++  height: 20px;
++  padding: 0 6px;
++  border: none;
++  border-radius: 4px;
++  background: transparent;
++  color: var(--text-primary);
++  font-size: 11.5px;
++  line-height: 1;
++  white-space: nowrap;
++  cursor: pointer;
++}
++
++.ribbon-body.md-ribbon-multirow .rb-small:hover:not(:disabled) {
++  background: var(--hover);
++}
++
++.ribbon-body.md-ribbon-multirow .rb-small.active {
++  background: var(--active-bg);
++}
++
++.ribbon-body.md-ribbon-multirow .rb-small:disabled {
++  opacity: 0.42;
++  cursor: default;
++}
++
++.ribbon-body.md-ribbon-multirow .rb-small-icon {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  width: 15px;
++  height: 15px;
++  flex-shrink: 0;
++}
++
++.ribbon-body.md-ribbon-multirow > .rb-sep {
++  margin: 4px 5px;
 +}
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..fd5faee 100644
