@@ -5457,7 +5457,7 @@ index 0000000..a0acc49
 +})
 diff --git a/apps/markdown/src/renderer/editor/pageView.ts b/apps/markdown/src/renderer/editor/pageView.ts
 new file mode 100644
-index 0000000..c206a7b
+index 0000000..0dbfae7
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/pageView.ts
 @@ -0,0 +1,723 @@
@@ -5647,7 +5647,7 @@ index 0000000..c206a7b
 +  const bottomMarginPx = config.showPageNumbers
 +    ? Math.max(marginPx, marginInchesToPx(0.45))
 +    : marginPx
-+  const contentHeightPx = Math.max(120, pageHeightPx - marginPx - bottomMarginPx - 12)
++  const contentHeightPx = Math.max(120, pageHeightPx - marginPx - bottomMarginPx - 28)
 +  const breaks: PageBreakMark[] = []
 +  const inlineBreaks: InlinePageBreak[] = []
 +  let currentPage = 1
@@ -7540,7 +7540,7 @@ index 78f2d60..fd7755b 100644
    if (!target.ok || 'canceled' in target) return target
    let task: import('pdfjs-dist').PDFDocumentLoadingTask | undefined
 diff --git a/apps/markdown/src/renderer/export/printHtml.ts b/apps/markdown/src/renderer/export/printHtml.ts
-index 3fe20d0..b23a40f 100644
+index 3fe20d0..3dd5492 100644
 --- a/apps/markdown/src/renderer/export/printHtml.ts
 +++ b/apps/markdown/src/renderer/export/printHtml.ts
 @@ -1,5 +1,5 @@
@@ -7550,7 +7550,7 @@ index 3fe20d0..b23a40f 100644
  import { AI_MARK_CLASS } from '../editor/aiHighlight'
  
  /** `[[target|alias]]` as one whole literal; mirrors the editor's link regex */
-@@ -11,9 +11,15 @@ const WIKI_ALIAS_RE = /^\[\[[^[\]|\n]+\|([^[\]\n]+)\]\]$/
+@@ -11,21 +11,28 @@ const WIKI_ALIAS_RE = /^\[\[[^[\]|\n]+\|([^[\]\n]+)\]\]$/
   * margin win over the `margins` that printToPDF and print() are given, so a
   * margin of 0 here put the text on the paper's edge, where printers clip it.
   */
@@ -7559,6 +7559,7 @@ index 3fe20d0..b23a40f 100644
 +  marginIn: number,
 +  showPageNumbers: boolean,
 +  preservePageViewBreaks: boolean,
++  fontFamily: string,
 +): string {
 +  const bottomIn = showPageNumbers ? Math.max(marginIn, 0.45) : marginIn
 +  return `
@@ -7568,7 +7569,12 @@ index 3fe20d0..b23a40f 100644
    size: auto;
  }
  * { box-sizing: border-box; }
-@@ -25,7 +31,7 @@ body {
+ body {
+   margin: 0;
+-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
++  font-family: ${fontFamily};
+   color: #1f2328;
+   font-size: 12pt;
    line-height: 1.7;
    word-wrap: break-word;
  }
@@ -7577,7 +7583,7 @@ index 3fe20d0..b23a40f 100644
  h1 { font-size: 2em; padding-bottom: 0.25em; border-bottom: 1px solid #e4e7eb; }
  h2 { font-size: 1.5em; }
  h3 { font-size: 1.25em; }
-@@ -35,11 +41,31 @@ ul, ol { padding-left: 1.6em; margin: 0.6em 0; }
+@@ -35,11 +42,35 @@ ul, ol { padding-left: 1.6em; margin: 0.6em 0; }
  li > p { margin: 0.15em 0; }
  blockquote { margin: 0.8em 0; padding: 0.1em 1em; border-left: 3px solid #d0d5db; color: #57606a; }
  code { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 0.875em; background: rgba(129,139,152,0.14); border-radius: 4px; padding: 0.15em 0.35em; }
@@ -7587,6 +7593,10 @@ index 3fe20d0..b23a40f 100644
  hr { border: none; border-top: 2px solid #e4e7eb; margin: 1.6em 0; }
  a { color: #0a69da; }
  img { max-width: 100%; height: auto; }
++.md-pv-break-before {
++  break-before: page !important;
++  page-break-before: always !important;
++}
 +.md-page-break,
 +.md-pv-print-break,
 +div[data-type='pageBreak'],
@@ -7610,7 +7620,7 @@ index 3fe20d0..b23a40f 100644
  .md-diagram-preview { margin: 0.8em 0; text-align: center; break-inside: avoid; }
  .md-diagram-preview svg { max-width: 100%; height: auto; }
  .tableWrapper { margin: 0.8em 0; }
-@@ -57,20 +83,38 @@ sup.md-footnote-ref { color: #0a69da; font-size: 0.78em; }
+@@ -57,20 +88,71 @@ sup.md-footnote-ref { color: #0a69da; font-size: 0.78em; }
  .md-footnote-def-label { white-space: pre; }
  .md-footnote-def-body > p { margin: 0.15em 0; }
  .md-footnote-def + .md-footnote-def { margin-top: 0.2em; }
@@ -7636,6 +7646,39 @@ index 3fe20d0..b23a40f 100644
  }
  `
 +}
++
++const DEFAULT_PRINT_FONT_FAMILY =
++  "'Segoe UI', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', sans-serif"
++
++function splitPreAtBreakWidgets(pre: HTMLElement): void {
++  const code = pre.querySelector('code')
++  if (!code) return
++  const widgets = Array.from(code.querySelectorAll<HTMLElement>('.md-pv-break-widget'))
++  if (widgets.length === 0) return
++
++  // Split child nodes of <code> into chunks separated by each automatic break widget
++  const chunks: ChildNode[][] = [[]]
++  for (const child of Array.from(code.childNodes)) {
++    if (child instanceof HTMLElement && child.classList.contains('md-pv-break-widget')) {
++      chunks.push([])
++    } else {
++      chunks[chunks.length - 1]!.push(child)
++    }
++  }
++
++  const parent = pre.parentNode
++  if (!parent) return
++  const nonEmpty = chunks.filter((c) => c.length > 0)
++  nonEmpty.forEach((nodes, idx) => {
++    const nextPre = document.createElement('pre')
++    if (idx > 0) nextPre.classList.add('md-pv-break-before')
++    const nextCode = document.createElement('code')
++    for (const n of nodes) nextCode.appendChild(n)
++    nextPre.appendChild(nextCode)
++    parent.insertBefore(nextPre, pre)
++  })
++  pre.remove()
++}
  
  /**
   * Build a self-contained print HTML document from the live editor DOM.
@@ -7651,21 +7694,34 @@ index 3fe20d0..b23a40f 100644
    const clone = editorRoot.cloneNode(true) as HTMLElement
    clone.removeAttribute('contenteditable')
    for (const el of clone.querySelectorAll('[contenteditable]'))
-@@ -83,11 +127,32 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -83,11 +165,45 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
      if (mark.tagName === 'SPAN' && mark.attributes.length === 0)
        mark.replaceWith(...mark.childNodes)
    }
 -  // editor-only code block chrome (language picker + copy button) must not print
 +  // When Page View is active, convert visual automatic page-break widgets into
-+  // real CSS page breaks so exported PDFs and prints match Page View 1:1.
-+  // Manual pageBreak nodes already carry page-break-after, so skip their companion widget.
++  // valid HTML5 CSS page breaks so exported PDFs and prints match Page View 1:1.
++  // - Inside <pre><code>: split the <pre> cleanly at each widget and put break-before on the next <pre>.
++  // - Between blocks or <li> items: attach break-before directly to the next sibling element.
 +  const preservePageViewBreaks = Boolean(editorRoot.closest('.md-page-view'))
-+  for (const brk of clone.querySelectorAll<HTMLElement>('.md-pv-break-widget')) {
++  if (preservePageViewBreaks) {
++    for (const pre of Array.from(clone.querySelectorAll<HTMLElement>('pre'))) {
++      if (pre.querySelector('.md-pv-break-widget')) {
++        splitPreAtBreakWidgets(pre)
++      }
++    }
++  }
++  for (const brk of Array.from(clone.querySelectorAll<HTMLElement>('.md-pv-break-widget'))) {
 +    if (preservePageViewBreaks && brk.dataset.manual !== 'true') {
-+      const marker = document.createElement('div')
-+      marker.className = 'md-pv-print-break'
-+      marker.setAttribute('style', 'page-break-after: always; break-after: page;')
-+      brk.replaceWith(marker)
++      const next = brk.nextElementSibling as HTMLElement | null
++      if (next) {
++        next.classList.add('md-pv-break-before')
++        brk.remove()
++      } else {
++        const marker = document.createElement('div')
++        marker.className = 'md-pv-print-break'
++        brk.replaceWith(marker)
++      }
 +    } else {
 +      brk.remove()
 +    }
@@ -7686,17 +7742,21 @@ index 3fe20d0..b23a40f 100644
    // an aliased wiki link prints as its alias, from the literal rather than the
    // view's hidden spans: a link under the caret has none, as it shows its syntax
    for (const link of clone.querySelectorAll('a.wiki-link')) {
-@@ -107,6 +172,9 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -107,6 +223,13 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
    // <base> lets the inlined KaTeX CSS resolve its relative font URLs from the
    // print iframe (which otherwise has no document URL to resolve against)
    const escapedBase = document.baseURI.replace(/"/g, '&quot;')
 +  const marginIn = options?.marginIn ?? MARKDOWN_PRINT_OPTIONS.marginIn
 +  const showPageNumbers = options?.showPageNumbers !== false
-+  const printCss = buildPrintCss(marginIn, showPageNumbers, preservePageViewBreaks)
++  const userFont = document.documentElement.style.getPropertyValue('--md-editor-font').trim()
++  const fontFamily = userFont
++    ? `${userFont}, ${DEFAULT_PRINT_FONT_FAMILY}`
++    : DEFAULT_PRINT_FONT_FAMILY
++  const printCss = buildPrintCss(marginIn, showPageNumbers, preservePageViewBreaks, fontFamily)
    return [
      '<!doctype html>',
      '<html>',
-@@ -115,7 +183,7 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -115,7 +238,7 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
      `<base href="${escapedBase}">`,
      `<title>${escapedTitle}</title>`,
      `<style>${katexCss}</style>`,
@@ -7976,7 +8036,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..3113080 100644
+index 3226442..7362f60 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -8333,7 +8393,7 @@ index 3226442..3113080 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,948 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,956 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -9218,6 +9278,14 @@ index 3226442..3113080 100644
 +/* ---- Page View Print-Parity Typography (matches printHtml.ts 1:1) ---- */
 +
 +.doc-page.md-page-view .doc-editor {
++  font-family:
++    var(--md-editor-font, 'Segoe UI'),
++    'Segoe UI',
++    'Malgun Gothic',
++    -apple-system,
++    BlinkMacSystemFont,
++    'Apple SD Gothic Neo',
++    sans-serif;
 +  font-size: 12pt;
 +  line-height: 1.7;
 +  word-wrap: break-word;
@@ -9929,7 +9997,7 @@ index 0000000..742a671
 +})
 diff --git a/apps/markdown/tests/page-view-and-break.test.ts b/apps/markdown/tests/page-view-and-break.test.ts
 new file mode 100644
-index 0000000..9be57ce
+index 0000000..5f1ec31
 --- /dev/null
 +++ b/apps/markdown/tests/page-view-and-break.test.ts
 @@ -0,0 +1,143 @@
@@ -10072,8 +10140,8 @@ index 0000000..9be57ce
 +    const html = buildPrintHtml(root, 'Doc', MARKDOWN_PRINT_OPTIONS)
 +    const body = html.slice(html.indexOf('<body>'))
 +    expect(body).not.toContain('md-pv-break-widget')
-+    // Automatic break converted to real print break; manual companion widget removed (no double break)
-+    expect(body.match(/class="md-pv-print-break"/g)?.length).toBe(1)
++    // Automatic break attaches md-pv-break-before to the next sibling; manual companion widget removed
++    expect(body.match(/class="md-pv-break-before"/g)?.length).toBe(1)
 +  })
 +})
 diff --git a/apps/markdown/tests/print-layout-main.test.ts b/apps/markdown/tests/print-layout-main.test.ts
