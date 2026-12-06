@@ -1,0 +1,8 @@
+release/
+dist/
+.build/
+upstream/
+node_modules/
+tools/
+*.exe
+*.blockmap
