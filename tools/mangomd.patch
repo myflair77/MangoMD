@@ -899,7 +899,7 @@ index 9e79b3e..99ae795 100644
  // open documents dragged from the OS onto this tab as a new shell tab
  installDropOpenBridge()
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..c245f43 100644
+index a202798..d3e1428 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -55,7 +55,7 @@ import { readSourceText, writeSourceText, type SourceTextFormat } from '../share
@@ -911,7 +911,11 @@ index a202798..c245f43 100644
  import { collectOutline, type OutlineItem } from './editor/outline'
  import { buildSlashItems } from './editor/slashCommand'
  import type { SlashController, SlashMenuState } from './editor/slashCommand'
-@@ -72,14 +72,19 @@ import { OutlinePane } from './components/OutlinePane'
+@@ -68,18 +68,22 @@ import type { MarkdownTheme } from '../shared/markdown-theme'
+ import { applyEditorFont, rememberEditorFont, storedEditorFont } from './editor-font'
+ import { ImageHostDialog } from './components/ImageHostDialog'
+ import { RedactMenu } from './components/RedactMenu'
+-import { OutlinePane } from './components/OutlinePane'
  import { SourcePane } from './components/SourcePane'
  import { SlashMenu, type SlashMenuHandle } from './components/SlashMenu'
  import { WikiSuggestMenu, type WikiSuggestMenuHandle } from './components/WikiSuggestMenu'
@@ -928,13 +932,13 @@ index a202798..c245f43 100644
 -import { FrontmatterPanel } from './components/FrontmatterPanel'
 +import { EditorContextMenu } from './components/EditorContextMenu'
 +import { CommandPalette } from './components/CommandPalette'
-+import { FileExplorerPane } from './components/FileExplorerPane'
++import { LeftSidebarPane, type LeftSidebarTab } from './components/LeftSidebarPane'
 +import { QuickOpenModal } from './components/QuickOpenModal'
 +import { VersionHistoryModal } from './components/VersionHistoryModal'
  import { AiAskPopover } from './components/AiAskPopover'
  import { useAiVisible } from './ai-visibility'
  import { AiPanel, type AiPreset, type MarkdownAiDeps } from './ai/AiPanel'
-@@ -95,7 +100,29 @@ import type { DiagramLanguage } from './editor/diagrams'
+@@ -95,7 +99,29 @@ import type { DiagramLanguage } from './editor/diagrams'
  import type { ExportFormat, SaveMode } from '../shared/ipc'
  import { uiOp } from './editor/ops'
  import { hasRedactionIn } from './editor/Redaction'
@@ -964,7 +968,7 @@ index a202798..c245f43 100644
  
  type LoadStatus = 'loading' | 'ready' | 'error'
  type SaveState = 'idle' | 'saving' | 'saved' | 'failed'
-@@ -207,8 +234,45 @@ export default function App() {
+@@ -207,8 +233,45 @@ export default function App() {
    } | null>(null)
    const [slashState, setSlashState] = useState<SlashMenuState | null>(null)
    const [wikiSuggestState, setWikiSuggestState] = useState<WikiSuggestState | null>(null)
@@ -1011,14 +1015,54 @@ index a202798..c245f43 100644
    // Persisted so a closed AI panel stays closed on next launch (docs/slides parity)
    const [aiOpen, setAiOpen] = useState(() => aiPanelInitiallyOpen('mdapp.showAi'))
    // In a split, a secondary pane's panel is forced to the rail; the focus pane keeps its own state
-@@ -227,17 +291,105 @@ export default function App() {
+@@ -227,17 +290,126 @@ export default function App() {
    const [autoSave, setAutoSave] = useAutoSavePref('mdapp.autoSave', window.markdownApi)
    const [showFind, setShowFind] = useState(false)
    const [findFocus, setFindFocus] = useState<FindFocusRequest>({ field: 'find', nonce: 0 })
+-  const [outlineOpen, setOutlineOpen] = useState(
+-    () => localStorage.getItem('mdapp.showOutline') === '1',
 +  const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false)
-+  const [explorerOpen, setExplorerOpen] = useState(
-+    () => localStorage.getItem('mdapp.showExplorer') === '1',
-+  )
++  const [leftPanelOpen, setLeftPanelOpen] = useState(
++    () =>
++      localStorage.getItem('mdapp.showExplorer') === '1' ||
++      localStorage.getItem('mdapp.showOutline') === '1',
+   )
+-  const [outlineWidth, setOutlineWidth] = useState(
+-    () => Number(localStorage.getItem('mdapp.outlineWidth')) || undefined,
++  const [leftPanelTab, setLeftPanelTab] = useState<LeftSidebarTab>(() => {
++    const saved = localStorage.getItem('mdapp.leftPanelTab')
++    if (saved === 'explorer' || saved === 'outline') return saved
++    return localStorage.getItem('mdapp.showOutline') === '1' &&
++      localStorage.getItem('mdapp.showExplorer') !== '1'
++      ? 'outline'
++      : 'explorer'
++  })
++  const selectLeftTab = useCallback((tab: LeftSidebarTab) => {
++    setLeftPanelTab(tab)
++    localStorage.setItem('mdapp.leftPanelTab', tab)
++    setLeftPanelOpen(true)
++    localStorage.setItem('mdapp.showExplorer', tab === 'explorer' ? '1' : '0')
++    localStorage.setItem('mdapp.showOutline', tab === 'outline' ? '1' : '0')
++  }, [])
++  const closeLeftPanel = useCallback(() => {
++    setLeftPanelOpen(false)
++    localStorage.setItem('mdapp.showExplorer', '0')
++    localStorage.setItem('mdapp.showOutline', '0')
++  }, [])
++  const toggleLeftPanel = useCallback(() => {
++    if (leftPanelOpen) closeLeftPanel()
++    else selectLeftTab(leftPanelTab)
++  }, [leftPanelOpen, leftPanelTab, closeLeftPanel, selectLeftTab])
++  const toggleLeftTab = useCallback(
++    (tab: LeftSidebarTab) => {
++      if (leftPanelOpen && leftPanelTab === tab) closeLeftPanel()
++      else selectLeftTab(tab)
++    },
++    [leftPanelOpen, leftPanelTab, closeLeftPanel, selectLeftTab],
+   )
+-  const [backlinksOpen, setBacklinksOpen] = useState(false)
+-  const [tagsOpen, setTagsOpen] = useState(false)
++  const toggleExplorer = useCallback(() => toggleLeftTab('explorer'), [toggleLeftTab])
 +  const [quickOpenOpen, setQuickOpenOpen] = useState(false)
 +  const [historyOpen, setHistoryOpen] = useState(false)
 +  const [focusMode, setFocusMode] = useState(
@@ -1028,13 +1072,6 @@ index a202798..c245f43 100644
 +    () => localStorage.getItem('mdapp.typewriterMode') === '1',
 +  )
 +  const [formatSnap, setFormatSnap] = useState<FormatSnapshot | null>(null)
-+  const toggleExplorer = useCallback(() => {
-+    setExplorerOpen((prev) => {
-+      const next = !prev
-+      localStorage.setItem('mdapp.showExplorer', next ? '1' : '0')
-+      return next
-+    })
-+  }, [])
 +  const toggleFocusMode = useCallback(() => {
 +    setFocusMode((prev) => {
 +      const next = !prev
@@ -1062,14 +1099,6 @@ index a202798..c245f43 100644
 +      showToast('복사한 서식을 적용했습니다.')
 +    }
 +  }, [formatSnap, sourceMode])
-   const [outlineOpen, setOutlineOpen] = useState(
-     () => localStorage.getItem('mdapp.showOutline') === '1',
-   )
-   const [outlineWidth, setOutlineWidth] = useState(
-     () => Number(localStorage.getItem('mdapp.outlineWidth')) || undefined,
-   )
--  const [backlinksOpen, setBacklinksOpen] = useState(false)
--  const [tagsOpen, setTagsOpen] = useState(false)
    const [graphOpen, setGraphOpen] = useState(false)
 +  const [pageViewPrefs, setPageViewPrefs] = useState<PageViewPrefs>(() => loadPageViewPrefs())
 +  const pageViewPrefsRef = useRef(pageViewPrefs)
@@ -1119,7 +1148,7 @@ index a202798..c245f43 100644
    const sourceViewOpenRef = useRef(false)
    const pendingSourceRef = useRef<string | null>(null)
    const sourceApplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-@@ -332,6 +484,20 @@ export default function App() {
+@@ -332,6 +504,20 @@ export default function App() {
      })()
    }, [])
  
@@ -1140,7 +1169,7 @@ index a202798..c245f43 100644
    /**
     * Land on the heading a wiki link pointed at. The fragment waited in main
     * for this path — the shell activates an open tab without waking anything —
-@@ -396,7 +562,10 @@ export default function App() {
+@@ -396,7 +582,10 @@ export default function App() {
      return buildExtensions({
        slashController: controller,
        slashItems: () =>
@@ -1152,7 +1181,7 @@ index a202798..c245f43 100644
        wikiSuggestController,
        wikiLink: {
          getDocumentPath: () => filePathRef.current ?? '',
-@@ -423,8 +592,28 @@ export default function App() {
+@@ -423,8 +612,28 @@ export default function App() {
          onCopied: (link) => showToast(translate('blockLinkCopied', { link })),
          onNothing: () => showToast(translate('blockLinkNone'), 'error'),
        },
@@ -1182,9 +1211,16 @@ index a202798..c245f43 100644
  
    // status-bar text statistics: Word's CJK counting rule (asian chars count
    // one by one, non-asian words by whitespace) shared with the docs status bar
-@@ -464,13 +653,54 @@ export default function App() {
-     localStorage.setItem('mdapp.showOutline', outlineOpen ? '1' : '0')
-   }, [outlineOpen])
+@@ -457,20 +666,55 @@ export default function App() {
+     })
+   }, [editor, spellcheck])
+ 
+-  useEffect(() => {
+-    if (outlineWidth) localStorage.setItem('mdapp.outlineWidth', String(outlineWidth))
+-  }, [outlineWidth])
+-  useEffect(() => {
+-    localStorage.setItem('mdapp.showOutline', outlineOpen ? '1' : '0')
+-  }, [outlineOpen])
    const tiptapTarget = useMemo(() => (editor ? tiptapFindTarget(editor) : null), [editor])
 -  // source mode searches the buffer the user is actually looking at
 -  const findTarget = sourceMode ? (sourceRef.current?.findTarget() ?? null) : tiptapTarget
@@ -1239,7 +1275,7 @@ index a202798..c245f43 100644
    /**
     * Read `path` and put it on the surface its extension calls for. Shared by
     * the initial load and by a rename that crossed surfaces, so a file cannot
-@@ -495,7 +725,6 @@ export default function App() {
+@@ -495,7 +739,6 @@ export default function App() {
          setDocStats(statsOf(text))
          setFilePath(path)
          setFmText('')
@@ -1247,7 +1283,7 @@ index a202798..c245f43 100644
          setOutlineItems([])
          return
        }
-@@ -523,7 +752,6 @@ export default function App() {
+@@ -523,7 +766,6 @@ export default function App() {
        setFilePath(path)
        const inner = frontmatterInner(envelope.frontmatter)
        setFmText(inner)
@@ -1255,7 +1291,7 @@ index a202798..c245f43 100644
      },
      [editor, roundTripEnabled],
    )
-@@ -664,15 +892,11 @@ export default function App() {
+@@ -664,15 +906,11 @@ export default function App() {
      pendingSourceRef.current = null
      const current = editorRef.current
      if (!current || statusRef.current !== 'ready') return
@@ -1271,7 +1307,7 @@ index a202798..c245f43 100644
    }, [])
  
    const closeSource = useCallback(() => {
-@@ -745,15 +969,18 @@ export default function App() {
+@@ -745,15 +983,18 @@ export default function App() {
    // re-parse is debounced; the pane itself updates immediately.
    const onSourceChange = useCallback(
      (text: string) => {
@@ -1290,7 +1326,7 @@ index a202798..c245f43 100644
  
    const onSourceFocusChange = useCallback(() => {
      flushSource()
-@@ -827,9 +1054,14 @@ export default function App() {
+@@ -827,9 +1068,14 @@ export default function App() {
          const imageSources = imageSourcesFromEditor(current)
          // Save As can write the rendered document as a PDF instead; the HTML
          // comes from what is on screen (pending edits included)
@@ -1306,7 +1342,7 @@ index a202798..c245f43 100644
              : undefined
          const result = await window.markdownApi.save({
            text,
-@@ -837,7 +1069,7 @@ export default function App() {
+@@ -837,7 +1083,7 @@ export default function App() {
            mode,
            suggestedName,
            auto,
@@ -1315,7 +1351,7 @@ index a202798..c245f43 100644
          })
          if (result.ok && 'path' in result) {
            // A PDF target is an export of this document: its path, unsaved edits
-@@ -851,6 +1083,10 @@ export default function App() {
+@@ -851,6 +1097,10 @@ export default function App() {
            // keeps its path and unsaved edits like the PDF answer above
            if (result.exportAs) {
              setSaveState('idle')
@@ -1326,7 +1362,7 @@ index a202798..c245f43 100644
              void runExportRef.current(result.exportAs, undefined, result.path)
              return true
            }
-@@ -950,11 +1186,13 @@ export default function App() {
+@@ -950,11 +1200,13 @@ export default function App() {
                ),
              ].map((image) => image.decode().catch(() => {})),
            )
@@ -1341,7 +1377,7 @@ index a202798..c245f43 100644
            )
            if (!result.ok) throw new Error(result.error)
            if ('canceled' in result) {
-@@ -978,10 +1216,12 @@ export default function App() {
+@@ -978,10 +1230,12 @@ export default function App() {
        }
        try {
          if (format === 'pdf') {
@@ -1355,7 +1391,7 @@ index a202798..c245f43 100644
              ...(outPath ? { outPath } : {}),
            })
            if (!result.ok) console.error('[markdown] pdf export failed:', result.error)
-@@ -1099,9 +1339,10 @@ export default function App() {
+@@ -1099,9 +1353,10 @@ export default function App() {
      } else {
        selectionRoot = selectionPrintRoot(current.view)
      }
@@ -1368,7 +1404,7 @@ index a202798..c245f43 100644
        title,
      }
    }, [sourceMode])
-@@ -1126,7 +1367,7 @@ export default function App() {
+@@ -1126,7 +1381,7 @@ export default function App() {
          editor: {
            html: snap.html,
            pages: null,
@@ -1377,7 +1413,7 @@ index a202798..c245f43 100644
            name: snap.title,
          },
          job: { deviceName: '', copies: 1, collate: true, duplex: 'simplex' },
-@@ -1148,7 +1389,7 @@ export default function App() {
+@@ -1148,7 +1403,7 @@ export default function App() {
      try {
        const res = await window.markdownApi.renderPrintPreview({
          html: snap.html,
@@ -1386,7 +1422,7 @@ index a202798..c245f43 100644
        })
        if (!res.ok) return null
        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-@@ -1176,6 +1417,106 @@ export default function App() {
+@@ -1176,6 +1431,106 @@ export default function App() {
      setFindFocus((f) => ({ field: replace ? 'replace' : 'find', nonce: f.nonce + 1 }))
    }, [])
  
@@ -1493,7 +1529,16 @@ index a202798..c245f43 100644
    useEffect(() => {
      const offSave = window.markdownApi.onSaveRequest((mode) => {
        void (async () => {
-@@ -1428,7 +1769,6 @@ export default function App() {
+@@ -1276,7 +1631,7 @@ export default function App() {
+       } else if (key === 'o' && event.shiftKey) {
+         // VS Code's document-symbol shortcut: the heading outline
+         event.preventDefault()
+-        if (!sourceMode) setOutlineOpen((open) => !open)
++        if (!sourceMode) toggleLeftTab('outline')
+       } else if (key === '=' || key === '+') {
+         event.preventDefault()
+         zoomIn()
+@@ -1428,7 +1783,6 @@ export default function App() {
      getFrontmatter: () => frontmatterInner(envelopeRef.current.frontmatter),
      setFrontmatter: (inner) => {
        onFrontmatterChange(inner)
@@ -1501,7 +1546,7 @@ index a202798..c245f43 100644
      },
      // snapshots carry body + the raw frontmatter block (structured, no
      // file-text round-trip) so a rollback also reverts set_frontmatter and
-@@ -1443,7 +1783,6 @@ export default function App() {
+@@ -1443,7 +1797,6 @@ export default function App() {
        envelopeRef.current.frontmatter = snapshot.frontmatter
        const inner = frontmatterInner(snapshot.frontmatter)
        setFmText(inner)
@@ -1509,7 +1554,7 @@ index a202798..c245f43 100644
        current.commands.setContent(snapshot.body, { contentType: 'markdown' })
        sourceMapRef.current = buildSourceMap(current, current.state.doc, snapshot.body)
        markDirty()
-@@ -1531,6 +1870,7 @@ export default function App() {
+@@ -1531,6 +1884,7 @@ export default function App() {
          onSave={() => void doSave('save')}
          onSaveAs={() => void doSave('saveAs')}
          onFind={() => openFind(false)}
@@ -1517,7 +1562,7 @@ index a202798..c245f43 100644
          autoSave={autoSave}
          onToggleAutoSave={setAutoSave}
          imageEnabled={Boolean(filePath)}
-@@ -1539,18 +1879,42 @@ export default function App() {
+@@ -1539,18 +1893,42 @@ export default function App() {
          editorFont={editorFont}
          onEditorFont={pickEditorFont}
          onInsertImage={insertImage}
@@ -1530,6 +1575,13 @@ index a202798..c245f43 100644
 +        onToggleFrontmatter={() => setDocFmOpen((v) => !v)}
          sourceViewOpen={sourceViewOpen}
 -        onToggleSource={toggleSource}
+-        outlineOpen={outlineOpen}
+-        onToggleOutline={() => setOutlineOpen((v) => !v)}
+-        backlinksOpen={backlinksOpen}
+-        tagsOpen={tagsOpen}
+-        onToggleBacklinks={() => setBacklinksOpen((v) => !v)}
+-        onToggleTags={() => setTagsOpen((v) => !v)}
+-        onOpenGraph={() => setGraphOpen(true)}
 +        onToggleSource={() => {
 +          setSplitViewOpen(false)
 +          toggleSource()
@@ -1540,7 +1592,7 @@ index a202798..c245f43 100644
 +        onToggleFormatMarks={toggleFormatMarks}
 +        ribbonDensity={ribbonDensity}
 +        onToggleRibbonDensity={toggleRibbonDensity}
-+        explorerOpen={explorerOpen}
++        explorerOpen={leftPanelOpen && leftPanelTab === 'explorer'}
 +        onToggleExplorer={toggleExplorer}
 +        onQuickOpen={() => setQuickOpenOpen(true)}
 +        onOpenVersionHistory={() => setHistoryOpen(true)}
@@ -1550,13 +1602,8 @@ index a202798..c245f43 100644
 +        onToggleTypewriterMode={toggleTypewriterMode}
 +        formatPainterArmed={formatSnap !== null}
 +        onFormatPainter={handleFormatPainter}
-         outlineOpen={outlineOpen}
-         onToggleOutline={() => setOutlineOpen((v) => !v)}
--        backlinksOpen={backlinksOpen}
--        tagsOpen={tagsOpen}
--        onToggleBacklinks={() => setBacklinksOpen((v) => !v)}
--        onToggleTags={() => setTagsOpen((v) => !v)}
--        onOpenGraph={() => setGraphOpen(true)}
++        outlineOpen={leftPanelOpen && leftPanelTab === 'outline'}
++        onToggleOutline={() => toggleLeftTab('outline')}
 +        backlinksOpen={rightPanelOpen && rightPanelTab === 'backlinks'}
 +        tagsOpen={docTagsOpen}
 +        graphOpen={rightPanelOpen && rightPanelTab === 'graph'}
@@ -1568,7 +1615,7 @@ index a202798..c245f43 100644
          onCopyBlockLink={() => editor?.commands.copyBlockLink()}
          spellcheck={spellcheck}
          onToggleSpellcheck={() => setSpellcheck((v) => !v)}
-@@ -1573,6 +1937,11 @@ export default function App() {
+@@ -1573,6 +1951,11 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -1580,38 +1627,51 @@ index a202798..c245f43 100644
        />
        {status === 'loading' && <div className="center-note">{t('loading')}</div>}
        <div className="app-main" style={status === 'ready' ? undefined : { display: 'none' }}>
-@@ -1611,6 +1980,14 @@ export default function App() {
+@@ -1611,23 +1994,29 @@ export default function App() {
              )}
            </div>
          )}
-+        {explorerOpen && !sourceMode && (
-+          <FileExplorerPane
-+            currentPath={filePath}
-+            onOpen={(path) => void window.markdownApi.openSourcePath(path)}
-+            onClose={toggleExplorer}
-+            onQuickOpen={() => setQuickOpenOpen(true)}
-+          />
-+        )}
-         {outlineOpen && !sourceMode && (
-           <OutlinePane
-             items={outlineItems}
-@@ -1619,15 +1996,6 @@ export default function App() {
-             onResize={setOutlineWidth}
-           />
+-        {outlineOpen && !sourceMode && (
+-          <OutlinePane
+-            items={outlineItems}
+-            onJump={jumpToOutline}
+-            width={outlineWidth}
+-            onResize={setOutlineWidth}
+-          />
++        {!leftPanelOpen && !sourceMode && !presenting && (
++          <button
++            type="button"
++            className="md-edge-toggle md-edge-toggle-left"
++            title="좌측 사이드패널 열기 (탐색기 · 개요, Ctrl+\)"
++            aria-label="좌측 사이드패널 열기"
++            onClick={toggleLeftPanel}
++          >
++            <span aria-hidden="true">▸</span>
++          </button>
          )}
 -        {backlinksOpen && !sourceMode && (
 -          <BacklinksPane
 -            path={filePath}
 -            onOpen={(path) => void window.markdownApi.openSourcePath(path)}
--          />
--        )}
++        {leftPanelOpen && !sourceMode && (
++          <LeftSidebarPane
++            activeTab={leftPanelTab}
++            onSelectTab={selectLeftTab}
++            onClose={closeLeftPanel}
++            currentPath={filePath}
++            onOpenNote={(path) => void window.markdownApi.openSourcePath(path)}
++            onQuickOpen={() => setQuickOpenOpen(true)}
++            outlineItems={outlineItems}
++            onJumpOutline={jumpToOutline}
+           />
+         )}
 -        {tagsOpen && !sourceMode && (
 -          <TagsPane onOpen={(path) => void window.markdownApi.openSourcePath(path)} />
 -        )}
          <div className="app-content">
            {showFind && findTarget && (
              <FindPanel
-@@ -1658,24 +2026,125 @@ export default function App() {
+@@ -1658,24 +2047,125 @@ export default function App() {
                />
              </div>
            ) : (
@@ -1743,7 +1803,7 @@ index a202798..c245f43 100644
            )}
            <footer className="status-bar">
              <div className="status-left">
-@@ -1696,6 +2165,16 @@ export default function App() {
+@@ -1696,6 +2186,16 @@ export default function App() {
                    {t('statusChars', {
                      n: docStats.chars,
                    })}
@@ -1760,10 +1820,21 @@ index a202798..c245f43 100644
                  </span>
                )}
              </div>
-@@ -1735,6 +2214,19 @@ export default function App() {
+@@ -1735,6 +2235,30 @@ export default function App() {
              </div>
            </footer>
          </div>
++        {!rightPanelOpen && !sourceMode && !presenting && (
++          <button
++            type="button"
++            className="md-edge-toggle md-edge-toggle-right"
++            title="우측 사이드패널 열기 (속성 · 태그 · 링크 · 그래프)"
++            aria-label="우측 사이드패널 열기"
++            onClick={toggleRightPanel}
++          >
++            <span aria-hidden="true">◂</span>
++          </button>
++        )}
 +        {rightPanelOpen && !sourceMode && (
 +          <RightInspectorPane
 +            activeTab={rightPanelTab}
@@ -1780,7 +1851,7 @@ index a202798..c245f43 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1781,6 +2273,75 @@ export default function App() {
+@@ -1781,6 +2305,75 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -1840,7 +1911,7 @@ index a202798..c245f43 100644
 +          onQuickOpen: () => setQuickOpenOpen(true),
 +          onOpenVersionHistory: () => setHistoryOpen(true),
 +          onFormatPainter: handleFormatPainter,
-+          onToggleOutline: () => setOutlineOpen((v) => !v),
++          onToggleOutline: () => toggleLeftTab('outline'),
 +          onToggleFrontmatter: () => setDocFmOpen((v) => !v),
 +          onToggleBacklinks: () => toggleRightTab('backlinks'),
 +          onToggleTags: () => setDocTagsOpen((v) => !v),
@@ -1856,7 +1927,7 @@ index a202798..c245f43 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2359,7 @@ export default function App() {
+@@ -1798,6 +2391,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -3503,10 +3574,10 @@ index 0000000..5f949f8
 +}
 diff --git a/apps/markdown/src/renderer/components/FileExplorerPane.tsx b/apps/markdown/src/renderer/components/FileExplorerPane.tsx
 new file mode 100644
-index 0000000..24727fd
+index 0000000..c05e5ce
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/FileExplorerPane.tsx
-@@ -0,0 +1,314 @@
+@@ -0,0 +1,319 @@
 +import { useCallback, useEffect, useMemo, useState } from 'react'
 +import type { WikiNoteEntry } from '../../shared/ipc'
 +
@@ -3601,13 +3672,14 @@ index 0000000..24727fd
 +  onOpen: (path: string) => void
 +  onClose: () => void
 +  onQuickOpen?: () => void
++  embedded?: boolean
 +}
 +
 +/**
 + * Collapsible & resizable left-hand Obsidian-style folder tree explorer
 + * listing Markdown notes and optional attachments in the current folder/vault.
 + */
-+export function FileExplorerPane({ currentPath, onOpen, onClose, onQuickOpen }: Props) {
++export function FileExplorerPane({ currentPath, onOpen, onClose, onQuickOpen, embedded = false }: Props) {
 +  const [entries, setEntries] = useState<WikiNoteEntry[]>([])
 +  const [loading, setLoading] = useState(true)
 +  const [query, setQuery] = useState('')
@@ -3741,43 +3813,47 @@ index 0000000..24727fd
 +
 +  return (
 +    <aside
-+      className={`md-explorer-pane${resizing ? ' is-resizing' : ''}`}
-+      style={{ width: `${width}px` }}
++      className={`md-explorer-pane${resizing ? ' is-resizing' : ''}${embedded ? ' is-embedded' : ''}`}
++      style={embedded ? undefined : { width: `${width}px` }}
 +      aria-label="로컬 폴더 탐색기"
 +    >
-+      <div
-+        className="md-explorer-resizer"
-+        role="separator"
-+        aria-orientation="vertical"
-+        aria-label="파일 탐색기 너비 조절"
-+        title="드래그하여 너비 조절 (더블클릭: 기본 크기)"
-+        onPointerDown={onResizeStart}
-+        onDoubleClick={() => {
-+          setWidth(DEFAULT_WIDTH)
-+          localStorage.setItem('mdapp.explorerWidth', String(DEFAULT_WIDTH))
-+        }}
-+      />
-+      <div className="md-explorer-head">
-+        <span className="md-explorer-title">파일 탐색기</span>
-+        <div className="md-explorer-actions">
-+          <button
-+            type="button"
-+            className="md-explorer-icon-btn"
-+            title="목록 새로고침"
-+            onClick={refresh}
-+          >
-+            ↻
-+          </button>
-+          <button
-+            type="button"
-+            className="md-explorer-icon-btn"
-+            title="탐색기 접기 (Ctrl+\)"
-+            onClick={onClose}
-+          >
-+            ✕
-+          </button>
++      {!embedded && (
++        <div
++          className="md-explorer-resizer"
++          role="separator"
++          aria-orientation="vertical"
++          aria-label="파일 탐색기 너비 조절"
++          title="드래그하여 너비 조절 (더블클릭: 기본 크기)"
++          onPointerDown={onResizeStart}
++          onDoubleClick={() => {
++            setWidth(DEFAULT_WIDTH)
++            localStorage.setItem('mdapp.explorerWidth', String(DEFAULT_WIDTH))
++          }}
++        />
++      )}
++      {!embedded && (
++        <div className="md-explorer-head">
++          <span className="md-explorer-title">파일 탐색기</span>
++          <div className="md-explorer-actions">
++            <button
++              type="button"
++              className="md-explorer-icon-btn"
++              title="목록 새로고침"
++              onClick={refresh}
++            >
++              ↻
++            </button>
++            <button
++              type="button"
++              className="md-explorer-icon-btn"
++              title="탐색기 접기 (Ctrl+\)"
++              onClick={onClose}
++            >
++              ✕
++            </button>
++          </div>
 +        </div>
-+      </div>
++      )}
 +
 +      <div className="md-explorer-search">
 +        <input
@@ -3818,6 +3894,149 @@ index 0000000..24727fd
 +          </button>
 +        </div>
 +      )}
++    </aside>
++  )
++}
+diff --git a/apps/markdown/src/renderer/components/LeftSidebarPane.tsx b/apps/markdown/src/renderer/components/LeftSidebarPane.tsx
+new file mode 100644
+index 0000000..45adfa0
+--- /dev/null
++++ b/apps/markdown/src/renderer/components/LeftSidebarPane.tsx
+@@ -0,0 +1,137 @@
++import { useState } from 'react'
++import type { OutlineItem } from '../editor/outline'
++import { FileExplorerPane } from './FileExplorerPane'
++import { OutlinePane } from './OutlinePane'
++
++export type LeftSidebarTab = 'explorer' | 'outline'
++
++const DEFAULT_WIDTH = 256
++const MIN_WIDTH = 180
++const MAX_WIDTH = 480
++
++interface Props {
++  activeTab: LeftSidebarTab
++  onSelectTab: (tab: LeftSidebarTab) => void
++  onClose: () => void
++  currentPath: string | null
++  onOpenNote: (path: string) => void
++  onQuickOpen: () => void
++  outlineItems: OutlineItem[]
++  onJumpOutline: (pos: number) => void
++}
++
++const TABS: ReadonlyArray<{ id: LeftSidebarTab; label: string }> = [
++  { id: 'explorer', label: '탐색기' },
++  { id: 'outline', label: '개요' },
++]
++
++/**
++ * Obsidian-style collapsible, resizable, and tabbed Left Sidebar Panel.
++ * Currently hosts File Explorer and Document Outline, designed to easily
++ * accept additional tabs (e.g. Search, Bookmarks) in future releases.
++ */
++export function LeftSidebarPane({
++  activeTab,
++  onSelectTab,
++  onClose,
++  currentPath,
++  onOpenNote,
++  onQuickOpen,
++  outlineItems,
++  onJumpOutline,
++}: Props) {
++  const [width, setWidth] = useState<number>(() => {
++    const saved = Number(localStorage.getItem('mdapp.leftPanelWidth'))
++    return Number.isFinite(saved) && saved >= MIN_WIDTH && saved <= MAX_WIDTH
++      ? saved
++      : DEFAULT_WIDTH
++  })
++  const [resizing, setResizing] = useState(false)
++
++  const onResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
++    if (e.button !== 0) return
++    e.preventDefault()
++    const startX = e.clientX
++    const startWidth = width
++    let latest = startWidth
++    setResizing(true)
++    document.body.classList.add('md-is-resizing-h')
++
++    const onMove = (ev: PointerEvent) => {
++      ev.preventDefault()
++      latest = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.round(startWidth + (ev.clientX - startX))))
++      setWidth(latest)
++    }
++    const onUp = () => {
++      window.removeEventListener('pointermove', onMove, true)
++      window.removeEventListener('pointerup', onUp, true)
++      window.removeEventListener('pointercancel', onUp, true)
++      document.body.classList.remove('md-is-resizing-h')
++      setResizing(false)
++      localStorage.setItem('mdapp.leftPanelWidth', String(latest))
++    }
++    window.addEventListener('pointermove', onMove, true)
++    window.addEventListener('pointerup', onUp, true)
++    window.addEventListener('pointercancel', onUp, true)
++  }
++
++  return (
++    <aside
++      className={`md-left-sidebar${resizing ? ' is-resizing' : ''}`}
++      style={{ width: `${width}px` }}
++      aria-label="좌측 사이드패널"
++    >
++      <div
++        className="md-ls-resizer"
++        role="separator"
++        aria-orientation="vertical"
++        aria-label="좌측 패널 너비 조절"
++        title="드래그하여 너비 조절 (더블클릭: 기본 크기)"
++        onPointerDown={onResizeStart}
++        onDoubleClick={() => {
++          setWidth(DEFAULT_WIDTH)
++          localStorage.setItem('mdapp.leftPanelWidth', String(DEFAULT_WIDTH))
++        }}
++      />
++
++      <div className="md-ri-tabs" role="tablist">
++        {TABS.map((tab) => (
++          <button
++            key={tab.id}
++            type="button"
++            role="tab"
++            aria-selected={activeTab === tab.id}
++            className={`md-ri-tab${activeTab === tab.id ? ' active' : ''}`}
++            onClick={() => onSelectTab(tab.id)}
++          >
++            {tab.label}
++          </button>
++        ))}
++        <button
++          type="button"
++          className="md-ri-close"
++          title="좌측 패널 닫기 (Ctrl+\)"
++          aria-label="좌측 패널 닫기"
++          onClick={onClose}
++        >
++          ✕
++        </button>
++      </div>
++
++      <div className="md-ls-body">
++        {activeTab === 'explorer' && (
++          <FileExplorerPane
++            currentPath={currentPath}
++            onOpen={onOpenNote}
++            onClose={onClose}
++            onQuickOpen={onQuickOpen}
++            embedded
++          />
++        )}
++        {activeTab === 'outline' && (
++          <OutlinePane items={outlineItems} onJump={onJumpOutline} onResize={() => {}} />
++        )}
++      </div>
 +    </aside>
 +  )
 +}
@@ -4344,7 +4563,7 @@ index 0000000..f5f8a70
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..b7a387f 100644
+index 6a83202..bbc21ef 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -5378,7 +5597,7 @@ index 6a83202..b7a387f 100644
          </button>
          <QuickPrintButton
            lang={lang}
-@@ -725,246 +1538,1234 @@ export function Ribbon({
+@@ -725,246 +1538,1218 @@ export function Ribbon({
              onChange={(e) => onToggleAutoSave(e.target.checked)}
            />
          </label>
@@ -5400,22 +5619,6 @@ index 6a83202..b7a387f 100644
 +        )}
 +        <DocumentMenu menu="settings" />
 +        <DocumentMenu menu="help" />
-+        {!sourceMode && onToggleRightPanel && (
-+          <button
-+            type="button"
-+            className={`qa-btn${rightPanelOpen ? ' active' : ''}`}
-+            data-tip="우측 사이드패널 열기/닫기 (속성 · 태그 · 링크 · 그래프)"
-+            aria-label="우측 사이드패널 열기/닫기"
-+            aria-pressed={rightPanelOpen}
-+            onMouseDown={(e) => e.preventDefault()}
-+            onClick={onToggleRightPanel}
-+          >
-+            <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
-+              <rect x="3" y="4" width="18" height="16" rx="2" />
-+              <line x1="15" y1="4" x2="15" y2="20" />
-+            </svg>
-+          </button>
-+        )}
          <RibbonExpandButton state={collapse} label={t('ribbonExpand')} />
        </div>
  
@@ -16260,7 +16463,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..d5e8aea 100644
+index 3226442..936283b 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -16617,7 +16820,7 @@ index 3226442..d5e8aea 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,3054 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,3156 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -19671,6 +19874,108 @@ index 3226442..d5e8aea 100644
 +  border-radius: 4px;
 +  background: var(--surface);
 +  color: var(--text-muted);
++}
++
++/* ---- Collapsed Left / Right Sidebar Edge Open Buttons ---- */
++
++.app-main {
++  position: relative;
++}
++
++.md-edge-toggle {
++  position: absolute;
++  top: 50%;
++  transform: translateY(-50%);
++  z-index: 6;
++  width: 18px;
++  height: 58px;
++  padding: 0;
++  border: 1px solid var(--border);
++  background: var(--surface);
++  color: var(--text-muted);
++  font-size: 11px;
++  cursor: pointer;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  opacity: 0.72;
++  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.06);
++  transition: width 0.14s ease, opacity 0.14s ease, color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
++}
++
++.md-edge-toggle-left {
++  left: 0;
++  border-left: none;
++  border-radius: 0 8px 8px 0;
++}
++
++.md-edge-toggle-right {
++  right: 0;
++  border-right: none;
++  border-radius: 8px 0 0 8px;
++}
++
++.md-edge-toggle:hover {
++  width: 24px;
++  opacity: 1;
++  color: var(--accent);
++  border-color: var(--accent);
++  background: var(--surface);
++}
++
++/* ---- Tabbed Left Sidebar Panel (Explorer · Outline) ---- */
++
++.md-left-sidebar {
++  position: relative;
++  width: 256px;
++  flex-shrink: 0;
++  border-right: 1px solid var(--border);
++  background: var(--surface);
++  display: flex;
++  flex-direction: column;
++  min-height: 0;
++  z-index: 2;
++}
++
++.md-ls-resizer {
++  position: absolute;
++  top: 0;
++  right: -4px;
++  width: 8px;
++  height: 100%;
++  cursor: col-resize;
++  z-index: 5;
++}
++
++.md-ls-resizer:hover::after,
++.md-left-sidebar.is-resizing .md-ls-resizer::after {
++  content: '';
++  position: absolute;
++  top: 0;
++  left: 3px;
++  width: 2px;
++  height: 100%;
++  background: var(--accent);
++}
++
++.md-ls-body {
++  flex: 1;
++  min-height: 0;
++  display: flex;
++  flex-direction: column;
++  overflow: hidden;
++}
++
++.md-explorer-pane.is-embedded {
++  width: 100%;
++  flex: 1;
++  border-right: none;
++}
++
++.md-ls-body > .outline-pane {
++  width: 100% !important;
++  flex: 1;
++  border-right: none;
 +}
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..fd5faee 100644
