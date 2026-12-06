@@ -3977,7 +3977,7 @@ index 0000000..c05e5ce
 +}
 diff --git a/apps/markdown/src/renderer/components/LeftSidebarPane.tsx b/apps/markdown/src/renderer/components/LeftSidebarPane.tsx
 new file mode 100644
-index 0000000..8aad1cb
+index 0000000..5dbaf1d
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/LeftSidebarPane.tsx
 @@ -0,0 +1,152 @@
@@ -4009,7 +4009,7 @@ index 0000000..8aad1cb
 +}
 +
 +const TABS: ReadonlyArray<{ id: LeftSidebarTab; label: string }> = [
-+  { id: 'explorer', label: '탐색기' },
++  { id: 'explorer', label: '파일 탐색' },
 +  { id: 'outline', label: '개요' },
 +  { id: 'search', label: '검색' },
 +]
@@ -16967,7 +16967,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..02b47b0 100644
+index 3226442..b3d2c69 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -17324,7 +17324,7 @@ index 3226442..02b47b0 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,3366 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,3372 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -20479,7 +20479,8 @@ index 3226442..02b47b0 100644
 +.md-ls-body > .outline-pane,
 +.md-ls-body > .md-outline {
 +  width: 100% !important;
-+  flex: 1;
++  height: 100%;
++  flex: 1 1 0;
 +  min-height: 0;
 +  border-right: none;
 +  display: flex;
@@ -20489,10 +20490,15 @@ index 3226442..02b47b0 100644
 +}
 +
 +.md-outline.is-embedded .md-outline-list {
-+  flex: 1;
++  display: block;
++  flex: 1 1 0;
 +  min-height: 0;
 +  overflow-y: auto;
-+  padding: 6px 6px 12px;
++  padding: 6px 6px 14px;
++}
++
++.md-outline.is-embedded .md-outline-item {
++  flex-shrink: 0;
 +}
 +
 +.md-outline-level-bar {
