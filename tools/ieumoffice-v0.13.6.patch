@@ -886,7 +886,7 @@ index 9e79b3e..cdbb210 100644
  // open documents dragged from the OS onto this tab as a new shell tab
  installDropOpenBridge()
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..fed7886 100644
+index a202798..903494d 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -55,7 +55,7 @@ import { readSourceText, writeSourceText, type SourceTextFormat } from '../share
@@ -907,7 +907,7 @@ index a202798..fed7886 100644
  import { FrontmatterPanel } from './components/FrontmatterPanel'
  import { AiAskPopover } from './components/AiAskPopover'
  import { useAiVisible } from './ai-visibility'
-@@ -95,6 +97,19 @@ import type { DiagramLanguage } from './editor/diagrams'
+@@ -95,7 +97,22 @@ import type { DiagramLanguage } from './editor/diagrams'
  import type { ExportFormat, SaveMode } from '../shared/ipc'
  import { uiOp } from './editor/ops'
  import { hasRedactionIn } from './editor/Redaction'
@@ -925,9 +925,12 @@ index a202798..fed7886 100644
 +  paperPixelSize,
 +} from '../shared/print-options'
  import { appendMarkdownAtEnd, joinNoteAppends } from './note-append'
++import { formatLocalDate } from './editor/dateInsert'
++import { nextFitScalePercent, resolveHeaderFooterText } from './editor/wordcraftFeatures'
  
  type LoadStatus = 'loading' | 'ready' | 'error'
-@@ -227,6 +242,7 @@ export default function App() {
+ type SaveState = 'idle' | 'saving' | 'saved' | 'failed'
+@@ -227,6 +244,7 @@ export default function App() {
    const [autoSave, setAutoSave] = useAutoSavePref('mdapp.autoSave', window.markdownApi)
    const [showFind, setShowFind] = useState(false)
    const [findFocus, setFindFocus] = useState<FindFocusRequest>({ field: 'find', nonce: 0 })
@@ -935,7 +938,7 @@ index a202798..fed7886 100644
    const [outlineOpen, setOutlineOpen] = useState(
      () => localStorage.getItem('mdapp.showOutline') === '1',
    )
-@@ -236,8 +252,30 @@ export default function App() {
+@@ -236,8 +254,51 @@ export default function App() {
    const [backlinksOpen, setBacklinksOpen] = useState(false)
    const [tagsOpen, setTagsOpen] = useState(false)
    const [graphOpen, setGraphOpen] = useState(false)
@@ -957,6 +960,27 @@ index a202798..fed7886 100644
 +    refreshPageView(editorRef.current?.view)
 +  }, [pageViewPrefs])
    const [sourceViewOpen, setSourceViewOpen] = useState(false)
++  const [splitViewOpen, setSplitViewOpen] = useState(false)
++  const [showFormatMarks, setShowFormatMarks] = useState(
++    () => localStorage.getItem('mdapp.formatMarks') === '1',
++  )
++  const [ribbonDensity, setRibbonDensity] = useState<'standard' | 'compact'>(() =>
++    localStorage.getItem('mdapp.ribbonDensity') === 'compact' ? 'compact' : 'standard',
++  )
++  const toggleFormatMarks = useCallback(() => {
++    setShowFormatMarks((prev) => {
++      const next = !prev
++      localStorage.setItem('mdapp.formatMarks', next ? '1' : '0')
++      return next
++    })
++  }, [])
++  const toggleRibbonDensity = useCallback(() => {
++    setRibbonDensity((prev) => {
++      const next = prev === 'compact' ? 'standard' : 'compact'
++      localStorage.setItem('mdapp.ribbonDensity', next)
++      return next
++    })
++  }, [])
    const [sourceText, setSourceText] = useState('')
 +  const sourceTextLiveRef = useRef('')
 +  sourceTextLiveRef.current = sourceText
@@ -966,7 +990,7 @@ index a202798..fed7886 100644
    const sourceViewOpenRef = useRef(false)
    const pendingSourceRef = useRef<string | null>(null)
    const sourceApplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-@@ -332,6 +370,20 @@ export default function App() {
+@@ -332,6 +393,20 @@ export default function App() {
      })()
    }, [])
  
@@ -987,7 +1011,7 @@ index a202798..fed7886 100644
    /**
     * Land on the heading a wiki link pointed at. The fragment waited in main
     * for this path — the shell activates an open tab without waking anything —
-@@ -396,7 +448,10 @@ export default function App() {
+@@ -396,7 +471,10 @@ export default function App() {
      return buildExtensions({
        slashController: controller,
        slashItems: () =>
@@ -999,7 +1023,7 @@ index a202798..fed7886 100644
        wikiSuggestController,
        wikiLink: {
          getDocumentPath: () => filePathRef.current ?? '',
-@@ -423,8 +478,28 @@ export default function App() {
+@@ -423,8 +501,28 @@ export default function App() {
          onCopied: (link) => showToast(translate('blockLinkCopied', { link })),
          onNothing: () => showToast(translate('blockLinkNone'), 'error'),
        },
@@ -1029,7 +1053,7 @@ index a202798..fed7886 100644
  
    // status-bar text statistics: Word's CJK counting rule (asian chars count
    // one by one, non-asian words by whitespace) shared with the docs status bar
-@@ -464,13 +539,54 @@ export default function App() {
+@@ -464,13 +562,54 @@ export default function App() {
      localStorage.setItem('mdapp.showOutline', outlineOpen ? '1' : '0')
    }, [outlineOpen])
    const tiptapTarget = useMemo(() => (editor ? tiptapFindTarget(editor) : null), [editor])
@@ -1086,7 +1110,7 @@ index a202798..fed7886 100644
    /**
     * Read `path` and put it on the surface its extension calls for. Shared by
     * the initial load and by a rename that crossed surfaces, so a file cannot
-@@ -745,15 +861,18 @@ export default function App() {
+@@ -745,15 +884,18 @@ export default function App() {
    // re-parse is debounced; the pane itself updates immediately.
    const onSourceChange = useCallback(
      (text: string) => {
@@ -1105,7 +1129,7 @@ index a202798..fed7886 100644
  
    const onSourceFocusChange = useCallback(() => {
      flushSource()
-@@ -827,9 +946,14 @@ export default function App() {
+@@ -827,9 +969,14 @@ export default function App() {
          const imageSources = imageSourcesFromEditor(current)
          // Save As can write the rendered document as a PDF instead; the HTML
          // comes from what is on screen (pending edits included)
@@ -1121,7 +1145,7 @@ index a202798..fed7886 100644
              : undefined
          const result = await window.markdownApi.save({
            text,
-@@ -837,7 +961,7 @@ export default function App() {
+@@ -837,7 +984,7 @@ export default function App() {
            mode,
            suggestedName,
            auto,
@@ -1130,7 +1154,7 @@ index a202798..fed7886 100644
          })
          if (result.ok && 'path' in result) {
            // A PDF target is an export of this document: its path, unsaved edits
-@@ -950,11 +1074,13 @@ export default function App() {
+@@ -950,11 +1097,13 @@ export default function App() {
                ),
              ].map((image) => image.decode().catch(() => {})),
            )
@@ -1145,7 +1169,7 @@ index a202798..fed7886 100644
            )
            if (!result.ok) throw new Error(result.error)
            if ('canceled' in result) {
-@@ -978,10 +1104,12 @@ export default function App() {
+@@ -978,10 +1127,12 @@ export default function App() {
        }
        try {
          if (format === 'pdf') {
@@ -1159,7 +1183,7 @@ index a202798..fed7886 100644
              ...(outPath ? { outPath } : {}),
            })
            if (!result.ok) console.error('[markdown] pdf export failed:', result.error)
-@@ -1099,9 +1227,10 @@ export default function App() {
+@@ -1099,9 +1250,10 @@ export default function App() {
      } else {
        selectionRoot = selectionPrintRoot(current.view)
      }
@@ -1172,7 +1196,7 @@ index a202798..fed7886 100644
        title,
      }
    }, [sourceMode])
-@@ -1126,7 +1255,7 @@ export default function App() {
+@@ -1126,7 +1278,7 @@ export default function App() {
          editor: {
            html: snap.html,
            pages: null,
@@ -1181,7 +1205,7 @@ index a202798..fed7886 100644
            name: snap.title,
          },
          job: { deviceName: '', copies: 1, collate: true, duplex: 'simplex' },
-@@ -1148,7 +1277,7 @@ export default function App() {
+@@ -1148,7 +1300,7 @@ export default function App() {
      try {
        const res = await window.markdownApi.renderPrintPreview({
          html: snap.html,
@@ -1190,10 +1214,27 @@ index a202798..fed7886 100644
        })
        if (!res.ok) return null
        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-@@ -1176,6 +1305,21 @@ export default function App() {
+@@ -1176,6 +1328,41 @@ export default function App() {
      setFindFocus((f) => ({ field: replace ? 'replace' : 'find', nonce: f.nonce + 1 }))
    }, [])
  
++  const toggleSplitView = useCallback(() => {
++    if (sourceMode || statusRef.current !== 'ready') return
++    if (splitViewOpen) {
++      setSplitViewOpen(false)
++      closeSource()
++    } else {
++      const text = currentFileText()
++      if (text !== null) {
++        setSourceText(text)
++        sourceTextLiveRef.current = text
++      }
++      sourceViewOpenRef.current = true
++      setSourceViewOpen(true)
++      setSplitViewOpen(true)
++    }
++  }, [sourceMode, splitViewOpen, closeSource, currentFileText])
++
 +  useEffect(() => {
 +    const onKeyDown = (event: KeyboardEvent) => {
 +      if (statusRef.current !== 'ready') return
@@ -1203,16 +1244,19 @@ index a202798..fed7886 100644
 +      if ((key === 'k' && !event.shiftKey) || (key === 'p' && event.shiftKey)) {
 +        event.preventDefault()
 +        setCmdPaletteOpen((prev) => !prev)
++      } else if (key === 'e' && event.shiftKey) {
++        event.preventDefault()
++        toggleSplitView()
 +      }
 +    }
 +    window.addEventListener('keydown', onKeyDown)
 +    return () => window.removeEventListener('keydown', onKeyDown)
-+  }, [])
++  }, [toggleSplitView])
 +
    useEffect(() => {
      const offSave = window.markdownApi.onSaveRequest((mode) => {
        void (async () => {
-@@ -1531,6 +1675,7 @@ export default function App() {
+@@ -1531,6 +1718,7 @@ export default function App() {
          onSave={() => void doSave('save')}
          onSaveAs={() => void doSave('saveAs')}
          onFind={() => openFind(false)}
@@ -1220,7 +1264,7 @@ index a202798..fed7886 100644
          autoSave={autoSave}
          onToggleAutoSave={setAutoSave}
          imageEnabled={Boolean(filePath)}
-@@ -1539,6 +1684,8 @@ export default function App() {
+@@ -1539,11 +1727,22 @@ export default function App() {
          editorFont={editorFont}
          onEditorFont={pickEditorFont}
          onInsertImage={insertImage}
@@ -1229,7 +1273,22 @@ index a202798..fed7886 100644
          onImageHost={() => setImageHostOpen(true)}
          frontmatterOpen={fmOpen}
          onToggleFrontmatter={() => setFmOpen((v) => !v)}
-@@ -1573,6 +1720,11 @@ export default function App() {
+         sourceViewOpen={sourceViewOpen}
+-        onToggleSource={toggleSource}
++        onToggleSource={() => {
++          setSplitViewOpen(false)
++          toggleSource()
++        }}
++        splitViewOpen={splitViewOpen}
++        onToggleSplitView={toggleSplitView}
++        showFormatMarks={showFormatMarks}
++        onToggleFormatMarks={toggleFormatMarks}
++        ribbonDensity={ribbonDensity}
++        onToggleRibbonDensity={toggleRibbonDensity}
+         outlineOpen={outlineOpen}
+         onToggleOutline={() => setOutlineOpen((v) => !v)}
+         backlinksOpen={backlinksOpen}
+@@ -1573,6 +1772,11 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -1241,9 +1300,23 @@ index a202798..fed7886 100644
        />
        {status === 'loading' && <div className="center-note">{t('loading')}</div>}
        <div className="app-main" style={status === 'ready' ? undefined : { display: 'none' }}>
-@@ -1662,10 +1814,64 @@ export default function App() {
+@@ -1658,24 +1862,108 @@ export default function App() {
+               />
+             </div>
+           ) : (
+-            <>
++            <div className={splitViewOpen ? 'md-split-workspace' : 'md-single-workspace'}>
++              {sourceViewOpen && splitViewOpen && (
++                <SourcePane
++                  value={sourceText}
++                  onChange={onSourceChange}
++                  onFocusChange={onSourceFocusChange}
++                  textareaRef={sourcePaneTextareaRef}
++                />
++              )}
                <div
-                 className={`editor-scroll${sourceViewOpen ? ' source-off' : ''}`}
+-                className={`editor-scroll${sourceViewOpen ? ' source-off' : ''}`}
++                className={`editor-scroll${sourceViewOpen && !splitViewOpen ? ' source-off' : ''}`}
                  ref={scrollRef}
 +                onDropCapture={(event) => {
 +                  if (!filePathRef.current || sourceViewOpenRef.current) return
@@ -1275,7 +1348,7 @@ index a202798..fed7886 100644
                >
 -                <div className="doc-page" style={{ zoom: zoom / 100 }}>
 +                <div
-+                  className={`doc-page${pageViewPrefs.enabled ? ' md-page-view' : ''}`}
++                  className={`doc-page${pageViewPrefs.enabled ? ' md-page-view' : ''}${showFormatMarks ? ' md-show-format-marks' : ''}`}
 +                  style={
 +                    pageViewPrefs.enabled
 +                      ? ({
@@ -1283,12 +1356,33 @@ index a202798..fed7886 100644
 +                          '--pv-width': `${paperPixelSize(pageViewPrefs.pageSize, pageViewPrefs.landscape).widthPx}px`,
 +                          '--pv-height': `${paperPixelSize(pageViewPrefs.pageSize, pageViewPrefs.landscape).heightPx}px`,
 +                          '--pv-margin': `${marginInchesToPx(MARKDOWN_MARGIN_PRESETS[pageViewPrefs.marginPreset])}px`,
++                          '--md-fit-scale': String(pageViewPrefs.fitScalePercent / 100),
 +                        } as React.CSSProperties)
 +                      : { zoom: zoom / 100 }
 +                  }
 +                >
++                  {pageViewPrefs.enabled && pageViewPrefs.headerText.trim() && (
++                    <div className="md-pv-page-header" aria-hidden="true">
++                      {resolveHeaderFooterText(pageViewPrefs.headerText, {
++                        title: fileName ?? '제목 없음',
++                        date: formatLocalDate(new Date(), 'iso'),
++                        page: currentPage,
++                        total: pageViewMetrics.totalPages,
++                      })}
++                    </div>
++                  )}
                    {fmOpen && <FrontmatterPanel value={fmText} onChange={onFrontmatterChange} />}
                    <EditorContent editor={editor} />
++                  {pageViewPrefs.enabled && pageViewPrefs.footerText.trim() && (
++                    <div className="md-pv-page-footer" aria-hidden="true">
++                      {resolveHeaderFooterText(pageViewPrefs.footerText, {
++                        title: fileName ?? '제목 없음',
++                        date: formatLocalDate(new Date(), 'iso'),
++                        page: currentPage,
++                        total: pageViewMetrics.totalPages,
++                      })}
++                    </div>
++                  )}
 +                  {pageViewPrefs.enabled &&
 +                    pageViewMetrics.inlineBreaks.map((brk) => (
 +                      <div
@@ -1306,16 +1400,21 @@ index a202798..fed7886 100644
 +                    ))}
                  </div>
                </div>
-               {sourceViewOpen && (
-@@ -1673,6 +1879,7 @@ export default function App() {
+-              {sourceViewOpen && (
++              {sourceViewOpen && !splitViewOpen && (
+                 <SourcePane
                    value={sourceText}
                    onChange={onSourceChange}
                    onFocusChange={onSourceFocusChange}
 +                  textareaRef={sourcePaneTextareaRef}
                  />
                )}
-             </>
-@@ -1698,6 +1905,12 @@ export default function App() {
+-            </>
++            </div>
+           )}
+           <footer className="status-bar">
+             <div className="status-left">
+@@ -1698,6 +1986,12 @@ export default function App() {
                    })}
                  </span>
                )}
@@ -1328,7 +1427,7 @@ index a202798..fed7886 100644
              </div>
              <div className="status-right">
                {statusText && (
-@@ -1781,6 +1994,39 @@ export default function App() {
+@@ -1781,6 +2075,51 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -1349,9 +1448,21 @@ index a202798..fed7886 100644
 +          onInsertImage: insertImage,
 +          onInsertAttachment: insertAttachment,
 +          onImageHost: () => setImageHostOpen(true),
-+          onToggleSource: toggleSource,
++          onToggleSource: () => {
++            setSplitViewOpen(false)
++            toggleSource()
++          },
++          onToggleSplitView: toggleSplitView,
 +          onTogglePageView: () =>
 +            updatePageViewPrefs({ ...pageViewPrefsRef.current, enabled: !pageViewPrefsRef.current.enabled }),
++          onFitOnePage: () =>
++            updatePageViewPrefs({
++              ...pageViewPrefsRef.current,
++              enabled: true,
++              fitScalePercent: nextFitScalePercent(pageViewPrefsRef.current.fitScalePercent),
++            }),
++          onToggleFormatMarks: toggleFormatMarks,
++          onToggleRibbonDensity: toggleRibbonDensity,
 +          onToggleOutline: () => setOutlineOpen((v) => !v),
 +          onToggleFrontmatter: () => setFmOpen((v) => !v),
 +          onToggleBacklinks: () => setBacklinksOpen((v) => !v),
@@ -1368,7 +1479,7 @@ index a202798..fed7886 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2044,7 @@ export default function App() {
+@@ -1798,6 +2137,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -1590,10 +1701,10 @@ index 0000000..6155f3f
 +}
 diff --git a/apps/markdown/src/renderer/components/EditorContextMenu.tsx b/apps/markdown/src/renderer/components/EditorContextMenu.tsx
 new file mode 100644
-index 0000000..6349f33
+index 0000000..858af50
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/EditorContextMenu.tsx
-@@ -0,0 +1,980 @@
+@@ -0,0 +1,1011 @@
 +import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 +import type { Editor } from '@tiptap/core'
 +import { applyBlockStyle, toggleList, toggleStyle } from '../editor/formatting'
@@ -1609,6 +1720,11 @@ index 0000000..6349f33
 +import { insertPageBreak } from '../editor/pageBreak'
 +import { insertFootnote } from '../editor/footnote'
 +import { formatLocalDate } from '../editor/dateInsert'
++import {
++  applyQuickNoteTag,
++  insertTableOfContents,
++  QUICK_NOTE_TAGS,
++} from '../editor/wordcraftFeatures'
 +import { uiOp } from '../editor/ops'
 +import {
 +  applyTextToolToEditor,
@@ -2360,7 +2476,33 @@ index 0000000..6349f33
 +                  onClick={() => runAndClose(() => insertFootnote(editor))}
 +                >
 +                  <span className="md-ctx-label">각주</span>
++                  <span className="md-ctx-kbd">/각주</span>
 +                </button>
++                <button
++                  type="button"
++                  className="md-ctx-item"
++                  onClick={() => runAndClose(() => insertTableOfContents(editor))}
++                >
++                  <span className="md-ctx-label">목차(TOC) 삽입</span>
++                  <span className="md-ctx-kbd">/목차</span>
++                </button>
++                <div className="md-ctx-sep" role="separator" />
++                <div className="md-ctx-swatch-group">
++                  <div className="md-ctx-swatch-title">빠른 표식</div>
++                  <div className="md-ctx-swatches">
++                    {QUICK_NOTE_TAGS.map((tag) => (
++                      <button
++                        key={tag.id}
++                        type="button"
++                        className="md-ctx-tag-btn"
++                        title={`${tag.label} (${tag.slashHint})`}
++                        onClick={() => runAndClose(() => applyQuickNoteTag(editor, tag.id))}
++                      >
++                        {tag.icon} {tag.label}
++                      </button>
++                    ))}
++                  </div>
++                </div>
 +              </div>
 +            )}
 +          </div>
@@ -2575,7 +2717,7 @@ index 0000000..6349f33
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..8eeffb5 100644
+index 6a83202..9d50462 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -2583,7 +2725,7 @@ index 6a83202..8eeffb5 100644
  import { Fragment, useEffect, useRef, useState } from 'react'
  import type { ReactNode, RefObject } from 'react'
  import type { Editor } from '@tiptap/core'
-@@ -22,7 +23,27 @@ import { editorFontChoices, useSystemFonts } from '../editor-font'
+@@ -22,7 +23,33 @@ import { editorFontChoices, useSystemFonts } from '../editor-font'
  import { useRibbonFold } from './ribbon-overflow'
  import { useAiVisible } from '../ai-visibility'
  import { MARKDOWN_THEME_IDS, type MarkdownTheme } from '../../shared/markdown-theme'
@@ -2608,10 +2750,16 @@ index 6a83202..8eeffb5 100644
 +import { formatLocalDate } from '../editor/dateInsert'
 +import { insertMermaidChart } from '../editor/contextMenuOps'
 +import { formatCommandTip } from '../editor/commands'
++import {
++  applyQuickNoteTag,
++  insertTableOfContents,
++  nextFitScalePercent,
++  QUICK_NOTE_TAGS,
++} from '../editor/wordcraftFeatures'
  import {
    applyBlockStyle,
    BLOCK_STYLES,
-@@ -65,10 +86,13 @@ interface Props {
+@@ -65,10 +92,13 @@ interface Props {
    onSave: () => void
    onSaveAs: () => void
    onFind: () => void
@@ -2625,7 +2773,20 @@ index 6a83202..8eeffb5 100644
    /** open the image host configuration (genoffice#388) */
    onImageHost: () => void
    frontmatterOpen: boolean
-@@ -112,6 +136,9 @@ interface Props {
+@@ -76,6 +106,12 @@ interface Props {
+   /** the markdown source view, distinct from the .txt/.json `sourceMode` */
+   sourceViewOpen: boolean
+   onToggleSource: () => void
++  splitViewOpen?: boolean
++  onToggleSplitView?: () => void
++  showFormatMarks?: boolean
++  onToggleFormatMarks?: () => void
++  ribbonDensity?: 'standard' | 'compact'
++  onToggleRibbonDensity?: () => void
+   outlineOpen: boolean
+   onToggleOutline: () => void
+   backlinksOpen: boolean
+@@ -112,6 +148,9 @@ interface Props {
    quickPrintPrefStore?: QuickPrintPrefStore
    getPrintPageCount?: () => number | null | Promise<number | null>
    onQuickPrintNotice?: (message: string) => void
@@ -2635,7 +2796,7 @@ index 6a83202..8eeffb5 100644
  }
  
  /** doc + sparkle / pen + sparkle / lines + sparkle, same glyphs as the docs ribbon */
-@@ -164,6 +191,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
+@@ -164,6 +203,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
    )
  }
  
@@ -2661,7 +2822,7 @@ index 6a83202..8eeffb5 100644
  const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> = {
    'notion-light': 'Notion Light',
    'notion-dark': 'Notion Dark',
-@@ -173,6 +219,426 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
+@@ -173,6 +231,460 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
    newsprint: 'Newsprint',
  }
  
@@ -2818,6 +2979,40 @@ index 6a83202..8eeffb5 100644
 +            />
 +            <span>페이지 번호 표시 (PDF·인쇄 포함)</span>
 +          </label>
++
++          <div className="md-pv-section">
++            <div className="md-pv-label">한 쪽 줄이기 (축소 비율: {prefs.fitScalePercent}%)</div>
++            <div className="md-pv-seg">
++              {([100, 94, 88, 82] as const).map((pct) => (
++                <button
++                  key={pct}
++                  type="button"
++                  className={`md-pv-seg-btn${prefs.fitScalePercent === pct ? ' on' : ''}`}
++                  onClick={() => update({ enabled: true, fitScalePercent: pct })}
++                >
++                  {pct === 100 ? '기본' : `${pct}%`}
++                </button>
++              ))}
++            </div>
++          </div>
++
++          <div className="md-pv-section">
++            <div className="md-pv-label">머리글 · 바닥글 (&#123;제목&#125;, &#123;날짜&#125; 지원)</div>
++            <input
++              type="text"
++              className="md-pv-input"
++              value={prefs.headerText}
++              placeholder="머리글 (예: {제목})"
++              onChange={(e) => update({ headerText: e.target.value })}
++            />
++            <input
++              type="text"
++              className="md-pv-input"
++              value={prefs.footerText}
++              placeholder="바닥글 (예: {날짜})"
++              onChange={(e) => update({ footerText: e.target.value })}
++            />
++          </div>
 +
 +          <div className="md-pv-divider" />
 +
@@ -3088,7 +3283,7 @@ index 6a83202..8eeffb5 100644
  /** Paper theme picker: a ribbon button with a small theme list. Selecting a
   *  theme persists through the caller and re-scopes the paper via
   *  data-markdown-theme (see markdown-themes.css). */
-@@ -348,6 +814,124 @@ function IconBtn({
+@@ -348,6 +860,124 @@ function IconBtn({
    )
  }
  
@@ -3213,7 +3408,7 @@ index 6a83202..8eeffb5 100644
  export function Ribbon({
    editor,
    disabled,
-@@ -355,10 +939,13 @@ export function Ribbon({
+@@ -355,15 +985,24 @@ export function Ribbon({
    onSave,
    onSaveAs,
    onFind,
@@ -3227,7 +3422,18 @@ index 6a83202..8eeffb5 100644
    onImageHost,
    frontmatterOpen,
    onToggleFrontmatter,
-@@ -391,6 +978,9 @@ export function Ribbon({
+   sourceViewOpen,
+   onToggleSource,
++  splitViewOpen = false,
++  onToggleSplitView,
++  showFormatMarks = false,
++  onToggleFormatMarks,
++  ribbonDensity = 'standard',
++  onToggleRibbonDensity,
+   outlineOpen,
+   onToggleOutline,
+   backlinksOpen,
+@@ -391,6 +1030,9 @@ export function Ribbon({
    quickPrintPrefStore,
    getPrintPageCount,
    onQuickPrintNotice,
@@ -3237,7 +3443,7 @@ index 6a83202..8eeffb5 100644
  }: Props) {
    const { t, lang } = useI18n()
    // Settings › Editors and AI: while AI is off the band has no AI entry at all
-@@ -401,6 +991,8 @@ export function Ribbon({
+@@ -401,6 +1043,8 @@ export function Ribbon({
    })
    const [linkOpen, setLinkOpen] = useState(false)
    const [linkUrl, setLinkUrl] = useState('')
@@ -3246,7 +3452,7 @@ index 6a83202..8eeffb5 100644
    const linkInputRef = useRef<HTMLInputElement>(null)
    const linkAnchorRef = useRef<HTMLSpanElement>(null)
    const bodyRef = useRef<HTMLDivElement>(null)
-@@ -417,10 +1009,12 @@ export function Ribbon({
+@@ -417,10 +1061,12 @@ export function Ribbon({
          empty: e.isEmpty,
          bold: e.isActive('bold'),
          italic: e.isActive('italic'),
@@ -3259,7 +3465,7 @@ index 6a83202..8eeffb5 100644
          bullet: e.isActive('bulletList'),
          ordered: e.isActive('orderedList'),
          task: e.isActive('taskList'),
-@@ -444,9 +1038,9 @@ export function Ribbon({
+@@ -444,9 +1090,9 @@ export function Ribbon({
    useCloseOnEscape(moreOpen, () => setMoreOpen(false), moreRef)
  
    // editor-shaped commands stand down while the pane hides the selection;
@@ -3271,7 +3477,7 @@ index 6a83202..8eeffb5 100644
  
    const openLink = () => {
      if (!editor) return
-@@ -531,6 +1125,19 @@ export function Ribbon({
+@@ -531,6 +1177,19 @@ export function Ribbon({
        },
      )
    }
@@ -3291,7 +3497,7 @@ index 6a83202..8eeffb5 100644
    viewTools.push({
      key: 'theme',
      node: (
-@@ -645,8 +1252,10 @@ export function Ribbon({
+@@ -645,8 +1304,10 @@ export function Ribbon({
  
    return (
      <div className={`ribbon ${collapse.rootClass}`} ref={collapse.rootRef}>
@@ -3303,7 +3509,7 @@ index 6a83202..8eeffb5 100644
          <button
            type="button"
            className="qa-btn"
-@@ -695,17 +1304,6 @@ export function Ribbon({
+@@ -695,17 +1356,6 @@ export function Ribbon({
          >
            <IconRedo size={16} />
          </button>
@@ -3321,7 +3527,7 @@ index 6a83202..8eeffb5 100644
          <QuickPrintButton
            lang={lang}
            disabled={disabled}
-@@ -716,6 +1314,50 @@ export function Ribbon({
+@@ -716,6 +1366,50 @@ export function Ribbon({
            onQuickPrint={onQuickPrint}
            onNoPrinter={onQuickPrintNotice}
          />
@@ -3372,10 +3578,26 @@ index 6a83202..8eeffb5 100644
          <label className={`autosave-toggle${autoSave ? ' on' : ''}`} data-tip={t('autoSaveTip')}>
            <span className="autosave-knob" />
            <span className="autosave-text">{t('autoSave')}</span>
-@@ -725,247 +1367,681 @@ export function Ribbon({
+@@ -725,247 +1419,795 @@ export function Ribbon({
              onChange={(e) => onToggleAutoSave(e.target.checked)}
            />
          </label>
++        {onToggleRibbonDensity && (
++          <button
++            type="button"
++            className={`qa-btn${ribbonDensity === 'compact' ? ' active' : ''}`}
++            data-tip={ribbonDensity === 'compact' ? '표준 다중 행 리본으로 전환' : '컴팩트 1행 리본으로 전환'}
++            aria-label="리본 밀도 전환"
++            onMouseDown={(e) => e.preventDefault()}
++            onClick={onToggleRibbonDensity}
++          >
++            <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
++              <path d="M4 7h16" />
++              <path d="M4 12h16" />
++              <path d="M4 17h10" />
++            </svg>
++          </button>
++        )}
 +        <DocumentMenu menu="settings" />
 +        <DocumentMenu menu="help" />
          <RibbonExpandButton state={collapse} label={t('ribbonExpand')} />
@@ -3383,24 +3605,18 @@ index 6a83202..8eeffb5 100644
  
 -      <div className={`ribbon-body${fold.tight ? ' tight' : ''}`} data-ribbon-body="" ref={bodyRef}>
 -        {aiOn && (
-+      <div className="ribbon-body md-ribbon-multirow" data-ribbon-body="" ref={bodyRef}>
++      <div
++        className={`ribbon-body md-ribbon-multirow${ribbonDensity === 'compact' ? ' md-ribbon-compact' : ''}`}
++        data-ribbon-body=""
++        ref={bodyRef}
++      >
 +        {activeTab === 'home' && !sourceMode && (
            <>
 +            {/* 구획 1: 글꼴 (2행) */}
-             <div className="ribbon-group">
-               <div className="ribbon-group-items">
++            <div className="ribbon-group">
++              <div className="ribbon-group-items">
 +                <div className="rb-col">
 +                  <div className="rb-row">
-+                    <Dropdown
-+                      className="rb-style"
-+                      value={state?.style ?? 'paragraph'}
-+                      disabled={off}
-+                      options={BLOCK_STYLES.map((s) => ({
-+                        value: s,
-+                        label: t(BLOCK_STYLE_LABEL[s]),
-+                      }))}
-+                      onPick={(s) => editor && applyBlockStyle(editor, s)}
-+                    />
 +                    <EditorFontPicker
 +                      font={editorFont}
 +                      disabled={disabled || sourceViewOpen}
@@ -3466,7 +3682,7 @@ index 6a83202..8eeffb5 100644
 +
 +            <div className="rb-sep" />
 +
-+            {/* 구획 2: 문단 (2행) */}
++            {/* 구획 2: 문단 (2행 + 편집 기호 토글) */}
 +            <div className="ribbon-group">
 +              <div className="ribbon-group-items">
 +                <div className="rb-col">
@@ -3503,6 +3719,16 @@ index 6a83202..8eeffb5 100644
 +                    >
 +                      <IconAlign kind="justify" size={17} />
 +                    </IconBtn>
++                    {onToggleFormatMarks && (
++                      <IconBtn
++                        title={formatCommandTip('formatMarks')}
++                        active={showFormatMarks}
++                        disabled={disabled}
++                        onClick={onToggleFormatMarks}
++                      >
++                        <span style={{ fontWeight: 600, fontSize: 14 }}>¶</span>
++                      </IconBtn>
++                    )}
 +                  </div>
 +                  <div className="rb-row">
 +                    <IconBtn
@@ -3537,6 +3763,28 @@ index 6a83202..8eeffb5 100644
 +                    >
 +                      <IconQuoteSmall size={17} />
 +                    </IconBtn>
++                    <span className="rb-link-anchor" ref={linkAnchorRef}>
++                      <IconBtn title="링크 추가/편집" active={state?.link} disabled={off} onClick={openLink}>
++                        <IconLink size={17} />
++                      </IconBtn>
++                      {linkOpen && (
++                        <span className="rb-link-pop" onMouseDown={(e) => e.stopPropagation()}>
++                          <input
++                            ref={linkInputRef}
++                            value={linkUrl}
++                            placeholder={t('linkPlaceholder')}
++                            onChange={(e) => setLinkUrl(e.target.value)}
++                            onKeyDown={(e) => {
++                              if (e.key === 'Enter' && linkUrl.trim()) applyLink()
++                              if (e.key === 'Escape') setLinkOpen(false)
++                            }}
++                          />
++                          <button type="button" disabled={!linkUrl.trim()} onClick={applyLink}>
++                            {t('linkApply')}
++                          </button>
++                        </span>
++                      )}
++                    </span>
 +                  </div>
 +                </div>
 +              </div>
@@ -3545,41 +3793,53 @@ index 6a83202..8eeffb5 100644
 +
 +            <div className="rb-sep" />
 +
-+            {/* 구획 3: 빠른 삽입 (대형 대표 버튼 2개) */}
++            {/* 구획 3: WordCraft 스타일 라이브 스타일 갤러리 */}
 +            <div className="ribbon-group">
 +              <div className="ribbon-group-items">
-+                <span className="rb-link-anchor" ref={linkAnchorRef}>
-+                  <button
-+                    type="button"
-+                    className={`rb-big${state?.link ? ' active' : ''}`}
-+                    data-tip="링크 추가/편집"
-+                    disabled={off}
-+                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={openLink}
-+                  >
-+                    <span className="rb-big-icon">
-+                      <IconLink size={21} />
-+                    </span>
-+                    <span>링크</span>
-+                  </button>
-+                  {linkOpen && (
-+                    <span className="rb-link-pop" onMouseDown={(e) => e.stopPropagation()}>
-+                      <input
-+                        ref={linkInputRef}
-+                        value={linkUrl}
-+                        placeholder={t('linkPlaceholder')}
-+                        onChange={(e) => setLinkUrl(e.target.value)}
-+                        onKeyDown={(e) => {
-+                          if (e.key === 'Enter' && linkUrl.trim()) applyLink()
-+                          if (e.key === 'Escape') setLinkOpen(false)
-+                        }}
-+                      />
-+                      <button type="button" disabled={!linkUrl.trim()} onClick={applyLink}>
-+                        {t('linkApply')}
-+                      </button>
-+                    </span>
-+                  )}
-+                </span>
++                <div className="md-style-gallery" role="group" aria-label="스타일 갤러리">
++                  {(
++                    [
++                      { id: 'paragraph', label: '본문', sample: '가Aa', cls: 'st-p' },
++                      { id: 'h1', label: '제목 1', sample: '제목 1', cls: 'st-h1' },
++                      { id: 'h2', label: '제목 2', sample: '제목 2', cls: 'st-h2' },
++                      { id: 'h3', label: '제목 3', sample: '제목 3', cls: 'st-h3' },
++                      { id: 'quote', label: '인용구', sample: '“인용”', cls: 'st-q' },
++                    ] as const
++                  ).map((item) => (
++                    <button
++                      key={item.id}
++                      type="button"
++                      className={`md-style-card ${item.cls}${state?.style === item.id ? ' active' : ''}`}
++                      data-tip={formatCommandTip(item.id)}
++                      disabled={off}
++                      onMouseDown={(e) => e.preventDefault()}
++                      onClick={() => editor && applyBlockStyle(editor, item.id)}
++                    >
++                      <span className="md-style-sample">{item.sample}</span>
++                      <span className="md-style-name">{item.label}</span>
++                    </button>
++                  ))}
++                </div>
++                <Dropdown
++                  className="rb-style rb-style-more"
++                  value={state?.style ?? 'paragraph'}
++                  tip="모든 문단 스타일"
++                  disabled={off}
++                  options={BLOCK_STYLES.map((s) => ({
++                    value: s,
++                    label: t(BLOCK_STYLE_LABEL[s]),
++                  }))}
++                  onPick={(s) => editor && applyBlockStyle(editor, s)}
++                />
++              </div>
++              <div className="ribbon-group-label">스타일</div>
++            </div>
++
++            <div className="rb-sep" />
++
++            {/* 구획 4: 편집 (대형 찾기/바꾸기 + 소형 3행 스택) */}
+             <div className="ribbon-group">
+               <div className="ribbon-group-items">
                  <button
                    type="button"
 -                  className={`rb-big ai-entry${aiOpen ? ' active' : ''}${isCompact('assistant') ? ' compact' : ''}`}
@@ -3587,42 +3847,20 @@ index 6a83202..8eeffb5 100644
 -                  data-fold-key="assistant"
 -                  disabled={disabled}
 +                  className="rb-big"
-+                  data-tip={formatCommandTip('table')}
-+                  disabled={off}
++                  data-tip={formatCommandTip('replace')}
++                  disabled={findOff}
                    onMouseDown={(e) => e.preventDefault()}
 -                  onClick={onToggleAi}
-+                  onClick={() => editor && uiOp(editor, { op: 'insertTable', after: 'selection' })}
++                  onClick={onReplace}
                  >
                    <span className="rb-big-icon">
 -                    <AiMark size={26} />
-+                    <IconTable size={21} />
++                    <IconFindReplaceBig size={22} />
                    </span>
 -                  <span>{aiSubscriptionText(lang, 'aiAssistant')}</span>
-+                  <span>표</span>
++                  <span>찾기/바꾸기</span>
                  </button>
 -                {inlinePresets.map(presetButton)}
-               </div>
-+              <div className="ribbon-group-label">빠른 삽입</div>
-             </div>
- 
-             <div className="rb-sep" />
-+
-+            {/* 구획 4: 편집 (대형 찾기/바꾸기 + 소형 3행 스택) */}
-+            <div className="ribbon-group">
-+              <div className="ribbon-group-items">
-+                <button
-+                  type="button"
-+                  className="rb-big"
-+                  data-tip={formatCommandTip('replace')}
-+                  disabled={findOff}
-+                  onMouseDown={(e) => e.preventDefault()}
-+                  onClick={onReplace}
-+                >
-+                  <span className="rb-big-icon">
-+                    <IconFindReplaceBig size={22} />
-+                  </span>
-+                  <span>찾기/바꾸기</span>
-+                </button>
 +                <div className="rb-col rb-col-3">
 +                  <button
 +                    type="button"
@@ -3650,23 +3888,27 @@ index 6a83202..8eeffb5 100644
 +                    </span>
 +                    <span>맞춤법</span>
 +                  </button>
-+                  <button
-+                    type="button"
-+                    className={`rb-small${sourceViewOpen ? ' active' : ''}`}
-+                    data-tip={formatCommandTip('sourceView')}
-+                    disabled={disabled}
-+                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={onToggleSource}
-+                  >
-+                    <span className="rb-small-icon">
-+                      <IconSourceCode size={14} />
-+                    </span>
-+                    <span>소스 보기</span>
-+                  </button>
++                  {onToggleSplitView && (
++                    <button
++                      type="button"
++                      className={`rb-small${splitViewOpen ? ' active' : ''}`}
++                      data-tip={formatCommandTip('splitView')}
++                      disabled={disabled}
++                      onMouseDown={(e) => e.preventDefault()}
++                      onClick={onToggleSplitView}
++                    >
++                      <span className="rb-small-icon">
++                        <IconSourceCode size={14} />
++                      </span>
++                      <span>분할 보기</span>
++                    </button>
++                  )}
 +                </div>
-+              </div>
+               </div>
 +              <div className="ribbon-group-label">편집</div>
-+            </div>
+             </div>
+-
+-            <div className="rb-sep" />
            </>
          )}
  
@@ -3931,23 +4173,36 @@ index 6a83202..8eeffb5 100644
 -              >
 -                <IconTaskList size={ICON} />
 -              </IconBtn>
-+            {/* 삽입 탭 구획 3: 링크 · 구분 */}
++            {/* 삽입 탭 구획 3: 목차 · 링크 · 구분 */}
 +            <div className="ribbon-group">
 +              <div className="ribbon-group-items">
 +                <button
 +                  type="button"
 +                  className="rb-big"
-+                  data-tip={formatCommandTip('pageBreak')}
++                  data-tip={formatCommandTip('toc')}
 +                  disabled={off}
 +                  onMouseDown={(e) => e.preventDefault()}
-+                  onClick={onInsertPageBreak}
++                  onClick={() => editor && insertTableOfContents(editor)}
 +                >
 +                  <span className="rb-big-icon">
-+                    <IconPageBreakBtn size={22} />
++                    <IconOutlineView size={22} />
 +                  </span>
-+                  <span>페이지 나누기</span>
++                  <span>목차 삽입</span>
 +                </button>
 +                <div className="rb-col rb-col-3">
++                  <button
++                    type="button"
++                    className="rb-small"
++                    data-tip={formatCommandTip('pageBreak')}
++                    disabled={off}
++                    onMouseDown={(e) => e.preventDefault()}
++                    onClick={onInsertPageBreak}
++                  >
++                    <span className="rb-small-icon">
++                      <IconPageBreakBtn size={14} />
++                    </span>
++                    <span>페이지 나누기</span>
++                  </button>
 +                  <button
 +                    type="button"
 +                    className="rb-small"
@@ -3976,6 +4231,8 @@ index 6a83202..8eeffb5 100644
 +                    <span className="rb-small-icon">📅</span>
 +                    <span>오늘 날짜</span>
 +                  </button>
++                </div>
++                <div className="rb-col rb-col-3">
 +                  <button
 +                    type="button"
 +                    className="rb-small"
@@ -3987,8 +4244,6 @@ index 6a83202..8eeffb5 100644
 +                    <span className="rb-small-icon">[^]</span>
 +                    <span>각주</span>
 +                  </button>
-+                </div>
-+                <div className="rb-col rb-col-3">
 +                  <button
 +                    type="button"
 +                    className="rb-small"
@@ -4000,18 +4255,18 @@ index 6a83202..8eeffb5 100644
 +                    <span className="rb-small-icon">
 +                      <IconBlockLink size={14} />
 +                    </span>
-+                    <span>블록 링크 복사</span>
++                    <span>블록 링크</span>
 +                  </button>
 +                </div>
 +              </div>
-+              <div className="ribbon-group-label">링크 · 구분</div>
++              <div className="ribbon-group-label">목차 · 구분</div>
              </div>
 -          </div>
-+          </>
-         )}
+-        )}
  
 -        {!sourceMode && <div className="rb-sep" />}
--
++            <div className="rb-sep" />
+ 
 -        {!sourceMode && (
 -          <div className="ribbon-group">
 -            <div className="ribbon-group-items">
@@ -4041,58 +4296,34 @@ index 6a83202..8eeffb5 100644
 -              >
 -                <IconHr size={ICON} />
 -              </IconBtn>
-+        {activeTab === 'view' && (
-+          <>
-+            {/* 보기 탭 구획 1: 화면 모드 */}
++            {/* 삽입 탭 구획 4: NoteCraft 스타일 빠른 표식 갤러리 */}
 +            <div className="ribbon-group">
-+              <div className="ribbon-group-items" ref={viewRowRef}>
-+                {!sourceMode && (
-+                  <PageViewPicker
-+                    prefs={pageViewPrefs}
-+                    disabled={disabled || sourceViewOpen}
-+                    onChange={onChangePageViewPrefs}
-+                    onInsertPageBreak={onInsertPageBreak}
-+                  />
-+                )}
-+                {!sourceMode && (
-+                  <button
-+                    type="button"
-+                    className={`rb-big${sourceViewOpen ? ' active' : ''}`}
-+                    data-tip={formatCommandTip('sourceView')}
-+                    disabled={disabled}
-+                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={onToggleSource}
-+                  >
-+                    <span className="rb-big-icon">
-+                      <IconSourceCode size={22} />
-+                    </span>
-+                    <span>소스 보기</span>
-+                  </button>
-+                )}
-+                <button
-+                  type="button"
-+                  className="rb-big"
-+                  data-tip={formatCommandTip('replace')}
-+                  disabled={findOff}
-+                  onMouseDown={(e) => e.preventDefault()}
-+                  onClick={onReplace}
-+                >
-+                  <span className="rb-big-icon">
-+                    <IconFindReplaceBig size={22} />
-+                  </span>
-+                  <span>찾기/바꾸기</span>
-+                </button>
++              <div className="ribbon-group-items">
++                <div className="md-tag-gallery" role="group" aria-label="빠른 표식">
++                  {QUICK_NOTE_TAGS.map((tag) => (
++                    <button
++                      key={tag.id}
++                      type="button"
++                      className="md-tag-pill"
++                      data-tip={`${tag.label} 표식 삽입 (${tag.slashHint})`}
++                      disabled={off}
++                      onMouseDown={(e) => e.preventDefault()}
++                      onClick={() => editor && applyQuickNoteTag(editor, tag.id)}
++                    >
++                      <span>{tag.icon}</span>
++                      <span>{tag.label}</span>
++                    </button>
++                  ))}
++                </div>
 +              </div>
-+              <div className="ribbon-group-label">화면 모드</div>
++              <div className="ribbon-group-label">빠른 표식</div>
              </div>
 -          </div>
--        )}
++          </>
+         )}
  
 -        <div className="rb-spacer" />
-+            {!sourceMode && (
-+              <>
-+                <div className="rb-sep" />
- 
+-
 -        <div className="ribbon-group">
 -          <div className="ribbon-group-items" ref={viewRowRef}>
 -            {inlineTools.map(({ key, node }) => (
@@ -4118,13 +4349,105 @@ index 6a83202..8eeffb5 100644
 -                      const btn = (e.target as Element).closest('button')
 -                      if (btn && !btn.hasAttribute('aria-haspopup')) setMoreOpen(false)
 -                    }}
--                  >
++        {activeTab === 'view' && (
++          <>
++            {/* 보기 탭 구획 1: 화면 모드 (페이지 보기 · 한 쪽 줄이기 · 분할 보기 · 소스 보기) */}
++            <div className="ribbon-group">
++              <div className="ribbon-group-items" ref={viewRowRef}>
++                {!sourceMode && (
++                  <PageViewPicker
++                    prefs={pageViewPrefs}
++                    disabled={disabled || sourceViewOpen}
++                    onChange={onChangePageViewPrefs}
++                    onInsertPageBreak={onInsertPageBreak}
++                  />
++                )}
++                {!sourceMode && (
++                  <button
++                    type="button"
++                    className={`rb-big${pageViewPrefs.fitScalePercent < 100 ? ' active' : ''}`}
++                    data-tip={formatCommandTip('fitOnePage')}
++                    disabled={disabled || sourceViewOpen}
++                    onMouseDown={(e) => e.preventDefault()}
++                    onClick={() =>
++                      onChangePageViewPrefs({
++                        ...pageViewPrefs,
++                        enabled: true,
++                        fitScalePercent: nextFitScalePercent(pageViewPrefs.fitScalePercent),
++                      })
++                    }
+                   >
 -                    {foldedPresets.map(presetButton)}
 -                    {foldedPresets.length > 0 && <div className="rb-sep" />}
 -                    {foldedTools.map(({ key, node }) => (
 -                      <Fragment key={key}>{node}</Fragment>
 -                    ))}
-+                {/* 보기 탭 구획 2: 탐색 패널 */}
+-                  </div>
++                    <span className="rb-big-icon">
++                      <IconPageBreakBtn size={21} />
++                    </span>
++                    <span>
++                      {pageViewPrefs.fitScalePercent < 100
++                        ? `축소 ${pageViewPrefs.fitScalePercent}%`
++                        : '한 쪽 줄이기'}
++                    </span>
++                  </button>
+                 )}
+-              </span>
+-            )}
+-            {/* never folds: whether withholding is on decides what the model is
+-                sent, so its state stays in sight at every width */}
+-            {!sourceMode && aiOn && (
+-              <IconBtn
+-                title={t('redactEnable')}
+-                active={redactEnabled}
+-                disabled={disabled}
+-                onClick={() => onToggleRedact(!redactEnabled)}
+-              >
+-                <IconEyeOff size={ICON} />
+-              </IconBtn>
++                {!sourceMode && onToggleSplitView && (
++                  <button
++                    type="button"
++                    className={`rb-big${splitViewOpen ? ' active' : ''}`}
++                    data-tip={formatCommandTip('splitView')}
++                    disabled={disabled}
++                    onMouseDown={(e) => e.preventDefault()}
++                    onClick={onToggleSplitView}
++                  >
++                    <span className="rb-big-icon">
++                      <svg width={21} height={21} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
++                        <rect x="3" y="4" width="18" height="16" rx="2" />
++                        <path d="M12 4v16" />
++                      </svg>
++                    </span>
++                    <span>분할 보기</span>
++                  </button>
++                )}
++                {!sourceMode && (
++                  <button
++                    type="button"
++                    className={`rb-big${sourceViewOpen && !splitViewOpen ? ' active' : ''}`}
++                    data-tip={formatCommandTip('sourceView')}
++                    disabled={disabled}
++                    onMouseDown={(e) => e.preventDefault()}
++                    onClick={onToggleSource}
++                  >
++                    <span className="rb-big-icon">
++                      <IconSourceCode size={21} />
++                    </span>
++                    <span>소스 보기</span>
++                  </button>
++                )}
++              </div>
++              <div className="ribbon-group-label">화면 모드</div>
++            </div>
++
++            {!sourceMode && (
++              <>
++                <div className="rb-sep" />
++
++                {/* 보기 탭 구획 2: 탐색 · 표시 */}
 +                <div className="ribbon-group">
 +                  <div className="ribbon-group-items">
 +                    <button
@@ -4194,66 +4517,64 @@ index 6a83202..8eeffb5 100644
 +                      </span>
 +                      <span>그래프</span>
 +                    </button>
-                   </div>
--                )}
--              </span>
++                  </div>
 +                  <div className="ribbon-group-label">탐색 패널</div>
 +                </div>
 +              </>
              )}
--            {/* never folds: whether withholding is on decides what the model is
--                sent, so its state stays in sight at every width */}
--            {!sourceMode && aiOn && (
--              <IconBtn
--                title={t('redactEnable')}
--                active={redactEnabled}
--                disabled={disabled}
--                onClick={() => onToggleRedact(!redactEnabled)}
--              >
--                <IconEyeOff size={ICON} />
--              </IconBtn>
--            )}
 -          </div>
 -        </div>
 +
 +            <div className="rb-sep" />
 +
-+            {/* 보기 탭 구획 3: 디자인 · 언어 */}
++            {/* 보기 탭 구획 3: 표시 · 디자인 */}
 +            <div className="ribbon-group">
 +              <div className="ribbon-group-items">
 +                <div className="rb-col">
 +                  <div className="rb-row">
 +                    <ThemePicker
 +                      mdTheme={mdTheme}
-+                      disabled={disabled || sourceMode || sourceViewOpen}
++                      disabled={disabled || sourceMode || (sourceViewOpen && !splitViewOpen)}
 +                      onPick={onMarkdownTheme}
 +                    />
 +                    {!sourceMode && (
 +                      <EditorFontPicker
 +                        font={editorFont}
-+                        disabled={disabled || sourceViewOpen}
++                        disabled={disabled || (sourceViewOpen && !splitViewOpen)}
 +                        onPick={onEditorFont}
 +                      />
 +                    )}
 +                  </div>
 +                  <div className="rb-row">
-+                    <button
-+                      type="button"
-+                      className={`rb-small${spellcheck ? ' active' : ''}`}
-+                      data-tip={formatCommandTip('spellcheck')}
-+                      disabled={disabled}
-+                      onMouseDown={(e) => e.preventDefault()}
-+                      onClick={onToggleSpellcheck}
-+                    >
-+                      <span className="rb-small-icon">
-+                        <IconSpellcheck size={14} />
-+                      </span>
-+                      <span>맞춤법 검사</span>
-+                    </button>
++                    {onToggleFormatMarks && !sourceMode && (
++                      <button
++                        type="button"
++                        className={`rb-small${showFormatMarks ? ' active' : ''}`}
++                        data-tip={formatCommandTip('formatMarks')}
++                        disabled={disabled}
++                        onMouseDown={(e) => e.preventDefault()}
++                        onClick={onToggleFormatMarks}
++                      >
++                        <span className="rb-small-icon">¶</span>
++                        <span>편집 기호</span>
++                      </button>
++                    )}
++                    {onToggleRibbonDensity && (
++                      <button
++                        type="button"
++                        className={`rb-small${ribbonDensity === 'compact' ? ' active' : ''}`}
++                        data-tip={formatCommandTip('ribbonDensity')}
++                        onMouseDown={(e) => e.preventDefault()}
++                        onClick={onToggleRibbonDensity}
++                      >
++                        <span className="rb-small-icon">≡</span>
++                        <span>{ribbonDensity === 'compact' ? '표준 리본' : '컴팩트 리본'}</span>
++                      </button>
++                    )}
 +                  </div>
 +                </div>
 +              </div>
-+              <div className="ribbon-group-label">디자인 · 언어</div>
++              <div className="ribbon-group-label">표시 · 디자인</div>
 +            </div>
 +          </>
 +        )}
@@ -6921,10 +7242,10 @@ index 0000000..31730ea
 +})
 diff --git a/apps/markdown/src/renderer/editor/commands.ts b/apps/markdown/src/renderer/editor/commands.ts
 new file mode 100644
-index 0000000..f6f3d7d
+index 0000000..1dc828e
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/commands.ts
-@@ -0,0 +1,522 @@
+@@ -0,0 +1,584 @@
 +import type { Editor } from '@tiptap/core'
 +import { applyBlockStyle, toggleList, toggleStyle } from './formatting'
 +import { setBlockTextAlign } from './textAlign'
@@ -6934,6 +7255,11 @@ index 0000000..f6f3d7d
 +import { insertFootnote } from './footnote'
 +import { formatLocalDate } from './dateInsert'
 +import { insertMermaidChart } from './contextMenuOps'
++import {
++  applyQuickNoteTag,
++  insertTableOfContents,
++  QUICK_NOTE_TAGS,
++} from './wordcraftFeatures'
 +import { uiOp } from './ops'
 +
 +export type CommandTab = '홈' | '삽입' | '보기' | '도구'
@@ -6946,7 +7272,11 @@ index 0000000..f6f3d7d
 +  onInsertAttachment?: () => void
 +  onImageHost?: () => void
 +  onToggleSource?: () => void
++  onToggleSplitView?: () => void
 +  onTogglePageView?: () => void
++  onFitOnePage?: () => void
++  onToggleFormatMarks?: () => void
++  onToggleRibbonDensity?: () => void
 +  onToggleOutline?: () => void
 +  onToggleFrontmatter?: () => void
 +  onToggleBacklinks?: () => void
@@ -7295,6 +7625,26 @@ index 0000000..f6f3d7d
 +    run: ({ editor }) => editor && insertFootnote(editor),
 +  },
 +  {
++    id: 'toc',
++    label: '목차(TOC) 삽입',
++    tab: '삽입',
++    group: '목차 · 구분',
++    slashHint: '/목차',
++    keywords: ['toc', 'table of contents', '목차', '차례'],
++    requiresEditor: true,
++    run: ({ editor }) => editor && insertTableOfContents(editor),
++  },
++  ...QUICK_NOTE_TAGS.map((tag): MangoCommand => ({
++    id: `tag-${tag.id}`,
++    label: `${tag.icon} ${tag.label} 표식`,
++    tab: '삽입',
++    group: '빠른 표식',
++    slashHint: tag.slashHint,
++    keywords: ['tag', '표식', tag.label, tag.id],
++    requiresEditor: true,
++    run: ({ editor }) => editor && applyQuickNoteTag(editor, tag.id),
++  })),
++  {
 +    id: 'blockLink',
 +    label: '블록 링크 복사',
 +    tab: '삽입',
@@ -7314,6 +7664,23 @@ index 0000000..f6f3d7d
 +    run: ({ onTogglePageView }) => onTogglePageView?.(),
 +  },
 +  {
++    id: 'fitOnePage',
++    label: '한 쪽 줄이기 (축소 비율 순환)',
++    tab: '보기',
++    group: '화면 모드',
++    keywords: ['fit', 'onepage', 'shrink', '한쪽', '축소', '페이지맞춤'],
++    run: ({ onFitOnePage }) => onFitOnePage?.(),
++  },
++  {
++    id: 'splitView',
++    label: '좌우 분할 보기 (원본 ↔ 미리보기)',
++    tab: '보기',
++    group: '화면 모드',
++    shortcut: 'Ctrl+Shift+E',
++    keywords: ['split', 'side', 'dual', '분할', '동시보기'],
++    run: ({ onToggleSplitView }) => onToggleSplitView?.(),
++  },
++  {
 +    id: 'sourceView',
 +    label: '소스 보기 전환',
 +    tab: '보기',
@@ -7321,6 +7688,22 @@ index 0000000..f6f3d7d
 +    shortcut: 'Ctrl+E',
 +    keywords: ['source', 'raw', 'markdown', '원본'],
 +    run: ({ onToggleSource }) => onToggleSource?.(),
++  },
++  {
++    id: 'formatMarks',
++    label: '편집 기호 표시 (¶)',
++    tab: '보기',
++    group: '표시 · 디자인',
++    keywords: ['format', 'marks', 'pilcrow', '편집기호', '줄바꿈'],
++    run: ({ onToggleFormatMarks }) => onToggleFormatMarks?.(),
++  },
++  {
++    id: 'ribbonDensity',
++    label: '리본 밀도 전환 (표준 / 컴팩트)',
++    tab: '보기',
++    group: '표시 · 디자인',
++    keywords: ['ribbon', 'compact', 'density', '상단바', '컴팩트'],
++    run: ({ onToggleRibbonDensity }) => onToggleRibbonDensity?.(),
 +  },
 +  {
 +    id: 'outline',
@@ -10316,10 +10699,10 @@ index 0000000..0dbfae7
 +  view.dispatch(tr)
 +}
 diff --git a/apps/markdown/src/renderer/editor/slashCommand.ts b/apps/markdown/src/renderer/editor/slashCommand.ts
-index 2f131e6..9dd72d9 100644
+index 2f131e6..7e3e449 100644
 --- a/apps/markdown/src/renderer/editor/slashCommand.ts
 +++ b/apps/markdown/src/renderer/editor/slashCommand.ts
-@@ -8,11 +8,17 @@ import { openMathCreate } from './mathEdit'
+@@ -8,11 +8,18 @@ import { openMathCreate } from './mathEdit'
  import { MERMAID_TEMPLATE } from './mermaid'
  import { WAVEDROM_TEMPLATE } from './wavedrom'
  import { insertFootnote } from './footnote'
@@ -10327,6 +10710,7 @@ index 2f131e6..9dd72d9 100644
 +import { insertCallout } from './callout'
 +import { insertToggleBlock } from './toggleBlock'
 +import { insertTodayDate } from './dateInsert'
++import { applyQuickNoteTag, insertTableOfContents, QUICK_NOTE_TAGS } from './wordcraftFeatures'
  import { uiOp, type MdOp } from './ops'
  
  export interface SlashItem {
@@ -10337,7 +10721,7 @@ index 2f131e6..9dd72d9 100644
    /** extra match terms besides id and the localized label */
    keywords: string[]
    run: (editor: Editor, range: Range) => void
-@@ -44,7 +50,10 @@ function clear(editor: Editor, range: Range): void {
+@@ -44,7 +51,10 @@ function clear(editor: Editor, range: Range): void {
    editor.chain().focus().deleteRange(range).run()
  }
  
@@ -10349,7 +10733,7 @@ index 2f131e6..9dd72d9 100644
    const items: SlashItem[] = [
      {
        id: 'paragraph',
-@@ -112,6 +121,46 @@ export function buildSlashItems(extra?: { insertImage?: () => void }): SlashItem
+@@ -112,6 +122,46 @@ export function buildSlashItems(extra?: { insertImage?: () => void }): SlashItem
        keywords: ['divider', 'rule', '---'],
        run: slashOp({ op: 'insertHorizontalRule', after: 'selection' }),
      },
@@ -10396,7 +10780,34 @@ index 2f131e6..9dd72d9 100644
      {
        id: 'math',
        labelKey: 'insertMath',
-@@ -154,6 +203,18 @@ export function buildSlashItems(extra?: { insertImage?: () => void }): SlashItem
+@@ -142,6 +192,26 @@ export function buildSlashItems(extra?: { insertImage?: () => void }): SlashItem
+         insertFootnote(e)
+       },
+     },
++    {
++      id: 'toc',
++      labelKey: 'outline',
++      label: '목차(TOC) 삽입',
++      keywords: ['toc', '목차', '차례', 'contents'],
++      run: (e, r) => {
++        clear(e, r)
++        insertTableOfContents(e)
++      },
++    },
++    ...QUICK_NOTE_TAGS.map((tag): SlashItem => ({
++      id: `tag-${tag.id}`,
++      labelKey: 'styleParagraph',
++      label: `${tag.icon} ${tag.label} 표식`,
++      keywords: ['tag', '표식', tag.label, tag.id],
++      run: (e, r) => {
++        clear(e, r)
++        applyQuickNoteTag(e, tag.id)
++      },
++    })),
+   ]
+   if (extra?.insertImage) {
+     items.push({
+@@ -154,6 +224,18 @@ export function buildSlashItems(extra?: { insertImage?: () => void }): SlashItem
        },
      })
    }
@@ -10415,7 +10826,7 @@ index 2f131e6..9dd72d9 100644
    return items
  }
  
-@@ -163,7 +224,7 @@ export function filterSlashItems(items: SlashItem[], query: string): SlashItem[]
+@@ -163,7 +245,7 @@ export function filterSlashItems(items: SlashItem[], query: string): SlashItem[]
    return items.filter(
      (item) =>
        item.id.includes(q) ||
@@ -11720,6 +12131,102 @@ index 335309e..09271b6 100644
                { side: 10 },
              ),
            )
+diff --git a/apps/markdown/src/renderer/editor/wordcraftFeatures.ts b/apps/markdown/src/renderer/editor/wordcraftFeatures.ts
+new file mode 100644
+index 0000000..f0054b7
+--- /dev/null
++++ b/apps/markdown/src/renderer/editor/wordcraftFeatures.ts
+@@ -0,0 +1,90 @@
++import type { Editor } from '@tiptap/core'
++
++export interface QuickNoteTag {
++  readonly id: 'important' | 'check' | 'idea' | 'question' | 'done'
++  readonly icon: string
++  readonly label: string
++  readonly slashHint: string
++  readonly prefix: string
++}
++
++/**
++ * NoteCraft / OneNote-inspired quick paragraph markers that persist as pure,
++ * portable Markdown text (round-tripping cleanly in every viewer).
++ */
++export const QUICK_NOTE_TAGS: readonly QuickNoteTag[] = [
++  { id: 'important', icon: '⭐', label: '중요', slashHint: '/중요', prefix: '⭐ **[중요]** ' },
++  { id: 'check', icon: '📌', label: '확인', slashHint: '/확인', prefix: '📌 **[확인]** ' },
++  { id: 'idea', icon: '💡', label: '아이디어', slashHint: '/아이디어', prefix: '💡 **[아이디어]** ' },
++  { id: 'question', icon: '❓', label: '질문', slashHint: '/질문', prefix: '❓ **[질문]** ' },
++  { id: 'done', icon: '✅', label: '완료', slashHint: '/완료', prefix: '✅ **[완료]** ' },
++]
++
++export function applyQuickNoteTag(editor: Editor, tagId: QuickNoteTag['id']): boolean {
++  const tag = QUICK_NOTE_TAGS.find((t) => t.id === tagId)
++  if (!tag) return false
++  return editor.chain().focus().insertContent(tag.prefix, { contentType: 'markdown' }).run()
++}
++
++export interface HeadingEntry {
++  level: number
++  text: string
++}
++
++/** Collect all non-empty headings in document order for Auto TOC generation. */
++export function collectDocHeadings(editor: Editor): HeadingEntry[] {
++  const out: HeadingEntry[] = []
++  editor.state.doc.descendants((node) => {
++    if (node.type.name === 'heading') {
++      const text = node.textContent.trim()
++      if (text && text !== '목차') {
++        const level = Number(node.attrs?.level ?? 1)
++        out.push({ level: Math.min(6, Math.max(1, level)), text })
++      }
++      return false
++    }
++    return true
++  })
++  return out
++}
++
++/** Build a clean GFM bullet list Table of Contents from document headings. */
++export function buildTableOfContentsMarkdown(editor: Editor): string | null {
++  const headings = collectDocHeadings(editor)
++  if (headings.length === 0) return null
++  const minLevel = Math.min(...headings.map((h) => h.level))
++  const lines = headings.map((h) => {
++    const indent = '  '.repeat(Math.max(0, h.level - minLevel))
++    return `${indent}- ${h.text}`
++  })
++  return `## 목차\n\n${lines.join('\n')}`
++}
++
++/** Insert a generated Table of Contents at the current selection. */
++export function insertTableOfContents(editor: Editor): boolean {
++  const md = buildTableOfContentsMarkdown(editor)
++  if (!md) return false
++  return editor.chain().focus().insertContent(md, { contentType: 'markdown' }).run()
++}
++
++export const FIT_SCALE_STEPS = [100, 94, 88, 82] as const
++
++/** WordCraft-inspired Fit One Page step helper: 100 -> 94 -> 88 -> 82 -> 100. */
++export function nextFitScalePercent(current: number): number {
++  const idx = FIT_SCALE_STEPS.indexOf(current as (typeof FIT_SCALE_STEPS)[number])
++  if (idx < 0) return 94
++  return FIT_SCALE_STEPS[(idx + 1) % FIT_SCALE_STEPS.length]!
++}
++
++/** Resolve `{제목}`, `{날짜}`, `{쪽}`, `{전체}` tokens in page header/footer templates. */
++export function resolveHeaderFooterText(
++  template: string,
++  ctx: { title: string; date: string; page?: number; total?: number },
++): string {
++  return template
++    .replaceAll('{제목}', ctx.title)
++    .replaceAll('{날짜}', ctx.date)
++    .replaceAll('{쪽}', ctx.page !== undefined ? String(ctx.page) : '')
++    .replaceAll('{전체}', ctx.total !== undefined ? String(ctx.total) : '')
++    .trim()
++}
 diff --git a/apps/markdown/src/renderer/export/docxExport.ts b/apps/markdown/src/renderer/export/docxExport.ts
 index d77302d..190f6c5 100644
 --- a/apps/markdown/src/renderer/export/docxExport.ts
@@ -11757,33 +12264,58 @@ index 78f2d60..fd7755b 100644
    if (!target.ok || 'canceled' in target) return target
    let task: import('pdfjs-dist').PDFDocumentLoadingTask | undefined
 diff --git a/apps/markdown/src/renderer/export/printHtml.ts b/apps/markdown/src/renderer/export/printHtml.ts
-index 3fe20d0..3dd5492 100644
+index 3fe20d0..733bd74 100644
 --- a/apps/markdown/src/renderer/export/printHtml.ts
 +++ b/apps/markdown/src/renderer/export/printHtml.ts
-@@ -1,5 +1,5 @@
+@@ -1,6 +1,8 @@
  import katexCss from 'katex/dist/katex.min.css?inline'
 -import { MARKDOWN_PRINT_OPTIONS } from '../../shared/print-options'
 +import { MARKDOWN_PRINT_OPTIONS, type MarkdownPrintOptions } from '../../shared/print-options'
  import { AI_MARK_CLASS } from '../editor/aiHighlight'
++import { formatLocalDate } from '../editor/dateInsert'
++import { resolveHeaderFooterText } from '../editor/wordcraftFeatures'
  
  /** `[[target|alias]]` as one whole literal; mirrors the editor's link regex */
-@@ -11,21 +11,28 @@ const WIKI_ALIAS_RE = /^\[\[[^[\]|\n]+\|([^[\]\n]+)\]\]$/
+ const WIKI_ALIAS_RE = /^\[\[[^[\]|\n]+\|([^[\]\n]+)\]\]$/
+@@ -11,21 +13,50 @@ const WIKI_ALIAS_RE = /^\[\[[^[\]|\n]+\|([^[\]\n]+)\]\]$/
   * margin win over the `margins` that printToPDF and print() are given, so a
   * margin of 0 here put the text on the paper's edge, where printers clip it.
   */
 -const PRINT_CSS = `
++function cssQuote(value: string): string {
++  return JSON.stringify(value)
++}
++
 +function buildPrintCss(
 +  marginIn: number,
 +  showPageNumbers: boolean,
 +  preservePageViewBreaks: boolean,
 +  fontFamily: string,
++  fitScalePercent: number,
++  headerText: string,
++  footerText: string,
 +): string {
-+  const bottomIn = showPageNumbers ? Math.max(marginIn, 0.45) : marginIn
++  const topIn = headerText ? Math.max(marginIn, 0.55) : marginIn
++  const bottomIn = showPageNumbers || footerText ? Math.max(marginIn, 0.5) : marginIn
++  const scale = Math.max(0.75, Math.min(1, fitScalePercent / 100))
++  const bodyPt = (12 * scale).toFixed(2)
++  const bodyLh = (1.7 * (0.45 + 0.55 * scale)).toFixed(3)
++  const pageMarginBoxes = [
++    headerText
++      ? `@top-center { content: ${cssQuote(headerText)}; font-size: 9pt; color: #64748b; }`
++      : '',
++    footerText
++      ? `@bottom-left { content: ${cssQuote(footerText)}; font-size: 9pt; color: #64748b; }`
++      : '',
++  ]
++    .filter(Boolean)
++    .join('\n  ')
 +  return `
  @page {
 -  margin: ${MARKDOWN_PRINT_OPTIONS.marginIn}in;
-+  margin: ${marginIn}in ${marginIn}in ${bottomIn}in ${marginIn}in;
++  margin: ${topIn}in ${marginIn}in ${bottomIn}in ${marginIn}in;
    size: auto;
++  ${pageMarginBoxes}
  }
  * { box-sizing: border-box; }
  body {
@@ -11791,8 +12323,10 @@ index 3fe20d0..3dd5492 100644
 -  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
 +  font-family: ${fontFamily};
    color: #1f2328;
-   font-size: 12pt;
-   line-height: 1.7;
+-  font-size: 12pt;
+-  line-height: 1.7;
++  font-size: ${bodyPt}pt;
++  line-height: ${bodyLh};
    word-wrap: break-word;
  }
 -h1, h2, h3, h4, h5, h6 { line-height: 1.3; margin: 1.3em 0 0.5em; font-weight: 650; break-after: avoid; }
@@ -11800,7 +12334,7 @@ index 3fe20d0..3dd5492 100644
  h1 { font-size: 2em; padding-bottom: 0.25em; border-bottom: 1px solid #e4e7eb; }
  h2 { font-size: 1.5em; }
  h3 { font-size: 1.25em; }
-@@ -35,11 +42,35 @@ ul, ol { padding-left: 1.6em; margin: 0.6em 0; }
+@@ -35,11 +66,35 @@ ul, ol { padding-left: 1.6em; margin: 0.6em 0; }
  li > p { margin: 0.15em 0; }
  blockquote { margin: 0.8em 0; padding: 0.1em 1em; border-left: 3px solid #d0d5db; color: #57606a; }
  code { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 0.875em; background: rgba(129,139,152,0.14); border-radius: 4px; padding: 0.15em 0.35em; }
@@ -11837,7 +12371,7 @@ index 3fe20d0..3dd5492 100644
  .md-diagram-preview { margin: 0.8em 0; text-align: center; break-inside: avoid; }
  .md-diagram-preview svg { max-width: 100%; height: auto; }
  .tableWrapper { margin: 0.8em 0; }
-@@ -57,20 +88,71 @@ sup.md-footnote-ref { color: #0a69da; font-size: 0.78em; }
+@@ -57,20 +112,71 @@ sup.md-footnote-ref { color: #0a69da; font-size: 0.78em; }
  .md-footnote-def-label { white-space: pre; }
  .md-footnote-def-body > p { margin: 0.15em 0; }
  .md-footnote-def + .md-footnote-def { margin-top: 0.2em; }
@@ -11911,7 +12445,7 @@ index 3fe20d0..3dd5492 100644
    const clone = editorRoot.cloneNode(true) as HTMLElement
    clone.removeAttribute('contenteditable')
    for (const el of clone.querySelectorAll('[contenteditable]'))
-@@ -83,11 +165,45 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -83,11 +189,45 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
      if (mark.tagName === 'SPAN' && mark.attributes.length === 0)
        mark.replaceWith(...mark.childNodes)
    }
@@ -11959,21 +12493,33 @@ index 3fe20d0..3dd5492 100644
    // an aliased wiki link prints as its alias, from the literal rather than the
    // view's hidden spans: a link under the caret has none, as it shows its syntax
    for (const link of clone.querySelectorAll('a.wiki-link')) {
-@@ -107,6 +223,13 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -107,6 +247,25 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
    // <base> lets the inlined KaTeX CSS resolve its relative font URLs from the
    // print iframe (which otherwise has no document URL to resolve against)
    const escapedBase = document.baseURI.replace(/"/g, '&quot;')
 +  const marginIn = options?.marginIn ?? MARKDOWN_PRINT_OPTIONS.marginIn
 +  const showPageNumbers = options?.showPageNumbers !== false
++  const fitScalePercent = options?.fitScalePercent ?? 100
++  const today = formatLocalDate(new Date(), 'iso')
++  const headerText = resolveHeaderFooterText(options?.headerText ?? '', { title, date: today })
++  const footerText = resolveHeaderFooterText(options?.footerText ?? '', { title, date: today })
 +  const userFont = document.documentElement.style.getPropertyValue('--md-editor-font').trim()
 +  const fontFamily = userFont
 +    ? `${userFont}, ${DEFAULT_PRINT_FONT_FAMILY}`
 +    : DEFAULT_PRINT_FONT_FAMILY
-+  const printCss = buildPrintCss(marginIn, showPageNumbers, preservePageViewBreaks, fontFamily)
++  const printCss = buildPrintCss(
++    marginIn,
++    showPageNumbers,
++    preservePageViewBreaks,
++    fontFamily,
++    fitScalePercent,
++    headerText,
++    footerText,
++  )
    return [
      '<!doctype html>',
      '<html>',
-@@ -115,7 +238,7 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -115,7 +274,7 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
      `<base href="${escapedBase}">`,
      `<title>${escapedTitle}</title>`,
      `<style>${katexCss}</style>`,
@@ -12004,10 +12550,10 @@ index f54d379..9c80137 100644
      <div id="root"></div>
 diff --git a/apps/markdown/src/renderer/page-view-prefs.ts b/apps/markdown/src/renderer/page-view-prefs.ts
 new file mode 100644
-index 0000000..a25ad98
+index 0000000..2a80c7a
 --- /dev/null
 +++ b/apps/markdown/src/renderer/page-view-prefs.ts
-@@ -0,0 +1,70 @@
+@@ -0,0 +1,90 @@
 +import {
 +  MARKDOWN_MARGIN_PRESETS,
 +  MARKDOWN_PAPER_SIZES,
@@ -12022,6 +12568,12 @@ index 0000000..a25ad98
 +  landscape: boolean
 +  marginPreset: MarkdownMarginPreset
 +  showPageNumbers: boolean
++  /** Fit One Page scale percentage (100 = normal, 94 / 88 / 82 = condensed) */
++  fitScalePercent: number
++  /** Optional page header template (supports {제목}, {날짜}) */
++  headerText: string
++  /** Optional page footer template (supports {제목}, {날짜}) */
++  footerText: string
 +}
 +
 +export const DEFAULT_PAGE_VIEW_PREFS: PageViewPrefs = {
@@ -12030,6 +12582,9 @@ index 0000000..a25ad98
 +  landscape: false,
 +  marginPreset: 'normal',
 +  showPageNumbers: true,
++  fitScalePercent: 100,
++  headerText: '',
++  footerText: '',
 +}
 +
 +const STORAGE_KEY = 'mangomd:page-view-prefs'
@@ -12055,6 +12610,14 @@ index 0000000..a25ad98
 +        ? parsed.marginPreset
 +        : DEFAULT_PAGE_VIEW_PREFS.marginPreset,
 +      showPageNumbers: parsed.showPageNumbers !== false,
++      fitScalePercent:
++        typeof parsed.fitScalePercent === 'number' &&
++        parsed.fitScalePercent >= 75 &&
++        parsed.fitScalePercent <= 100
++          ? Math.round(parsed.fitScalePercent)
++          : 100,
++      headerText: typeof parsed.headerText === 'string' ? parsed.headerText : '',
++      footerText: typeof parsed.footerText === 'string' ? parsed.footerText : '',
 +    }
 +  } catch {
 +    return { ...DEFAULT_PAGE_VIEW_PREFS }
@@ -12076,6 +12639,9 @@ index 0000000..a25ad98
 +    landscape: prefs.landscape,
 +    printBackground: true,
 +    showPageNumbers: prefs.showPageNumbers,
++    fitScalePercent: prefs.fitScalePercent,
++    headerText: prefs.headerText,
++    footerText: prefs.footerText,
 +  }
 +}
 diff --git a/apps/markdown/src/renderer/print/PrintPreviewDialog.tsx b/apps/markdown/src/renderer/print/PrintPreviewDialog.tsx
@@ -12253,7 +12819,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..301e228 100644
+index 3226442..76b5c62 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -12610,7 +13176,7 @@ index 3226442..301e228 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,1715 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,1988 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -14326,6 +14892,279 @@ index 3226442..301e228 100644
 +  border: 1px solid var(--border);
 +  color: var(--text-dim);
 +}
++
++
++/* ---- WordCraft & NoteCraft Inspired Enhancements (v0.2.1) ---- */
++
++/* Live Style Gallery */
++.md-style-gallery {
++  display: inline-flex;
++  align-items: center;
++  gap: 4px;
++  padding: 2px 4px;
++  border-radius: 6px;
++  background: var(--canvas);
++  border: 1px solid var(--border);
++}
++
++.md-style-card {
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  justify-content: center;
++  gap: 2px;
++  min-width: 50px;
++  height: 52px;
++  padding: 3px 6px;
++  border: 1px solid transparent;
++  border-radius: 5px;
++  background: var(--surface);
++  color: var(--text-primary);
++  cursor: pointer;
++  white-space: nowrap;
++}
++
++.md-style-card:hover:not(:disabled) {
++  border-color: var(--border-strong);
++  background: var(--hover);
++}
++
++.md-style-card.active {
++  border-color: var(--accent, #2563eb);
++  background: var(--accent-soft, rgba(37, 99, 235, 0.1));
++}
++
++.md-style-card:disabled {
++  opacity: 0.42;
++  cursor: default;
++}
++
++.md-style-sample {
++  line-height: 1.1;
++}
++
++.md-style-card.st-p .md-style-sample {
++  font-size: 12px;
++  font-weight: 400;
++}
++
++.md-style-card.st-h1 .md-style-sample {
++  font-size: 15px;
++  font-weight: 700;
++}
++
++.md-style-card.st-h2 .md-style-sample {
++  font-size: 13.5px;
++  font-weight: 650;
++}
++
++.md-style-card.st-h3 .md-style-sample {
++  font-size: 12.5px;
++  font-weight: 600;
++}
++
++.md-style-card.st-q .md-style-sample {
++  font-size: 11.5px;
++  font-style: italic;
++  color: var(--text-dim);
++}
++
++.md-style-name {
++  font-size: 10px;
++  color: var(--text-dim);
++}
++
++.ribbon-body.md-ribbon-multirow .rb-style-more.gs-dd {
++  min-width: 72px;
++  max-width: 90px;
++}
++
++/* NoteCraft Quick Note Tags Gallery */
++.md-tag-gallery {
++  display: grid;
++  grid-template-columns: repeat(3, auto);
++  gap: 3px 4px;
++  align-items: center;
++}
++
++.md-tag-pill {
++  display: inline-flex;
++  align-items: center;
++  gap: 4px;
++  height: 24px;
++  padding: 0 7px;
++  border: 1px solid var(--border);
++  border-radius: 5px;
++  background: var(--surface);
++  color: var(--text-primary);
++  font-size: 11.5px;
++  cursor: pointer;
++  white-space: nowrap;
++}
++
++.md-tag-pill:hover:not(:disabled) {
++  background: var(--hover);
++  border-color: var(--border-strong);
++}
++
++.md-tag-pill:disabled {
++  opacity: 0.42;
++  cursor: default;
++}
++
++.md-ctx-tag-btn {
++  display: inline-flex;
++  align-items: center;
++  gap: 3px;
++  padding: 3px 6px;
++  border: 1px solid var(--border);
++  border-radius: 5px;
++  background: var(--canvas);
++  color: var(--text);
++  font-size: 11px;
++  cursor: pointer;
++}
++
++.md-ctx-tag-btn:hover {
++  background: var(--hover);
++}
++
++/* Compact 1-Row Ribbon Mode */
++.ribbon-body.md-ribbon-multirow.md-ribbon-compact {
++  height: 46px;
++  padding: 4px 10px;
++}
++
++.ribbon-body.md-ribbon-compact .ribbon-group-label {
++  display: none;
++}
++
++.ribbon-body.md-ribbon-compact .rb-col {
++  flex-direction: row;
++  align-items: center;
++  gap: 3px;
++}
++
++.ribbon-body.md-ribbon-compact .rb-big {
++  flex-direction: row;
++  padding: 3px 7px;
++  gap: 4px;
++  height: 28px;
++}
++
++.ribbon-body.md-ribbon-compact .rb-big-icon {
++  min-height: 18px;
++  padding: 0;
++  margin: 0;
++}
++
++.ribbon-body.md-ribbon-compact .rb-big-icon svg {
++  width: 16px;
++  height: 16px;
++}
++
++.ribbon-body.md-ribbon-compact .md-style-card {
++  height: 28px;
++  min-width: 42px;
++  padding: 0 6px;
++  flex-direction: row;
++}
++
++.ribbon-body.md-ribbon-compact .md-style-name {
++  display: none;
++}
++
++.ribbon-body.md-ribbon-compact .md-tag-gallery {
++  display: inline-flex;
++}
++
++/* Split View Workspace (Left: Source, Right: Live Preview) */
++.md-single-workspace {
++  display: flex;
++  flex: 1;
++  min-height: 0;
++  min-width: 0;
++}
++
++.md-split-workspace {
++  display: grid;
++  grid-template-columns: minmax(280px, 1fr) minmax(320px, 1fr);
++  flex: 1;
++  min-height: 0;
++  min-width: 0;
++}
++
++.md-split-workspace > .source-pane {
++  border-right: 1px solid var(--border-strong);
++  min-width: 0;
++}
++
++.md-split-workspace > .editor-scroll {
++  min-width: 0;
++}
++
++/* Format Marks (¶ pilcrow & ↵ hard break) */
++.doc-page.md-show-format-marks .doc-editor p::after,
++.doc-page.md-show-format-marks .doc-editor :is(h1, h2, h3, h4, h5, h6)::after {
++  content: '¶';
++  margin-left: 2px;
++  font-size: 0.78em;
++  font-weight: 400;
++  color: var(--accent, #2563eb);
++  opacity: 0.42;
++  pointer-events: none;
++  user-select: none;
++}
++
++.doc-page.md-show-format-marks .doc-editor br::before {
++  content: '↵';
++  font-size: 0.8em;
++  color: var(--accent, #2563eb);
++  opacity: 0.55;
++  pointer-events: none;
++}
++
++@media print {
++  .doc-page.md-show-format-marks .doc-editor p::after,
++  .doc-page.md-show-format-marks .doc-editor :is(h1, h2, h3, h4, h5, h6)::after,
++  .doc-page.md-show-format-marks .doc-editor br::before {
++    display: none !important;
++  }
++}
++
++/* Fit One Page & Page Header/Footer */
++.doc-page.md-page-view .doc-editor {
++  font-size: calc(12pt * var(--md-fit-scale, 1));
++  line-height: calc(1.7 * (0.45 + 0.55 * var(--md-fit-scale, 1)));
++}
++
++.md-pv-page-header,
++.md-pv-page-footer {
++  font-size: 9pt;
++  color: var(--text-dim);
++  text-align: center;
++  padding: 2px 0 8px;
++  user-select: none;
++}
++
++.md-pv-page-footer {
++  padding: 8px 0 2px;
++  border-top: 1px dashed var(--border);
++  margin-top: 12px;
++}
++
++.md-pv-input {
++  width: 100%;
++  height: 28px;
++  padding: 0 8px;
++  border: 1px solid var(--border-strong);
++  border-radius: 6px;
++  background: var(--canvas);
++  color: var(--text);
++  font: inherit;
++  font-size: 12px;
++  margin-top: 4px;
++}
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..fd5faee 100644
 --- a/apps/markdown/src/shared/ipc.ts
@@ -14393,10 +15232,10 @@ index 672ab54..fd5faee 100644
    getDocumentTheme(): Promise<DocTheme>
    onDocumentThemeChanged(handler: (theme: DocTheme) => void): () => void
 diff --git a/apps/markdown/src/shared/print-options.ts b/apps/markdown/src/shared/print-options.ts
-index 5a58906..352ca71 100644
+index 5a58906..90602e1 100644
 --- a/apps/markdown/src/shared/print-options.ts
 +++ b/apps/markdown/src/shared/print-options.ts
-@@ -1,34 +1,119 @@
+@@ -1,34 +1,133 @@
  /**
 - * The one set of print settings the preview, the PDF export and the printer
 - * share. A4 with 0.6 in margins is what the PDF export already wrote.
@@ -14479,6 +15318,9 @@ index 5a58906..352ca71 100644
    readonly landscape: boolean
    readonly printBackground: true
 +  readonly showPageNumbers?: boolean
++  readonly fitScalePercent?: number
++  readonly headerText?: string
++  readonly footerText?: string
  }
  
  export const MARKDOWN_PRINT_OPTIONS: MarkdownPrintOptions = {
@@ -14521,6 +15363,17 @@ index 5a58906..352ca71 100644
      landscape: asked.landscape === true,
      printBackground: true,
 +    showPageNumbers: asked.showPageNumbers !== false,
++    ...(typeof asked.fitScalePercent === 'number' &&
++    asked.fitScalePercent >= 75 &&
++    asked.fitScalePercent <= 100
++      ? { fitScalePercent: Math.round(asked.fitScalePercent) }
++      : {}),
++    ...(typeof asked.headerText === 'string' && asked.headerText.trim()
++      ? { headerText: asked.headerText.slice(0, 120) }
++      : {}),
++    ...(typeof asked.footerText === 'string' && asked.footerText.trim()
++      ? { footerText: asked.footerText.slice(0, 120) }
++      : {}),
    }
  }
  
@@ -14754,10 +15607,10 @@ index 113ee12..b891b2a 100644
  })
 diff --git a/apps/markdown/tests/context-menu-ops.test.ts b/apps/markdown/tests/context-menu-ops.test.ts
 new file mode 100644
-index 0000000..1c7869f
+index 0000000..3ee1aea
 --- /dev/null
 +++ b/apps/markdown/tests/context-menu-ops.test.ts
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,166 @@
 +/** @vitest-environment jsdom */
 +import { describe, expect, it } from 'vitest'
 +import { Editor } from '@tiptap/core'
@@ -14770,6 +15623,13 @@ index 0000000..1c7869f
 +} from '../src/renderer/editor/contextMenuOps'
 +import { textareaFindTarget } from '../src/renderer/editor/findTarget'
 +import { filterCommands, formatCommandTip, MANGO_COMMANDS } from '../src/renderer/editor/commands'
++import {
++  applyQuickNoteTag,
++  buildTableOfContentsMarkdown,
++  insertTableOfContents,
++  nextFitScalePercent,
++  resolveHeaderFooterText,
++} from '../src/renderer/editor/wordcraftFeatures'
 +
 +function makeEditor(markdown = ''): Editor {
 +  const editor = new Editor({
@@ -14882,6 +15742,39 @@ index 0000000..1c7869f
 +    expect(slashMatches.some((c) => c.id === 'pageBreak')).toBe(true)
 +
 +    expect(MANGO_COMMANDS.length).toBeGreaterThanOrEqual(30)
++  })
++})
++
++describe('WordCraft & NoteCraft Features (TOC, Quick Tags, Fit One Page, Header/Footer)', () => {
++  it('generates and inserts Table of Contents from document headings', () => {
++    const editor = makeEditor('# 개요\n\n본문\n\n## 세부 내용\n\n### 부록')
++    const toc = buildTableOfContentsMarkdown(editor)
++    expect(toc).toBe('## 목차\n\n- 개요\n  - 세부 내용\n    - 부록')
++    expect(insertTableOfContents(editor)).toBe(true)
++    expect(editor.getText()).toContain('목차')
++    editor.destroy()
++  })
++
++  it('inserts NoteCraft quick tags as portable Markdown', () => {
++    const editor = makeEditor('')
++    expect(applyQuickNoteTag(editor, 'important')).toBe(true)
++    expect(editor.getMarkdown()).toContain('⭐ **[중요]**')
++    editor.destroy()
++  })
++
++  it('cycles Fit One Page scale and resolves Header/Footer tokens', () => {
++    expect(nextFitScalePercent(100)).toBe(94)
++    expect(nextFitScalePercent(94)).toBe(88)
++    expect(nextFitScalePercent(88)).toBe(82)
++    expect(nextFitScalePercent(82)).toBe(100)
++    expect(
++      resolveHeaderFooterText('{제목} - {날짜} ({쪽}/{전체})', {
++        title: '보고서',
++        date: '2026-12-06',
++        page: 1,
++        total: 3,
++      }),
++    ).toBe('보고서 - 2026-12-06 (1/3)')
 +  })
 +})
 diff --git a/apps/markdown/tests/korean-bold-and-underline.test.ts b/apps/markdown/tests/korean-bold-and-underline.test.ts
