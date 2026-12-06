@@ -1275,7 +1275,7 @@ index 4630959..c42c843 100644
 +  return <>{children}</>
  }
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..d8ecbe5 100644
+index 6a83202..349a21c 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -1283,7 +1283,7 @@ index 6a83202..d8ecbe5 100644
  import { Fragment, useEffect, useRef, useState } from 'react'
  import type { ReactNode, RefObject } from 'react'
  import type { Editor } from '@tiptap/core'
-@@ -22,7 +23,15 @@ import { editorFontChoices, useSystemFonts } from '../editor-font'
+@@ -22,7 +23,21 @@ import { editorFontChoices, useSystemFonts } from '../editor-font'
  import { useRibbonFold } from './ribbon-overflow'
  import { useAiVisible } from '../ai-visibility'
  import { MARKDOWN_THEME_IDS, type MarkdownTheme } from '../../shared/markdown-theme'
@@ -1296,10 +1296,16 @@ index 6a83202..d8ecbe5 100644
 +import type { PageViewPrefs } from '../page-view-prefs'
  import { uiOp } from '../editor/ops'
 +import { applyInlineColor, TEXT_COLOR_PALETTE } from '../editor/textColor'
++import { applyHighlightColor, HIGHLIGHT_COLORS } from '../editor/highlight'
++import {
++  currentBlockTextAlign,
++  setBlockTextAlign,
++  type BlockTextAlign,
++} from '../editor/textAlign'
  import {
    applyBlockStyle,
    BLOCK_STYLES,
-@@ -112,6 +121,9 @@ interface Props {
+@@ -112,6 +127,9 @@ interface Props {
    quickPrintPrefStore?: QuickPrintPrefStore
    getPrintPageCount?: () => number | null | Promise<number | null>
    onQuickPrintNotice?: (message: string) => void
@@ -1309,7 +1315,7 @@ index 6a83202..d8ecbe5 100644
  }
  
  /** doc + sparkle / pen + sparkle / lines + sparkle, same glyphs as the docs ribbon */
-@@ -164,6 +176,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
+@@ -164,6 +182,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
    )
  }
  
@@ -1335,7 +1341,7 @@ index 6a83202..d8ecbe5 100644
  const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> = {
    'notion-light': 'Notion Light',
    'notion-dark': 'Notion Dark',
-@@ -173,6 +204,252 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
+@@ -173,6 +210,426 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
    newsprint: 'Newsprint',
  }
  
@@ -1511,7 +1517,143 @@ index 6a83202..d8ecbe5 100644
 +  )
 +}
 +
-+function InlineColorPicker({
++function IconAlign({ kind, size = 16 }: { kind: BlockTextAlign; size?: number }) {
++  return (
++    <svg
++      width={size}
++      height={size}
++      viewBox="0 0 24 24"
++      fill="none"
++      stroke="currentColor"
++      strokeWidth="1.8"
++      strokeLinecap="round"
++      aria-hidden
++    >
++      {kind === 'left' && (
++        <>
++          <path d="M4 6h16" />
++          <path d="M4 10h11" />
++          <path d="M4 14h16" />
++          <path d="M4 18h11" />
++        </>
++      )}
++      {kind === 'center' && (
++        <>
++          <path d="M4 6h16" />
++          <path d="M6.5 10h11" />
++          <path d="M4 14h16" />
++          <path d="M6.5 18h11" />
++        </>
++      )}
++      {kind === 'right' && (
++        <>
++          <path d="M4 6h16" />
++          <path d="M9 10h11" />
++          <path d="M4 14h16" />
++          <path d="M9 18h11" />
++        </>
++      )}
++      {kind === 'justify' && (
++        <>
++          <path d="M4 6h16" />
++          <path d="M4 10h16" />
++          <path d="M4 14h16" />
++          <path d="M4 18h16" />
++        </>
++      )}
++    </svg>
++  )
++}
++
++function IconClearFormat({ size = 16 }: { size?: number }) {
++  return (
++    <svg
++      width={size}
++      height={size}
++      viewBox="0 0 24 24"
++      fill="none"
++      stroke="currentColor"
++      strokeWidth="1.8"
++      strokeLinecap="round"
++      strokeLinejoin="round"
++      aria-hidden
++    >
++      <path d="M20 20H7L3 16c-.6-.6-.6-1.5 0-2.1l9.9-9.9c.6-.6 1.5-.6 2.1 0l6 6c.6.6.6 1.5 0 2.1L13 20" />
++      <path d="M9.5 7.5l7 7" />
++    </svg>
++  )
++}
++
++function HighlightColorPicker({
++  editor,
++  active,
++  disabled,
++}: {
++  editor: Editor | null
++  active?: boolean
++  disabled: boolean
++}) {
++  const [open, setOpen] = useState(false)
++  const wrapRef = useRef<HTMLDivElement | null>(null)
++  useDismissablePopover(open, () => setOpen(false), {
++    inside: () => [wrapRef.current],
++  })
++  useCloseOnEscape(open, () => setOpen(false), wrapRef)
++
++  return (
++    <div className="md-hl-wrap" ref={wrapRef}>
++      <IconBtn
++        title="형광펜 색상"
++        hasPopup
++        active={open || active}
++        disabled={disabled}
++        onClick={() => setOpen((v) => !v)}
++      >
++        <mark className="md-hl-btn-glyph">ab</mark>
++      </IconBtn>
++      {open && (
++        <div
++          className="md-hl-menu"
++          role="dialog"
++          aria-label="형광펜 색상 선택"
++          onMouseDown={(e) => e.preventDefault()}
++        >
++          <div className="md-color-section-label">형광펜 색상</div>
++          <div className="md-hl-grid">
++            {HIGHLIGHT_COLORS.map((c) => (
++              <button
++                key={c.id}
++                type="button"
++                className="md-color-swatch"
++                title={c.label}
++                style={{ backgroundColor: c.swatch }}
++                onClick={() => {
++                  applyHighlightColor(editor, c.id)
++                  setOpen(false)
++                }}
++              >
++                ab
++              </button>
++            ))}
++            <button
++              type="button"
++              className="md-color-swatch md-color-swatch-clear"
++              title="형광펜 해제"
++              onClick={() => {
++                applyHighlightColor(editor, null)
++                setOpen(false)
++              }}
++            >
++              ✕
++            </button>
++          </div>
++        </div>
++      )}
++    </div>
++  )
++}
++
++function TextColorPicker({
 +  editor,
 +  disabled,
 +}: {
@@ -1528,7 +1670,7 @@ index 6a83202..d8ecbe5 100644
 +  return (
 +    <div className="md-color-wrap" ref={wrapRef}>
 +      <IconBtn
-+        title="글자색 · 배경색"
++        title="글자색"
 +        hasPopup
 +        active={open}
 +        disabled={disabled}
@@ -1540,7 +1682,7 @@ index 6a83202..d8ecbe5 100644
 +        <div
 +          className="md-color-menu"
 +          role="dialog"
-+          aria-label="글자색 및 배경색"
++          aria-label="글자색 선택"
 +          onMouseDown={(e) => e.preventDefault()}
 +        >
 +          <div className="md-color-section-label">글자색</div>
@@ -1561,6 +1703,44 @@ index 6a83202..d8ecbe5 100644
 +              </button>
 +            ))}
 +          </div>
++        </div>
++      )}
++    </div>
++  )
++}
++
++function BgColorPicker({
++  editor,
++  disabled,
++}: {
++  editor: Editor | null
++  disabled: boolean
++}) {
++  const [open, setOpen] = useState(false)
++  const wrapRef = useRef<HTMLDivElement | null>(null)
++  useDismissablePopover(open, () => setOpen(false), {
++    inside: () => [wrapRef.current],
++  })
++  useCloseOnEscape(open, () => setOpen(false), wrapRef)
++
++  return (
++    <div className="md-bg-wrap" ref={wrapRef}>
++      <IconBtn
++        title="배경색"
++        hasPopup
++        active={open}
++        disabled={disabled}
++        onClick={() => setOpen((v) => !v)}
++      >
++        <span className="md-bg-btn-glyph">A</span>
++      </IconBtn>
++      {open && (
++        <div
++          className="md-bg-menu"
++          role="dialog"
++          aria-label="배경색 선택"
++          onMouseDown={(e) => e.preventDefault()}
++        >
 +          <div className="md-color-section-label">배경색</div>
 +          <div className="md-color-grid">
 +            {TEXT_COLOR_PALETTE.map((c) => (
@@ -1588,7 +1768,7 @@ index 6a83202..d8ecbe5 100644
  /** Paper theme picker: a ribbon button with a small theme list. Selecting a
   *  theme persists through the caller and re-scopes the paper via
   *  data-markdown-theme (see markdown-themes.css). */
-@@ -391,6 +668,9 @@ export function Ribbon({
+@@ -391,6 +848,9 @@ export function Ribbon({
    quickPrintPrefStore,
    getPrintPageCount,
    onQuickPrintNotice,
@@ -1598,7 +1778,7 @@ index 6a83202..d8ecbe5 100644
  }: Props) {
    const { t, lang } = useI18n()
    // Settings › Editors and AI: while AI is off the band has no AI entry at all
-@@ -417,6 +697,7 @@ export function Ribbon({
+@@ -417,10 +877,12 @@ export function Ribbon({
          empty: e.isEmpty,
          bold: e.isActive('bold'),
          italic: e.isActive('italic'),
@@ -1606,7 +1786,12 @@ index 6a83202..d8ecbe5 100644
          strike: e.isActive('strike'),
          highlight: e.isActive('highlight'),
          code: e.isActive('code'),
-@@ -531,6 +812,19 @@ export function Ribbon({
+         link: e.isActive('link'),
++        align: currentBlockTextAlign(e),
+         bullet: e.isActive('bulletList'),
+         ordered: e.isActive('orderedList'),
+         task: e.isActive('taskList'),
+@@ -531,6 +993,19 @@ export function Ribbon({
        },
      )
    }
@@ -1626,7 +1811,7 @@ index 6a83202..d8ecbe5 100644
    viewTools.push({
      key: 'theme',
      node: (
-@@ -647,6 +941,8 @@ export function Ribbon({
+@@ -647,6 +1122,8 @@ export function Ribbon({
      <div className={`ribbon ${collapse.rootClass}`} ref={collapse.rootRef}>
        {/* quick-access row above the toolbar (save / undo / redo / autosave), same as the docs QAT row */}
        <div className="ribbon-tabs">
@@ -1635,7 +1820,7 @@ index 6a83202..d8ecbe5 100644
          <button
            type="button"
            className="qa-btn"
-@@ -725,6 +1021,8 @@ export function Ribbon({
+@@ -725,6 +1202,8 @@ export function Ribbon({
              onChange={(e) => onToggleAutoSave(e.target.checked)}
            />
          </label>
@@ -1644,39 +1829,116 @@ index 6a83202..d8ecbe5 100644
          <RibbonExpandButton state={collapse} label={t('ribbonExpand')} />
        </div>
  
-@@ -794,6 +1092,14 @@ export function Ribbon({
-               >
+@@ -795,20 +1274,20 @@ export function Ribbon({
                  <i>I</i>
                </IconBtn>
-+              <IconBtn
+               <IconBtn
+-                title={t('strike')}
+-                active={state?.strike}
 +                title="밑줄 (Ctrl+U)"
 +                active={state?.underline}
-+                disabled={off}
+                 disabled={off}
+-                onClick={() => toggleStyle(editor, 'strike')}
 +                onClick={() => toggleStyle(editor, 'underline')}
-+              >
-+                <u>U</u>
-+              </IconBtn>
-               <IconBtn
-                 title={t('strike')}
-                 active={state?.strike}
-@@ -810,6 +1116,7 @@ export function Ribbon({
                >
-                 <mark>ab</mark>
+-                <s>ab</s>
++                <u>U</u>
                </IconBtn>
-+              <InlineColorPicker editor={editor} disabled={off} />
+               <IconBtn
+-                title={t('highlight')}
+-                active={state?.highlight}
++                title={t('strike')}
++                active={state?.strike}
+                 disabled={off}
+-                onClick={() => toggleStyle(editor, 'highlight')}
++                onClick={() => toggleStyle(editor, 'strike')}
+               >
+-                <mark>ab</mark>
++                <s>ab</s>
+               </IconBtn>
                <IconBtn
                  title={t('inlineCode')}
-                 active={state?.code}
+@@ -818,6 +1297,16 @@ export function Ribbon({
+               >
+                 <IconInlineCode size={ICON} />
+               </IconBtn>
++              <HighlightColorPicker editor={editor} active={state?.highlight} disabled={off} />
++              <TextColorPicker editor={editor} disabled={off} />
++              <BgColorPicker editor={editor} disabled={off} />
++              <IconBtn
++                title="서식 지우기"
++                disabled={off}
++                onClick={() => editor?.chain().focus().unsetAllMarks().run()}
++              >
++                <IconClearFormat size={ICON} />
++              </IconBtn>
+               <span className="rb-link-anchor" ref={linkAnchorRef}>
+                 <IconBtn title={t('link')} active={state?.link} disabled={off} onClick={openLink}>
+                   <IconLink size={ICON} />
+@@ -849,6 +1338,47 @@ export function Ribbon({
+ 
+         {!sourceMode && <div className="rb-sep" />}
+ 
++        {!sourceMode && (
++          <div className="ribbon-group">
++            <div className="ribbon-group-items">
++              <IconBtn
++                title="왼쪽 맞춤"
++                active={state?.align === 'left'}
++                disabled={off}
++                onClick={() => setBlockTextAlign(editor, 'left')}
++              >
++                <IconAlign kind="left" size={ICON} />
++              </IconBtn>
++              <IconBtn
++                title="가운데 맞춤"
++                active={state?.align === 'center'}
++                disabled={off}
++                onClick={() => setBlockTextAlign(editor, 'center')}
++              >
++                <IconAlign kind="center" size={ICON} />
++              </IconBtn>
++              <IconBtn
++                title="오른쪽 맞춤"
++                active={state?.align === 'right'}
++                disabled={off}
++                onClick={() => setBlockTextAlign(editor, 'right')}
++              >
++                <IconAlign kind="right" size={ICON} />
++              </IconBtn>
++              <IconBtn
++                title="양쪽 맞춤"
++                active={state?.align === 'justify'}
++                disabled={off}
++                onClick={() => setBlockTextAlign(editor, 'justify')}
++              >
++                <IconAlign kind="justify" size={ICON} />
++              </IconBtn>
++            </div>
++          </div>
++        )}
++
++        {!sourceMode && <div className="rb-sep" />}
++
+         {!sourceMode && (
+           <div className="ribbon-group">
+             <div className="ribbon-group-items">
 diff --git a/apps/markdown/src/renderer/components/SelectionFormatBar.tsx b/apps/markdown/src/renderer/components/SelectionFormatBar.tsx
-index 1f45752..7c2c806 100644
+index 1f45752..f79feb5 100644
 --- a/apps/markdown/src/renderer/components/SelectionFormatBar.tsx
 +++ b/apps/markdown/src/renderer/components/SelectionFormatBar.tsx
-@@ -26,14 +26,88 @@ import {
+@@ -26,14 +26,141 @@ import {
  } from '../editor/formatting'
  import { setInactiveSelectionShown } from '../editor/inactiveSelection'
  import { uiOp } from '../editor/ops'
 -import { IconBullets, IconInlineCode, IconLink, IconNumbered, IconTaskList } from './icons'
 +import { applyInlineColor, TEXT_COLOR_PALETTE } from '../editor/textColor'
++import { applyHighlightColor, HIGHLIGHT_COLORS } from '../editor/highlight'
++import {
++  currentBlockTextAlign,
++  setBlockTextAlign,
++  type BlockTextAlign,
++} from '../editor/textAlign'
 +import { insertCallout } from '../editor/callout'
 +import { insertToggleBlock } from '../editor/toggleBlock'
 +import {
@@ -1745,6 +2007,54 @@ index 1f45752..7c2c806 100644
 +    </svg>
 +  )
 +}
++
++function IconAlignSmall({ kind, size = 15 }: { kind: BlockTextAlign; size?: number }) {
++  return (
++    <svg
++      width={size}
++      height={size}
++      viewBox="0 0 24 24"
++      fill="none"
++      stroke="currentColor"
++      strokeWidth="1.8"
++      strokeLinecap="round"
++      aria-hidden
++    >
++      {kind === 'left' && (
++        <>
++          <path d="M4 6h16" />
++          <path d="M4 10h11" />
++          <path d="M4 14h16" />
++          <path d="M4 18h11" />
++        </>
++      )}
++      {kind === 'center' && (
++        <>
++          <path d="M4 6h16" />
++          <path d="M6.5 10h11" />
++          <path d="M4 14h16" />
++          <path d="M6.5 18h11" />
++        </>
++      )}
++      {kind === 'right' && (
++        <>
++          <path d="M4 6h16" />
++          <path d="M9 10h11" />
++          <path d="M4 14h16" />
++          <path d="M9 18h11" />
++        </>
++      )}
++      {kind === 'justify' && (
++        <>
++          <path d="M4 6h16" />
++          <path d="M4 10h16" />
++          <path d="M4 14h16" />
++          <path d="M4 18h16" />
++        </>
++      )}
++    </svg>
++  )
++}
  
  const MARKS = [
 -  { mark: 'bold', label: 'bold', icon: <b>B</b> },
@@ -1756,7 +2066,6 @@ index 1f45752..7c2c806 100644
 +  { mark: 'italic', label: 'italic' as const, literalLabel: undefined, icon: <i>I</i> },
 +  { mark: 'underline', label: 'bold' as const, literalLabel: '밑줄', icon: <u>U</u> },
 +  { mark: 'strike', label: 'strike' as const, literalLabel: undefined, icon: <s>S</s> },
-+  { mark: 'highlight', label: 'highlight' as const, literalLabel: undefined, icon: <mark>ab</mark> },
 +  {
 +    mark: 'code',
 +    label: 'inlineCode' as const,
@@ -1766,7 +2075,7 @@ index 1f45752..7c2c806 100644
  ] as const
  
  const LISTS = [
-@@ -77,8 +151,8 @@ function FormatButton({
+@@ -77,8 +204,8 @@ function FormatButton({
    children,
  }: {
    label: string
@@ -1777,7 +2086,7 @@ index 1f45752..7c2c806 100644
    disabled?: boolean
    onClick: () => void
    children: ReactNode
-@@ -89,8 +163,12 @@ function FormatButton({
+@@ -89,8 +216,12 @@ function FormatButton({
        className="md-format-btn"
        aria-label={label}
        aria-pressed={active}
@@ -1792,23 +2101,28 @@ index 1f45752..7c2c806 100644
        disabled={disabled}
        onMouseDown={(event) => event.preventDefault()}
        onClick={onClick}
-@@ -115,6 +193,7 @@ export function SelectionFormatBar({
+@@ -115,6 +246,7 @@ export function SelectionFormatBar({
    const dismissed = useRef<Selection | null>(null)
    const [anchor, setAnchor] = useState<ReturnType<typeof rangeAnchor>>(null)
    const [linkUrl, setLinkUrl] = useState<string | null>(null)
-+  const [colorOpen, setColorOpen] = useState(false)
++  const [openTray, setOpenTray] = useState<'none' | 'highlight' | 'textColor' | 'bgColor'>('none')
    const linkOpen = linkUrl !== null
    const ime = useImeEnterGuard()
  
-@@ -122,6 +201,7 @@ export function SelectionFormatBar({
+@@ -122,6 +254,7 @@ export function SelectionFormatBar({
      dismissed.current = editor.state.selection
      setAnchor(null)
      setLinkUrl(null)
-+    setColorOpen(false)
++    setOpenTray('none')
    }, [editor])
  
    const state = useEditorState({
-@@ -138,6 +218,9 @@ export function SelectionFormatBar({
+@@ -135,9 +268,14 @@ export function SelectionFormatBar({
+           active: e.isActive(mark),
+           enabled: e.can().setMark(mark),
+         })),
++        highlight: e.isActive('highlight'),
++        align: currentBlockTextAlign(e),
          lists: LISTS.map(({ node }) => e.isActive(node)),
          link: e.isActive('link'),
          canLink: e.can().setMark('link'),
@@ -1818,23 +2132,23 @@ index 1f45752..7c2c806 100644
        }
      },
    })
-@@ -166,7 +249,10 @@ export function SelectionFormatBar({
+@@ -166,7 +304,10 @@ export function SelectionFormatBar({
            ? previous
            : next,
        )
 -      if (!next) setLinkUrl(null)
 +      if (!next) {
 +        setLinkUrl(null)
-+        setColorOpen(false)
++        setOpenTray('none')
 +      }
      }
      const schedule = () => {
        cancelAnimationFrame(frame)
-@@ -294,10 +380,36 @@ export function SelectionFormatBar({
+@@ -294,10 +435,30 @@ export function SelectionFormatBar({
          event.stopPropagation()
          editor.commands.focus()
          if (linkOpen) setLinkUrl(null)
-+        else if (colorOpen) setColorOpen(false)
++        else if (openTray !== 'none') setOpenTray('none')
          else dismiss()
        }}
      >
@@ -1856,18 +2170,12 @@ index 1f45752..7c2c806 100644
 +          >
 +            <IconRedo size={15} />
 +          </FormatButton>
-+          <FormatButton
-+            label="서식 지우기"
-+            onClick={() => editor.chain().focus().unsetAllMarks().run()}
-+          >
-+            <IconEraser size={15} />
-+          </FormatButton>
 +        </div>
 +        <span className="md-format-sep" />
          <Dropdown
            className="md-format-style"
            value={state.style}
-@@ -314,10 +426,10 @@ export function SelectionFormatBar({
+@@ -314,10 +475,10 @@ export function SelectionFormatBar({
            onPick={(style) => applyBlockStyle(editor, style)}
          />
          <div className="md-format-actions">
@@ -1880,33 +2188,97 @@ index 1f45752..7c2c806 100644
                shortcut={INLINE_SHORTCUTS[mark]}
                active={state.marks[index]!.active}
                disabled={!state.marks[index]!.enabled}
-@@ -332,13 +444,25 @@ export function SelectionFormatBar({
-             active={linkOpen || state.link}
-             disabled={!state.canLink}
-             onClick={() => {
-+              setColorOpen(false)
-               if (linkOpen) editor.commands.focus()
-               setLinkUrl(linkOpen ? null : String(editor.getAttributes('link').href ?? ''))
-             }}
-           >
-             <IconLink size={16} />
-           </FormatButton>
+@@ -326,12 +487,50 @@ export function SelectionFormatBar({
+               {icon}
+             </FormatButton>
+           ))}
 +          <FormatButton
-+            label="글자색 · 배경색"
-+            active={colorOpen || state.hasColor}
++            label="형광펜 색상"
++            shortcut={INLINE_SHORTCUTS.highlight}
++            active={openTray === 'highlight' || state.highlight}
 +            onClick={() => {
 +              setLinkUrl(null)
-+              setColorOpen((v) => !v)
++              setOpenTray((v) => (v === 'highlight' ? 'none' : 'highlight'))
++            }}
++          >
++            <mark className="md-hl-btn-glyph">ab</mark>
++          </FormatButton>
++          <FormatButton
++            label="글자색"
++            active={openTray === 'textColor'}
++            onClick={() => {
++              setLinkUrl(null)
++              setOpenTray((v) => (v === 'textColor' ? 'none' : 'textColor'))
 +            }}
 +          >
 +            <span className="md-color-btn-glyph">A</span>
 +          </FormatButton>
++          <FormatButton
++            label="배경색"
++            active={openTray === 'bgColor'}
++            onClick={() => {
++              setLinkUrl(null)
++              setOpenTray((v) => (v === 'bgColor' ? 'none' : 'bgColor'))
++            }}
++          >
++            <span className="md-bg-btn-glyph">A</span>
++          </FormatButton>
++          <FormatButton
++            label="서식 지우기"
++            onClick={() => editor.chain().focus().unsetAllMarks().run()}
++          >
++            <IconEraser size={15} />
++          </FormatButton>
+           <FormatButton
+             label={t('link')}
+             shortcut={INLINE_SHORTCUTS.link}
+             active={linkOpen || state.link}
+             disabled={!state.canLink}
+             onClick={() => {
++              setOpenTray('none')
+               if (linkOpen) editor.commands.focus()
+               setLinkUrl(linkOpen ? null : String(editor.getAttributes('link').href ?? ''))
+             }}
+@@ -339,6 +538,38 @@ export function SelectionFormatBar({
+             <IconLink size={16} />
+           </FormatButton>
          </div>
++        <span className="md-format-sep" />
++        <div className="md-format-actions">
++          <FormatButton
++            label="왼쪽 맞춤"
++            active={state.align === 'left'}
++            onClick={() => setBlockTextAlign(editor, 'left')}
++          >
++            <IconAlignSmall kind="left" size={15} />
++          </FormatButton>
++          <FormatButton
++            label="가운데 맞춤"
++            active={state.align === 'center'}
++            onClick={() => setBlockTextAlign(editor, 'center')}
++          >
++            <IconAlignSmall kind="center" size={15} />
++          </FormatButton>
++          <FormatButton
++            label="오른쪽 맞춤"
++            active={state.align === 'right'}
++            onClick={() => setBlockTextAlign(editor, 'right')}
++          >
++            <IconAlignSmall kind="right" size={15} />
++          </FormatButton>
++          <FormatButton
++            label="양쪽 맞춤"
++            active={state.align === 'justify'}
++            onClick={() => setBlockTextAlign(editor, 'justify')}
++          >
++            <IconAlignSmall kind="justify" size={15} />
++          </FormatButton>
++        </div>
 +        <span className="md-format-sep" />
          <div className="md-format-actions">
            {LISTS.map(({ list, label, icon }, index) => (
              <FormatButton
-@@ -351,8 +475,54 @@ export function SelectionFormatBar({
+@@ -351,8 +582,91 @@ export function SelectionFormatBar({
                {icon}
              </FormatButton>
            ))}
@@ -1918,7 +2290,40 @@ index 1f45752..7c2c806 100644
 +          </FormatButton>
          </div>
        </div>
-+      {colorOpen && (
++      {openTray === 'highlight' && (
++        <div className="md-format-color-pop" onMouseDown={(e) => e.preventDefault()}>
++          <div className="md-color-section-label">형광펜 색상</div>
++          <div className="md-hl-grid md-hl-grid-row">
++            {HIGHLIGHT_COLORS.map((c) => (
++              <button
++                key={`fhl-${c.id}`}
++                type="button"
++                className="md-color-swatch"
++                title={c.label}
++                style={{ backgroundColor: c.swatch }}
++                onClick={() => {
++                  applyHighlightColor(editor, c.id)
++                  setOpenTray('none')
++                }}
++              >
++                ab
++              </button>
++            ))}
++            <button
++              type="button"
++              className="md-color-swatch md-color-swatch-clear"
++              title="형광펜 해제"
++              onClick={() => {
++                applyHighlightColor(editor, null)
++                setOpenTray('none')
++              }}
++            >
++              ✕
++            </button>
++          </div>
++        </div>
++      )}
++      {openTray === 'textColor' && (
 +        <div className="md-format-color-pop" onMouseDown={(e) => e.preventDefault()}>
 +          <div className="md-color-section-label">글자색</div>
 +          <div className="md-color-grid md-color-grid-10">
@@ -1931,13 +2336,17 @@ index 1f45752..7c2c806 100644
 +                style={{ color: c.text || 'var(--text)' }}
 +                onClick={() => {
 +                  applyInlineColor(editor, 'color', c.id)
-+                  setColorOpen(false)
++                  setOpenTray('none')
 +                }}
 +              >
 +                A
 +              </button>
 +            ))}
 +          </div>
++        </div>
++      )}
++      {openTray === 'bgColor' && (
++        <div className="md-format-color-pop" onMouseDown={(e) => e.preventDefault()}>
 +          <div className="md-color-section-label">배경색</div>
 +          <div className="md-color-grid md-color-grid-10">
 +            {TEXT_COLOR_PALETTE.map((c) => (
@@ -1949,7 +2358,7 @@ index 1f45752..7c2c806 100644
 +                style={{ backgroundColor: c.background || 'transparent' }}
 +                onClick={() => {
 +                  applyInlineColor(editor, 'background', c.id)
-+                  setColorOpen(false)
++                  setOpenTray('none')
 +                }}
 +              >
 +                A
@@ -5112,15 +5521,16 @@ index 0000000..c5cd499
 +  },
 +})
 diff --git a/apps/markdown/src/renderer/editor/extensions.ts b/apps/markdown/src/renderer/editor/extensions.ts
-index e4a691c..71585d9 100644
+index e4a691c..420d818 100644
 --- a/apps/markdown/src/renderer/editor/extensions.ts
 +++ b/apps/markdown/src/renderer/editor/extensions.ts
-@@ -15,6 +15,12 @@ import { AiHighlight } from './aiHighlight'
+@@ -15,6 +15,13 @@ import { AiHighlight } from './aiHighlight'
  import { AiQueueAnchors } from './aiQueueAnchors'
  import { InactiveSelection } from './inactiveSelection'
  import { Highlight } from './highlight'
 +import { Underline } from './underline'
 +import { InlineColor } from './textColor'
++import { BlockTextAlignExt } from './textAlign'
 +import { Callout } from './callout'
 +import { ToggleBlock, ToggleBody, ToggleTitle } from './toggleBlock'
 +import { EmojiSuggest } from './emojiSuggest'
@@ -5128,7 +5538,7 @@ index e4a691c..71585d9 100644
  import { SearchHighlight } from './searchHighlight'
  import { buildMathExtensions } from './math'
  import { Redaction } from './Redaction'
-@@ -47,6 +53,9 @@ import { BlockLink } from './blockId'
+@@ -47,6 +54,9 @@ import { BlockLink } from './blockId'
  import type { BlockLinkOptions } from './blockId'
  import { WikiPasteLive } from './wikiPaste'
  import { FootnoteDefinition, FootnoteNav, FootnoteReference } from './footnote'
@@ -5138,7 +5548,7 @@ index e4a691c..71585d9 100644
  import { t } from '../i18n/locale'
  
  export interface BuildExtensionsOptions {
-@@ -68,6 +77,8 @@ export interface BuildExtensionsOptions {
+@@ -68,6 +78,8 @@ export interface BuildExtensionsOptions {
     * reports to no one and writes to whatever clipboard the environment has.
     */
    blockLink?: Partial<BlockLinkOptions>
@@ -5147,7 +5557,7 @@ index e4a691c..71585d9 100644
  }
  
  export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[] {
-@@ -100,6 +111,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -100,6 +112,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
      CodeSpan,
      StyledHeading,
      StyledHorizontalRule,
@@ -5155,7 +5565,7 @@ index e4a691c..71585d9 100644
      StyledHardBreak,
      StyledListItem,
      LooseBulletList,
-@@ -141,12 +153,25 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -141,12 +154,27 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
        resizable: false,
        renderWrapper: true,
      }),
@@ -5170,6 +5580,8 @@ index e4a691c..71585d9 100644
 +    Underline,
 +    // <span style="color:...;background-color:..."> text & highlight colors
 +    InlineColor,
++    // left / center / right / justify alignment for paragraphs & headings
++    BlockTextAlignExt,
 +    // > [!NOTE] GitHub/Obsidian callouts & <details> toggle blocks
 +    Callout,
 +    ToggleBlock,
@@ -5181,7 +5593,7 @@ index e4a691c..71585d9 100644
      // text the reader withholds from the model: the words stay in the document
      // and in the file, and only the model-facing view replaces them
      Redaction,
-@@ -175,6 +200,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -175,6 +203,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
      }),
      BlockDragHandle,
      BlockKeymap,
@@ -5201,8 +5613,142 @@ index 3dd6c34..e928952 100644
    strike: 'Mod-Shift-x',
    highlight: 'Mod-Shift-m',
    code: 'Mod-Shift-e',
+diff --git a/apps/markdown/src/renderer/editor/highlight.ts b/apps/markdown/src/renderer/editor/highlight.ts
+index 74a06f7..c83e143 100644
+--- a/apps/markdown/src/renderer/editor/highlight.ts
++++ b/apps/markdown/src/renderer/editor/highlight.ts
+@@ -1,25 +1,58 @@
+-import { Mark, mergeAttributes } from '@tiptap/core'
++import { Mark, mergeAttributes, type Editor } from '@tiptap/core'
++import { TextSelection } from '@tiptap/pm/state'
++
++export interface HighlightColorEntry {
++  readonly id: string
++  readonly label: string
++  /** CSS background color; empty string means default yellow (`==text==`) */
++  readonly color: string
++  /** Visual swatch preview color */
++  readonly swatch: string
++}
++
++export const HIGHLIGHT_COLORS: readonly HighlightColorEntry[] = [
++  { id: 'yellow', label: '노랑 (기본)', color: '', swatch: '#fef08a' },
++  { id: 'green', label: '형광 연두', color: '#bbf7d0', swatch: '#bbf7d0' },
++  { id: 'blue', label: '형광 하늘', color: '#bae6fd', swatch: '#bae6fd' },
++  { id: 'pink', label: '형광 분홍', color: '#fbcfe8', swatch: '#fbcfe8' },
++  { id: 'purple', label: '형광 보라', color: '#e9d5ff', swatch: '#e9d5ff' },
++  { id: 'orange', label: '형광 주황', color: '#fed7aa', swatch: '#fed7aa' },
++]
++
++function sanitizeHighlightColor(value: unknown): string | null {
++  if (typeof value !== 'string') return null
++  const v = value.trim()
++  if (!v) return null
++  if (/^(?:#[0-9a-f]{3,8}|(?:rgb|hsl)a?\([\d\s.,%+-]+\)|[a-z]{3,20})$/i.test(v)) {
++    return v
++  }
++  return null
++}
+ 
+ /**
+- * `==highlight==` — Obsidian's text highlight, applied to the real text so it
+- * round-trips as the same syntax. `inclusive: false` and `exitable: true` stop
+- * the mark from growing or bleeding as the caret moves around it (the same
+- * choice the redaction mark makes).
+- *
+- * **In (an open).** marked has no `==` tokenizer; the inline patch in
+- * editor/inlineTokens.ts rewrites `==text==` runs into a synthetic `highlight`
+- * token, and the manager routes that token to `parseMarkdown` below — the same
+- * path the redaction mark rides on.
+- *
+- * **Out (a save).** `renderMarkdown` writes the delimiters back. The
+- * tokenizer's run cannot contain `=` (and cannot span a newline), so an inner
+- * `==` can never close the span early.
++ * `==highlight==` (default yellow, Obsidian syntax) and `<mark style="background-color:...">`
++ * (multi-color highlighter) share one mark so default yellow stays pure `==text==`
++ * while colored highlights round-trip cleanly as standard HTML `<mark>`.
+  */
+ export const Highlight = Mark.create({
+   name: 'highlight',
+   inclusive: false,
+   exitable: true,
+ 
++  addAttributes() {
++    return {
++      color: {
++        default: null,
++        parseHTML: (el) =>
++          sanitizeHighlightColor(el.style?.backgroundColor || el.getAttribute('data-hl-color')),
++        renderHTML: (attrs) => {
++          const c = sanitizeHighlightColor(attrs.color)
++          return c ? { style: `background-color:${c}`, 'data-hl-color': c } : {}
++        },
++      },
++    }
++  },
++
+   parseHTML() {
+     return [{ tag: 'mark' }]
+   },
+@@ -30,14 +63,48 @@ export const Highlight = Mark.create({
+ 
+   markdownTokenName: 'highlight',
+ 
+-  parseMarkdown: (token, helpers) => ({
+-    mark: 'highlight',
+-    content: helpers.parseInline(
+-      (token.tokens as Array<{ type: string; text?: string }> | undefined) ?? [],
+-    ),
+-  }),
++  parseMarkdown: (token: Record<string, unknown>, helpers: any) => {
++    const color = sanitizeHighlightColor(
++      (token.attrs as { color?: unknown } | undefined)?.color ?? null,
++    )
++    return {
++      mark: 'highlight',
++      ...(color ? { attrs: { color } } : {}),
++      content: helpers.parseInline(
++        (token.tokens as Array<{ type: string; text?: string }> | undefined) ?? [],
++      ),
++    }
++  },
+ 
+-  renderMarkdown(node, helpers) {
+-    return `==${helpers.renderChildren(node)}==`
++  renderMarkdown(node: any, helpers: any) {
++    const inner = helpers.renderChildren(node)
++    const c = sanitizeHighlightColor(node.attrs?.color)
++    return c ? `<mark style="background-color:${c}">${inner}</mark>` : `==${inner}==`
+   },
+ })
++
++export function applyHighlightColor(editor: Editor | null, colorId: string | null): boolean {
++  if (!editor) return false
++  const { state } = editor
++  const type = state.schema.marks.highlight
++  if (!type) return false
++  const entry = colorId ? HIGHLIGHT_COLORS.find((c) => c.id === colorId) : null
++
++  const sel = state.selection
++  if (!(sel instanceof TextSelection) || sel.empty) {
++    const tr = state.tr.removeStoredMark(type)
++    if (entry) {
++      tr.addStoredMark(type.create(entry.color ? { color: entry.color } : null))
++    }
++    editor.view.dispatch(tr)
++    return true
++  }
++
++  const { from, to } = sel
++  let tr = state.tr.removeMark(from, to, type)
++  if (entry) {
++    tr = tr.addMark(from, to, type.create(entry.color ? { color: entry.color } : null))
++  }
++  editor.view.dispatch(tr)
++  return true
++}
 diff --git a/apps/markdown/src/renderer/editor/inlineTokens.ts b/apps/markdown/src/renderer/editor/inlineTokens.ts
-index 48e2444..c1afc83 100644
+index 48e2444..cadbf8b 100644
 --- a/apps/markdown/src/renderer/editor/inlineTokens.ts
 +++ b/apps/markdown/src/renderer/editor/inlineTokens.ts
 @@ -1,4 +1,5 @@
@@ -5222,7 +5768,11 @@ index 48e2444..c1afc83 100644
  }
  
  type InlineParser = { parseInlineTokens(tokens: InlineToken[]): JSONContent[] }
-@@ -37,6 +38,7 @@ const FORMATTING_TAGS = new Set([
+@@ -34,9 +35,11 @@ const FORMATTING_TAGS = new Set([
+   'em',
+   'i',
+   'img',
++  'mark',
    's',
    'strike',
    'strong',
@@ -5230,7 +5780,7 @@ index 48e2444..c1afc83 100644
  ])
  /** CommonMark tag names; marked also accepts `_`, which GitHub shows as literal text */
  const TAG_NAME_RE = /^<\/?([a-zA-Z][a-zA-Z0-9-]*)(?=[\s/>])/
-@@ -245,6 +247,181 @@ function highlightTokenStreams(input: InlineToken[]): InlineToken[] {
+@@ -245,6 +248,263 @@ function highlightTokenStreams(input: InlineToken[]): InlineToken[] {
    return out
  }
  
@@ -5278,6 +5828,54 @@ index 48e2444..c1afc83 100644
 +    out.push({
 +      type: 'inlineColor',
 +      attrs: { color, background },
++      tokens: tokens.slice(i + 1, close),
++    })
++    i = close + 1
++  }
++  return out
++}
++
++const MARK_OPEN_RE = /^<mark(?:\b[^>]*)?>$/i
++const MARK_STYLE_RE = /\bstyle\s*=\s*(?:"([^"]*)"|'([^']*)')/i
++const MARK_CLOSE_RE = /^<\/mark\s*>$/i
++
++function markHighlightTokenStreams(tokens: InlineToken[]): InlineToken[] {
++  const out: InlineToken[] = []
++  let i = 0
++  while (i < tokens.length) {
++    const token = tokens[i]!
++    const raw = token.type === 'html' ? (token.raw ?? token.text ?? '').trim() : ''
++    if (!MARK_OPEN_RE.test(raw)) {
++      out.push(token)
++      i += 1
++      continue
++    }
++    let close = -1
++    let depth = 1
++    for (let j = i + 1; j < tokens.length; j++) {
++      const t = tokens[j]!
++      if (t.type !== 'html') continue
++      const r = (t.raw ?? t.text ?? '').trim()
++      if (MARK_OPEN_RE.test(r)) depth += 1
++      else if (MARK_CLOSE_RE.test(r)) {
++        depth -= 1
++        if (depth === 0) {
++          close = j
++          break
++        }
++      }
++    }
++    if (close === -1) {
++      out.push(token)
++      i += 1
++      continue
++    }
++    const styleMatch = MARK_STYLE_RE.exec(raw)
++    const style = styleMatch?.[1] ?? styleMatch?.[2] ?? ''
++    const { background } = extractInlineColorFromStyle(style)
++    out.push({
++      type: 'highlight',
++      ...(background ? { attrs: { color: background } } : {}),
 +      tokens: tokens.slice(i + 1, close),
 +    })
 +    i = close + 1
@@ -5337,8 +5935,36 @@ index 48e2444..c1afc83 100644
 + * Recover those unpaired `**...**` runs inside text tokens and across sibling
 + * tokens (such as inline code spans), matching Notion/Obsidian behavior.
 + */
++function mergeAdjacentTextTokens(tokens: InlineToken[]): InlineToken[] {
++  const out: InlineToken[] = []
++  for (const token of tokens) {
++    const prev = out[out.length - 1]
++    if (
++      prev &&
++      prev.type === 'text' &&
++      !prev.tokens &&
++      prev.text !== undefined &&
++      token.type === 'text' &&
++      !token.tokens &&
++      token.text !== undefined
++    ) {
++      out[out.length - 1] = {
++        ...prev,
++        text: prev.text + token.text,
++        raw: (prev.raw ?? prev.text) + (token.raw ?? token.text),
++      }
++      continue
++    }
++    out.push(token)
++  }
++  return out
++}
++
++const strongText = (token: InlineToken): string | null =>
++  token.type === 'text' && !token.tokens && token.text !== undefined ? token.text : null
++
 +const STRONG_SAME_RE = /(?<!\*)\*\*(?!\s|\*)([^\n]+?)(?<!\s|\*)\*\*(?!\*)/g
-+const STRONG_OPEN_RE = /^((?:[^*]|\*(?!\*))*?)(?<!\*)\*\*(?!\s|\*)([^\n]*)$/
++const STRONG_OPEN_RE = /^([\s\S]*?)(?<!\*)\*\*(?!\s|\*)([^\n]*)$/
 +const STRONG_CLOSE_RE = /^([^\n]*?)(?<!\s|\*)\*\*(?!\*)/
 +
 +function strongSameTokenRuns(tokens: InlineToken[]): InlineToken[] {
@@ -5370,7 +5996,7 @@ index 48e2444..c1afc83 100644
 +  let i = 0
 +  while (i < tokens.length) {
 +    const token = tokens[i]!
-+    const text = plainText(token)
++    const text = strongText(token)
 +    const open = text === null ? null : STRONG_OPEN_RE.exec(text)
 +    if (!open) {
 +      out.push(token)
@@ -5380,13 +6006,19 @@ index 48e2444..c1afc83 100644
 +    let close = -1
 +    let closeMatch: RegExpExecArray | null = null
 +    for (let j = i + 1; j < tokens.length; j++) {
-+      const t = plainText(tokens[j]!)
-+      const m = t === null ? null : STRONG_CLOSE_RE.exec(t)
++      const t = strongText(tokens[j]!)
++      if (t === null) {
++        // do not span across hard line breaks
++        if (tokens[j]!.type === 'br') break
++        continue
++      }
++      const m = STRONG_CLOSE_RE.exec(t)
 +      if (m) {
 +        close = j
 +        closeMatch = m
 +        break
 +      }
++      if (t.includes('\n')) break
 +    }
 +    if (close === -1 || !closeMatch) {
 +      out.push(token)
@@ -5412,14 +6044,15 @@ index 48e2444..c1afc83 100644
  export function patchInlineParsing(manager: unknown): void {
    const parser = manager as InlineParser
    const upstream = parser.parseInlineTokens.bind(parser)
-@@ -256,8 +433,10 @@ export function patchInlineParsing(manager: unknown): void {
+@@ -256,8 +516,11 @@ export function patchInlineParsing(manager: unknown): void {
      // that was already here — the order matters, since redactSpans turns an
      // inert <span> into a token prepareTokens would otherwise have dropped
      const spans = markSpanTokens(redactSpans(tokens))
 -    const prepared = highlightSameTokenRuns(prepareTokens(spans))
 -    return dropNewlineAfterHardBreak(upstream(highlightTokenStreams(prepared)))
-+    const colored = colorSpanTokenStreams(spans)
-+    const prepared = strongSameTokenRuns(highlightSameTokenRuns(prepareTokens(colored)))
++    const colored = markHighlightTokenStreams(colorSpanTokenStreams(spans))
++    const merged = mergeAdjacentTextTokens(prepareTokens(colored))
++    const prepared = strongSameTokenRuns(highlightSameTokenRuns(merged))
 +    const streamed = underlineTokenStreams(strongTokenStreams(highlightTokenStreams(prepared)))
 +    return dropNewlineAfterHardBreak(upstream(streamed))
    }
@@ -5559,11 +6192,44 @@ index 04cecd6..8b33b7b 100644
    addProseMirrorPlugins() {
      const editor = this.editor
      return [
+diff --git a/apps/markdown/src/renderer/editor/markdownEscape.ts b/apps/markdown/src/renderer/editor/markdownEscape.ts
+index 6c39b85..3df353b 100644
+--- a/apps/markdown/src/renderer/editor/markdownEscape.ts
++++ b/apps/markdown/src/renderer/editor/markdownEscape.ts
+@@ -78,7 +78,16 @@ export const BlockStartEscapedParagraph = ImageParagraph.extend({
+   renderMarkdown: (node, h, ctx) => {
+     const text = Paragraph.config.renderMarkdown!(node, h, ctx)
+     // table cells render their paragraph with the table as parent; `|` is escaped there
+-    return ctx?.parentType === 'table' ? text : escapeBlockStarts(text)
++    const escaped = ctx?.parentType === 'table' ? text : escapeBlockStarts(text)
++    const align = node.attrs?.textAlign
++    if (
++      ctx?.parentType !== 'table' &&
++      (align === 'center' || align === 'right' || align === 'justify') &&
++      escaped.trim() !== ''
++    ) {
++      return `<p style="text-align:${align}">${escaped}</p>`
++    }
++    return escaped
+   },
+ })
+ 
 diff --git a/apps/markdown/src/renderer/editor/markdownStyleRenderers.ts b/apps/markdown/src/renderer/editor/markdownStyleRenderers.ts
-index ae86d5c..ebbc421 100644
+index ae86d5c..0602961 100644
 --- a/apps/markdown/src/renderer/editor/markdownStyleRenderers.ts
 +++ b/apps/markdown/src/renderer/editor/markdownStyleRenderers.ts
-@@ -161,10 +161,25 @@ export function renderTable(
+@@ -57,6 +57,10 @@ export const StyledHeading = Heading.extend({
+     if (!node.content) return ''
+     const level = node.attrs?.level ? parseInt(String(node.attrs.level), 10) : 1
+     const text = h.renderChildren(node.content)
++    const align = node.attrs?.textAlign
++    if (align === 'center' || align === 'right' || align === 'justify') {
++      return `<h${level} style="text-align:${align}">${text}</h${level}>`
++    }
+     if (activeMarkdownStyle().setext && level <= 2 && setextSafe(text)) {
+       const width = Math.max(3, ...text.split('\n').map((line) => line.length))
+       return `${text}\n${(level === 1 ? '=' : '-').repeat(width)}`
+@@ -161,10 +165,25 @@ export function renderTable(
    ctx: RenderContext,
  ): string {
    const out = Table.config.renderMarkdown!(node, h, ctx).replace(/^\n+|\n+$/g, '')
@@ -7002,6 +7668,92 @@ index 0000000..dff095b
 +    ]
 +  },
 +})
+diff --git a/apps/markdown/src/renderer/editor/textAlign.ts b/apps/markdown/src/renderer/editor/textAlign.ts
+new file mode 100644
+index 0000000..63dab0e
+--- /dev/null
++++ b/apps/markdown/src/renderer/editor/textAlign.ts
+@@ -0,0 +1,80 @@
++import { Extension, type Editor } from '@tiptap/core'
++
++export type BlockTextAlign = 'left' | 'center' | 'right' | 'justify'
++
++const VALID_ALIGNS = new Set<string>(['left', 'center', 'right', 'justify'])
++
++export function normalizeTextAlign(value: unknown): BlockTextAlign | null {
++  if (typeof value !== 'string') return null
++  const v = value.trim().toLowerCase()
++  return VALID_ALIGNS.has(v) ? (v as BlockTextAlign) : null
++}
++
++declare module '@tiptap/core' {
++  interface Commands<ReturnType> {
++    blockTextAlign: {
++      setBlockTextAlign: (align: BlockTextAlign | null) => ReturnType
++    }
++  }
++}
++
++export function setBlockTextAlign(editor: Editor | null, align: BlockTextAlign): boolean {
++  if (!editor) return false
++  return editor.commands.setBlockTextAlign(align)
++}
++
++export function currentBlockTextAlign(editor: Editor | null): BlockTextAlign {
++  if (!editor) return 'left'
++  const p = editor.getAttributes('paragraph').textAlign
++  const h = editor.getAttributes('heading').textAlign
++  return normalizeTextAlign(p ?? h) ?? 'left'
++}
++
++/**
++ * Block-level text alignment (left / center / right / justify) for paragraphs
++ * and headings. Left alignment serializes as plain Markdown; center / right /
++ * justify serialize as standard HTML `<p style="text-align:...">` / `<hN style="...">`
++ * so alignment round-trips cleanly and renders identically in PDF & print.
++ */
++export const BlockTextAlignExt = Extension.create({
++  name: 'blockTextAlign',
++
++  addGlobalAttributes() {
++    return [
++      {
++        types: ['paragraph', 'heading'],
++        attributes: {
++          textAlign: {
++            default: null,
++            parseHTML: (el) => normalizeTextAlign(el.style?.textAlign || el.getAttribute('align')),
++            renderHTML: (attrs) => {
++              const a = normalizeTextAlign(attrs.textAlign)
++              return a && a !== 'left' ? { style: `text-align:${a}` } : {}
++            },
++          },
++        },
++      },
++    ]
++  },
++
++  addCommands() {
++    return {
++      setBlockTextAlign:
++        (align: BlockTextAlign | null) =>
++        ({ state, dispatch }) => {
++          const next = align === 'left' ? null : normalizeTextAlign(align)
++          const { from, to } = state.selection
++          let tr = state.tr
++          state.doc.nodesBetween(from, to, (node, pos) => {
++            if (node.type.name !== 'paragraph' && node.type.name !== 'heading') return
++            if ((node.attrs.textAlign ?? null) !== next) {
++              tr = tr.setNodeMarkup(pos, undefined, { ...node.attrs, textAlign: next })
++            }
++          })
++          if (!tr.docChanged) return false
++          dispatch?.(tr)
++          return true
++        },
++    }
++  },
++})
 diff --git a/apps/markdown/src/renderer/editor/textColor.ts b/apps/markdown/src/renderer/editor/textColor.ts
 new file mode 100644
 index 0000000..9eec981
@@ -8290,7 +9042,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..d51dadb 100644
+index 3226442..e955d27 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -8647,7 +9399,7 @@ index 3226442..d51dadb 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,985 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,1081 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -9633,6 +10385,102 @@ index 3226442..d51dadb 100644
 +  height: 24px;
 +  font-size: 12px;
 +}
++
++/* ---- Separate Highlight, Text Color, and Background Color Pickers ---- */
++
++.md-hl-wrap {
++  position: relative;
++  display: inline-flex;
++  align-items: center;
++  anchor-name: --md-hl-anchor;
++  anchor-scope: --md-hl-anchor;
++}
++
++.md-bg-wrap {
++  position: relative;
++  display: inline-flex;
++  align-items: center;
++  anchor-name: --md-bg-anchor;
++  anchor-scope: --md-bg-anchor;
++}
++
++.md-hl-btn-glyph {
++  padding: 0 3px;
++  border-radius: 3px;
++  background: #fef08a;
++  color: #1f2328;
++  font-size: 12px;
++  font-weight: 600;
++  line-height: 1.2;
++}
++
++.md-bg-btn-glyph {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  width: 17px;
++  height: 17px;
++  border-radius: 4px;
++  background: #e6eff9;
++  border: 1px solid #93c5fd;
++  color: #1d4ed8;
++  font-size: 11px;
++  font-weight: 700;
++  line-height: 1;
++}
++
++.md-hl-menu {
++  position: fixed;
++  position-anchor: --md-hl-anchor;
++  top: calc(anchor(bottom) + 6px);
++  left: anchor(left);
++  position-try-fallbacks: flip-inline;
++  z-index: 80;
++  width: 224px;
++  padding: 10px;
++  border-radius: 10px;
++  background: var(--surface);
++  border: 1px solid var(--border-strong);
++  box-shadow: 0 10px 28px var(--md-shadow-color, rgba(0, 0, 0, 0.16));
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++}
++
++.md-bg-menu {
++  position: fixed;
++  position-anchor: --md-bg-anchor;
++  top: calc(anchor(bottom) + 6px);
++  left: anchor(left);
++  position-try-fallbacks: flip-inline;
++  z-index: 80;
++  width: 212px;
++  padding: 10px;
++  border-radius: 10px;
++  background: var(--surface);
++  border: 1px solid var(--border-strong);
++  box-shadow: 0 10px 28px var(--md-shadow-color, rgba(0, 0, 0, 0.16));
++  display: flex;
++  flex-direction: column;
++  gap: 6px;
++}
++
++.md-hl-grid {
++  display: grid;
++  grid-template-columns: repeat(7, 1fr);
++  gap: 4px;
++}
++
++.md-hl-grid .md-color-swatch {
++  height: 24px;
++  font-size: 11px;
++  color: #1f2328;
++}
++
++.md-color-swatch-clear {
++  background: var(--canvas) !important;
++  color: var(--text-dim) !important;
++}
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..fd5faee 100644
 --- a/apps/markdown/src/shared/ipc.ts
@@ -10061,10 +10909,10 @@ index 113ee12..b891b2a 100644
  })
 diff --git a/apps/markdown/tests/korean-bold-and-underline.test.ts b/apps/markdown/tests/korean-bold-and-underline.test.ts
 new file mode 100644
-index 0000000..7964cc2
+index 0000000..fb53b49
 --- /dev/null
 +++ b/apps/markdown/tests/korean-bold-and-underline.test.ts
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,127 @@
 +/** @vitest-environment jsdom */
 +import { describe, expect, it } from 'vitest'
 +import { Editor } from '@tiptap/core'
@@ -10072,6 +10920,8 @@ index 0000000..7964cc2
 +import { buildExtensions } from '../src/renderer/editor/extensions'
 +import { patchInlineParsing } from '../src/renderer/editor/inlineTokens'
 +import { uiOp } from '../src/renderer/editor/ops'
++import { applyHighlightColor } from '../src/renderer/editor/highlight'
++import { setBlockTextAlign } from '../src/renderer/editor/textAlign'
 +
 +function makeEditor(markdown = ''): Editor {
 +  const editor = new Editor({
@@ -10116,6 +10966,24 @@ index 0000000..7964cc2
 +    editor.destroy()
 +  })
 +
++  it('parses bold runs inside multi-line bullet list items (exact screenshot regression)', () => {
++    const md = [
++      '- **업무 (Work)**: 내가 맡은 역할·기능·사업 영역 전체 (예: `01. 예산관리`, `02. OO사업`, `03. 일반행정`)',
++      '  → 폴더 체계의 **상단 고정 뼈대(1~2단계)**이며, **`/폴더정리`**로 설계하고 유지합니다.',
++      '- **작업 (Task)**: 그 업무를 구성하는 개별 공문·요청·과제 조각 (예: `261205 하반기 예산 집행 현황 조사`)',
++      '  → 진행 중에는 `00. Inbox(태스크)`에 두고 **`/작업분석` · `/작업처리`**로 수행한 뒤, 완료되면 **`/작업정리`**로 해당 업무 폴더 **하단에 쌓아두는 단위**입니다.',
++    ].join('\n')
++
++    const editor = makeEditor(md)
++    expect(editor.getText()).not.toContain('**')
++    const html = editor.getHTML()
++    expect(html).toContain('<strong>상단 고정 뼈대(1~2단계)</strong>이며')
++    expect(html).toMatch(/<strong>.*<code>\/폴더정리<\/code>.*<\/strong>로/)
++    expect(html).toMatch(/<strong>.*<code>\/작업분석<\/code>.*<code>\/작업처리<\/code>.*<\/strong>로/)
++    expect(html).toMatch(/<strong>.*<code>\/작업정리<\/code>.*<\/strong>로/)
++    editor.destroy()
++  })
++
 +  it('leaves spaced ** operators and inline code ** untouched', () => {
 +    const editor = makeEditor('수식 a ** b ** c 와 코드 `**keep**` 그대로')
 +    const html = editor.getHTML()
@@ -10143,6 +11011,32 @@ index 0000000..7964cc2
 +    expect(uiOp(editor, { op: 'setStyle', target: 'selection', style: 'underline', mode: 'toggle' })).toBe(true)
 +    expect(editor.getHTML()).toContain('<u>테스트</u>')
 +    expect(editor.getMarkdown()).toContain('<u>테스트</u>')
++    editor.destroy()
++  })
++})
++
++describe('Multi-color Highlight & Block Text Alignment', () => {
++  it('supports default yellow ==text== and colored <mark style="background-color:...">', () => {
++    const editor = makeEditor('기본 ==노랑== 그리고 <mark style="background-color:#bbf7d0">연두</mark>')
++    expect(editor.getMarkdown()).toContain('==노랑==')
++    expect(editor.getMarkdown()).toContain('<mark style="background-color:#bbf7d0">연두</mark>')
++
++    editor.commands.setContent('형광펜 테스트')
++    editor.commands.setTextSelection({ from: 1, to: 4 })
++    expect(applyHighlightColor(editor, 'pink')).toBe(true)
++    expect(editor.getMarkdown()).toContain('<mark style="background-color:#fbcfe8">형광펜</mark>')
++    editor.destroy()
++  })
++
++  it('applies left/center/right/justify alignment and serializes non-left alignments', () => {
++    const editor = makeEditor('정렬할 문단')
++    editor.commands.setTextSelection(2)
++    expect(setBlockTextAlign(editor, 'center')).toBe(true)
++    expect(editor.getMarkdown()).toContain('<p style="text-align:center">정렬할 문단</p>')
++    expect(setBlockTextAlign(editor, 'justify')).toBe(true)
++    expect(editor.getMarkdown()).toContain('<p style="text-align:justify">정렬할 문단</p>')
++    expect(setBlockTextAlign(editor, 'left')).toBe(true)
++    expect(editor.getMarkdown().trim()).toBe('정렬할 문단')
 +    editor.destroy()
 +  })
 +})
