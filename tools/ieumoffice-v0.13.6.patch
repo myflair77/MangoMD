@@ -1683,6 +1683,434 @@ index 8816996..862786a 100644
            </button>
          ))
        )}
+diff --git a/apps/markdown/src/renderer/components/TableMenu.tsx b/apps/markdown/src/renderer/components/TableMenu.tsx
+index c72f053..c795342 100644
+--- a/apps/markdown/src/renderer/components/TableMenu.tsx
++++ b/apps/markdown/src/renderer/components/TableMenu.tsx
+@@ -1,4 +1,4 @@
+-import { useEffect, useState } from 'react'
++import { useEffect, useRef, useState } from 'react'
+ import type { ReactNode } from 'react'
+ import type { Editor } from '@tiptap/core'
+ import { useEditorState } from '@tiptap/react'
+@@ -14,6 +14,13 @@ import {
+   IconTableDelete,
+ } from './icons'
+ import { uiOp, type TableAction } from '../editor/ops'
++import {
++  clearTableFilter,
++  findActiveTableContext,
++  isFilterActive,
++  setTableFilter,
++  sortActiveTable,
++} from '../editor/tableSortFilter'
+ 
+ interface Props {
+   editor: Editor | null
+@@ -23,14 +30,74 @@ interface Props {
+   zoom: number
+ }
+ 
++function IconSortAsc({ size = 15 }: { size?: number }) {
++  return (
++    <svg
++      width={size}
++      height={size}
++      viewBox="0 0 24 24"
++      fill="none"
++      stroke="currentColor"
++      strokeWidth="1.9"
++      strokeLinecap="round"
++      strokeLinejoin="round"
++      aria-hidden
++    >
++      <path d="M12 19V5" />
++      <path d="M7 10l5-5 5 5" />
++      <path d="M4 19h5" />
++    </svg>
++  )
++}
++
++function IconSortDesc({ size = 15 }: { size?: number }) {
++  return (
++    <svg
++      width={size}
++      height={size}
++      viewBox="0 0 24 24"
++      fill="none"
++      stroke="currentColor"
++      strokeWidth="1.9"
++      strokeLinecap="round"
++      strokeLinejoin="round"
++      aria-hidden
++    >
++      <path d="M12 5v14" />
++      <path d="M7 14l5 5 5-5" />
++      <path d="M4 5h5" />
++    </svg>
++  )
++}
++
++function IconFilter({ size = 15 }: { size?: number }) {
++  return (
++    <svg
++      width={size}
++      height={size}
++      viewBox="0 0 24 24"
++      fill="none"
++      stroke="currentColor"
++      strokeWidth="1.8"
++      strokeLinecap="round"
++      strokeLinejoin="round"
++      aria-hidden
++    >
++      <path d="M3 5h18l-7 8v5l-4 2v-7L3 5z" />
++    </svg>
++  )
++}
++
+ function Btn({
+   title,
+   danger,
++  active,
+   onClick,
+   children,
+ }: {
+   title: string
+   danger?: boolean
++  active?: boolean
+   onClick: () => void
+   children: ReactNode
+ }) {
+@@ -39,8 +106,9 @@ function Btn({
+   return (
+     <button
+       type="button"
+-      className={`tm-btn${danger ? ' danger' : ''}`}
++      className={`tm-btn${danger ? ' danger' : ''}${active ? ' active' : ''}`}
+       aria-label={title}
++      aria-pressed={active}
+       data-tip={title}
+       onMouseDown={(e) => e.preventDefault()}
+       onClick={onClick}
+@@ -52,18 +120,53 @@ function Btn({
+ 
+ /**
+  * Floating table toolbar shown while the caret is inside a table, docked to
+- * the table's top-right corner. Only markdown-expressible operations: row/
+- * column insert & delete, header-row toggle, delete table (no merge — GFM
+- * tables cannot serialize spans).
++ * the table's top-right corner. Supports row/column insert & delete, header-row
++ * toggle, column sorting (smart numeric/date/Korean), and view-only filtering.
+  */
+ export function TableMenu({ editor, scrollRef, zoom }: Props) {
+   const { t } = useI18n()
+   const [rect, setRect] = useState<{ top: number; left: number } | null>(null)
++  const [filterOpen, setFilterOpen] = useState(false)
++  const [selectedCol, setSelectedCol] = useState(0)
++  const popRef = useRef<HTMLDivElement | null>(null)
+ 
+-  const inTable = useEditorState({
++  const tableCtx = useEditorState({
+     editor,
+-    selector: ({ editor: e }) => Boolean(e?.isActive('table')),
++    selector: ({ editor: e }) => (e ? findActiveTableContext(e.state) : null),
+   })
++  const inTable = tableCtx !== null
++
++  useEffect(() => {
++    if (!inTable) setFilterOpen(false)
++  }, [inTable])
++
++  useEffect(() => {
++    if (tableCtx) {
++      setSelectedCol((prev) =>
++        prev < tableCtx.columns.length ? prev : Math.max(0, tableCtx.columns.length - 1),
++      )
++    }
++  }, [tableCtx?.tablePos, tableCtx?.columns.length])
++
++  useEffect(() => {
++    if (!filterOpen) return
++    const onDown = (e: MouseEvent) => {
++      if (popRef.current?.contains(e.target as Node)) return
++      setFilterOpen(false)
++    }
++    const onKey = (e: KeyboardEvent) => {
++      if (e.key === 'Escape') {
++        e.stopPropagation()
++        setFilterOpen(false)
++      }
++    }
++    window.addEventListener('mousedown', onDown)
++    window.addEventListener('keydown', onKey, true)
++    return () => {
++      window.removeEventListener('mousedown', onDown)
++      window.removeEventListener('keydown', onKey, true)
++    }
++  }, [filterOpen])
+ 
+   useEffect(() => {
+     if (!editor || !inTable) {
+@@ -80,7 +183,7 @@ export function TableMenu({ editor, scrollRef, zoom }: Props) {
+         return
+       }
+       const r = table.getBoundingClientRect()
+-      setRect({ top: r.top - 40, left: Math.max(8, r.right - 8) })
++      setRect({ top: Math.max(8, r.top - 40), left: Math.max(8, r.right - 8) })
+     }
+     reposition()
+     editor.on('selectionUpdate', reposition)
+@@ -96,43 +199,219 @@ export function TableMenu({ editor, scrollRef, zoom }: Props) {
+     }
+   }, [editor, inTable, scrollRef, zoom])
+ 
+-  if (!editor || !inTable || !rect) return null
++  if (!editor || !tableCtx || !rect) return null
+   const run = (action: TableAction) =>
+     uiOp(editor, { op: 'editTable', target: 'selection', action })
+   const ICON = 15
+ 
++  const activeCol = tableCtx.columns[tableCtx.colIndex]
++  const colLabel = activeCol?.label ?? `열 ${tableCtx.colIndex + 1}`
++  const filterOn = isFilterActive(tableCtx.filter)
++  const inspectCol = tableCtx.columns[selectedCol] ?? tableCtx.columns[0]
++
++  const updateQuery = (query: string) => {
++    setTableFilter(editor, tableCtx.tablePos, {
++      ...tableCtx.filter,
++      query,
++    })
++  }
++
++  const toggleColValue = (colIdx: number, val: string, allValues: string[]) => {
++    const current = tableCtx.filter.columnValues[colIdx]
++    const nextSet = new Set(current ?? allValues)
++    if (nextSet.has(val)) nextSet.delete(val)
++    else nextSet.add(val)
++
++    const nextColumnValues = { ...tableCtx.filter.columnValues }
++    if (nextSet.size >= allValues.length) {
++      delete nextColumnValues[colIdx]
++    } else {
++      nextColumnValues[colIdx] = [...nextSet]
++    }
++    setTableFilter(editor, tableCtx.tablePos, {
++      ...tableCtx.filter,
++      columnValues: nextColumnValues,
++    })
++  }
++
++  const toggleAllColValues = (colIdx: number, allValues: string[]) => {
++    const current = tableCtx.filter.columnValues[colIdx]
++    const allSelected = !current || current.length >= allValues.length
++    const nextColumnValues = { ...tableCtx.filter.columnValues }
++    if (allSelected) {
++      nextColumnValues[colIdx] = []
++    } else {
++      delete nextColumnValues[colIdx]
++    }
++    setTableFilter(editor, tableCtx.tablePos, {
++      ...tableCtx.filter,
++      columnValues: nextColumnValues,
++    })
++  }
++
+   return (
+     <div
+-      className="table-menu"
+-      style={{ position: 'fixed', top: rect.top, left: rect.left, transform: 'translateX(-100%)' }}
+-      onMouseDown={(e) => e.preventDefault()}
++      ref={popRef}
++      className="table-menu-anchor"
++      style={{ position: 'fixed', top: rect.top, left: rect.left, transform: 'translateX(-100%)', zIndex: 35 }}
+     >
+-      <Btn title={t('tableRowAbove')} onClick={() => run('addRowBefore')}>
+-        <IconRowInsertAbove size={ICON} />
+-      </Btn>
+-      <Btn title={t('tableRowBelow')} onClick={() => run('addRowAfter')}>
+-        <IconRowInsertBelow size={ICON} />
+-      </Btn>
+-      <Btn title={t('tableDeleteRow')} danger onClick={() => run('deleteRow')}>
+-        <IconRowDelete size={ICON} />
+-      </Btn>
+-      <span className="tm-sep" />
+-      <Btn title={t('tableColLeft')} onClick={() => run('addColumnBefore')}>
+-        <IconColInsertLeft size={ICON} />
+-      </Btn>
+-      <Btn title={t('tableColRight')} onClick={() => run('addColumnAfter')}>
+-        <IconColInsertRight size={ICON} />
+-      </Btn>
+-      <Btn title={t('tableDeleteCol')} danger onClick={() => run('deleteColumn')}>
+-        <IconColDelete size={ICON} />
+-      </Btn>
+-      <span className="tm-sep" />
+-      <Btn title={t('tableToggleHeaderRow')} onClick={() => run('toggleHeaderRow')}>
+-        <IconHeaderRow size={ICON} />
+-      </Btn>
+-      <Btn title={t('tableDeleteTable')} danger onClick={() => run('deleteTable')}>
+-        <IconTableDelete size={ICON} />
+-      </Btn>
++      <div className="table-menu" onMouseDown={(e) => e.preventDefault()}>
++        <Btn title={t('tableRowAbove')} onClick={() => run('addRowBefore')}>
++          <IconRowInsertAbove size={ICON} />
++        </Btn>
++        <Btn title={t('tableRowBelow')} onClick={() => run('addRowAfter')}>
++          <IconRowInsertBelow size={ICON} />
++        </Btn>
++        <Btn title={t('tableDeleteRow')} danger onClick={() => run('deleteRow')}>
++          <IconRowDelete size={ICON} />
++        </Btn>
++        <span className="tm-sep" />
++        <Btn title={t('tableColLeft')} onClick={() => run('addColumnBefore')}>
++          <IconColInsertLeft size={ICON} />
++        </Btn>
++        <Btn title={t('tableColRight')} onClick={() => run('addColumnAfter')}>
++          <IconColInsertRight size={ICON} />
++        </Btn>
++        <Btn title={t('tableDeleteCol')} danger onClick={() => run('deleteColumn')}>
++          <IconColDelete size={ICON} />
++        </Btn>
++        <span className="tm-sep" />
++        <Btn
++          title={`${colLabel} 오름차순 정렬`}
++          onClick={() => sortActiveTable(editor, tableCtx.colIndex, 'asc')}
++        >
++          <IconSortAsc size={ICON} />
++        </Btn>
++        <Btn
++          title={`${colLabel} 내림차순 정렬`}
++          onClick={() => sortActiveTable(editor, tableCtx.colIndex, 'desc')}
++        >
++          <IconSortDesc size={ICON} />
++        </Btn>
++        <Btn
++          title="표 필터"
++          active={filterOpen || filterOn}
++          onClick={() => {
++            if (!filterOpen) setSelectedCol(tableCtx.colIndex)
++            setFilterOpen((v) => !v)
++          }}
++        >
++          <IconFilter size={ICON} />
++        </Btn>
++        <span className="tm-sep" />
++        <Btn title={t('tableToggleHeaderRow')} onClick={() => run('toggleHeaderRow')}>
++          <IconHeaderRow size={ICON} />
++        </Btn>
++        <Btn title={t('tableDeleteTable')} danger onClick={() => run('deleteTable')}>
++          <IconTableDelete size={ICON} />
++        </Btn>
++      </div>
++
++      {filterOpen && (
++        <div
++          className="tm-filter-pop"
++          role="dialog"
++          aria-label="표 필터 및 정렬"
++          onMouseDown={(e) => e.stopPropagation()}
++        >
++          <div className="tm-filter-head">
++            <span className="tm-filter-title">표 필터</span>
++            <span className="tm-filter-count">
++              {tableCtx.visibleRowCount} / {tableCtx.dataRowCount}행
++            </span>
++            {filterOn && (
++              <button
++                type="button"
++                className="tm-filter-clear"
++                onClick={() => clearTableFilter(editor, tableCtx.tablePos)}
++              >
++                초기화
++              </button>
++            )}
++          </div>
++
++          <input
++            type="search"
++            className="tm-filter-search"
++            placeholder="표 전체에서 검색…"
++            value={tableCtx.filter.query}
++            onChange={(e) => updateQuery(e.target.value)}
++          />
++
++          {tableCtx.columns.length > 0 && inspectCol && (
++            <>
++              <div className="tm-filter-col-row">
++                <select
++                  className="tm-filter-col-select"
++                  value={inspectCol.index}
++                  onChange={(e) => setSelectedCol(Number(e.target.value))}
++                >
++                  {tableCtx.columns.map((col) => {
++                    const hasColFilter = col.index in tableCtx.filter.columnValues
++                    return (
++                      <option key={col.index} value={col.index}>
++                        {col.label}
++                        {hasColFilter ? ' ●' : ''}
++                      </option>
++                    )
++                  })}
++                </select>
++                <button
++                  type="button"
++                  className="tm-filter-sort-btn"
++                  title="오름차순 정렬"
++                  onClick={() => sortActiveTable(editor, inspectCol.index, 'asc')}
++                >
++                  ↑ 오름
++                </button>
++                <button
++                  type="button"
++                  className="tm-filter-sort-btn"
++                  title="내림차순 정렬"
++                  onClick={() => sortActiveTable(editor, inspectCol.index, 'desc')}
++                >
++                  ↓ 내림
++                </button>
++              </div>
++
++              <div className="tm-filter-values">
++                <label className="tm-filter-val-item tm-filter-val-all">
++                  <input
++                    type="checkbox"
++                    checked={
++                      !(inspectCol.index in tableCtx.filter.columnValues) ||
++                      tableCtx.filter.columnValues[inspectCol.index]!.length >=
++                        inspectCol.uniqueValues.length
++                    }
++                    onChange={() =>
++                      toggleAllColValues(inspectCol.index, inspectCol.uniqueValues)
++                    }
++                  />
++                  <span>전체 선택 ({inspectCol.uniqueValues.length})</span>
++                </label>
++                {inspectCol.uniqueValues.map((val) => {
++                  const allowed = tableCtx.filter.columnValues[inspectCol.index]
++                  const checked = !allowed || allowed.includes(val)
++                  return (
++                    <label key={val || '__empty__'} className="tm-filter-val-item">
++                      <input
++                        type="checkbox"
++                        checked={checked}
++                        onChange={() =>
++                          toggleColValue(inspectCol.index, val, inspectCol.uniqueValues)
++                        }
++                      />
++                      <span className={val ? undefined : 'tm-filter-empty-val'}>
++                        {val || '(빈 값)'}
++                      </span>
++                    </label>
++                  )
++                })}
++              </div>
++            </>
++          )}
++        </div>
++      )}
+     </div>
+   )
+ }
 diff --git a/apps/markdown/src/renderer/editor/blockDragHandle.ts b/apps/markdown/src/renderer/editor/blockDragHandle.ts
 index 65ca4d7..f2346e4 100644
 --- a/apps/markdown/src/renderer/editor/blockDragHandle.ts
@@ -3530,7 +3958,7 @@ index 0000000..d804721
 +  return card
 +}
 diff --git a/apps/markdown/src/renderer/editor/extensions.ts b/apps/markdown/src/renderer/editor/extensions.ts
-index e4a691c..894d393 100644
+index e4a691c..e2c2f4d 100644
 --- a/apps/markdown/src/renderer/editor/extensions.ts
 +++ b/apps/markdown/src/renderer/editor/extensions.ts
 @@ -15,6 +15,7 @@ import { AiHighlight } from './aiHighlight'
@@ -3541,16 +3969,17 @@ index e4a691c..894d393 100644
  import { SearchHighlight } from './searchHighlight'
  import { buildMathExtensions } from './math'
  import { Redaction } from './Redaction'
-@@ -47,6 +48,8 @@ import { BlockLink } from './blockId'
+@@ -47,6 +48,9 @@ import { BlockLink } from './blockId'
  import type { BlockLinkOptions } from './blockId'
  import { WikiPasteLive } from './wikiPaste'
  import { FootnoteDefinition, FootnoteNav, FootnoteReference } from './footnote'
 +import { PageBreak } from './pageBreak'
 +import { PageView, type PageViewExtensionOptions } from './pageView'
++import { TableSortFilter } from './tableSortFilter'
  import { t } from '../i18n/locale'
  
  export interface BuildExtensionsOptions {
-@@ -68,6 +71,8 @@ export interface BuildExtensionsOptions {
+@@ -68,6 +72,8 @@ export interface BuildExtensionsOptions {
     * reports to no one and writes to whatever clipboard the environment has.
     */
    blockLink?: Partial<BlockLinkOptions>
@@ -3559,7 +3988,7 @@ index e4a691c..894d393 100644
  }
  
  export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[] {
-@@ -100,6 +105,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -100,6 +106,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
      CodeSpan,
      StyledHeading,
      StyledHorizontalRule,
@@ -3567,7 +3996,14 @@ index e4a691c..894d393 100644
      StyledHardBreak,
      StyledListItem,
      LooseBulletList,
-@@ -147,6 +153,8 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -141,12 +148,15 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+       resizable: false,
+       renderWrapper: true,
+     }),
++    TableSortFilter,
+     LooseTaskList.extend({ markdownTokenizer: boundTaskList(TaskList.config.markdownTokenizer!) }),
+     StyledTaskItem.configure({ nested: true }),
+     // KaTeX-rendered $...$ / $$...$$ formulas (issue #100)
      ...buildMathExtensions(),
      // ==highlight== (Obsidian's text highlight)
      Highlight,
@@ -3576,7 +4012,7 @@ index e4a691c..894d393 100644
      // text the reader withholds from the model: the words stay in the document
      // and in the file, and only the model-facing view replaces them
      Redaction,
-@@ -175,6 +183,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -175,6 +185,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
      }),
      BlockDragHandle,
      BlockKeymap,
@@ -4528,6 +4964,407 @@ index 2f131e6..f8b2f83 100644
        item.keywords.some((k) => k.includes(q)),
    )
  }
+diff --git a/apps/markdown/src/renderer/editor/tableSortFilter.ts b/apps/markdown/src/renderer/editor/tableSortFilter.ts
+new file mode 100644
+index 0000000..4ffb64e
+--- /dev/null
++++ b/apps/markdown/src/renderer/editor/tableSortFilter.ts
+@@ -0,0 +1,395 @@
++import { Extension, type Editor } from '@tiptap/core'
++import type { Node as PmNode } from '@tiptap/pm/model'
++import { closeHistory } from '@tiptap/pm/history'
++import { Plugin, PluginKey, TextSelection, type EditorState } from '@tiptap/pm/state'
++import { Decoration, DecorationSet } from '@tiptap/pm/view'
++
++export type SortDirection = 'asc' | 'desc'
++
++export interface TableFilterSpec {
++  /** Global substring query across all columns (case-insensitive) */
++  query: string
++  /**
++   * Per-column allowed exact values (trimmed).
++   * If a column key is absent, that column has no value filter.
++   */
++  columnValues: Record<number, string[]>
++}
++
++export interface TableColumnInfo {
++  index: number
++  label: string
++  uniqueValues: string[]
++}
++
++export interface ActiveTableContext {
++  tablePos: number
++  tableNode: PmNode
++  colIndex: number
++  hasHeaderRow: boolean
++  dataRowCount: number
++  visibleRowCount: number
++  columns: TableColumnInfo[]
++  filter: TableFilterSpec
++}
++
++export const EMPTY_TABLE_FILTER: TableFilterSpec = {
++  query: '',
++  columnValues: {},
++}
++
++export function isFilterActive(spec: TableFilterSpec | undefined): boolean {
++  if (!spec) return false
++  if (spec.query.trim().length > 0) return true
++  return Object.keys(spec.columnValues).length > 0
++}
++
++const koCollator = new Intl.Collator('ko-KR', { numeric: true, sensitivity: 'base' })
++
++const DATE_RE = /^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$/
++
++function parseNumeric(text: string): number | null {
++  const cleaned = text.replace(/[,₩$€£¥원%\s]/g, '')
++  if (!cleaned || !/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(cleaned)) return null
++  const num = Number(cleaned)
++  return Number.isFinite(num) ? num : null
++}
++
++function parseDateMs(text: string): number | null {
++  const m = DATE_RE.exec(text)
++  if (!m) return null
++  const year = Number(m[1])
++  const month = Number(m[2])
++  const day = Number(m[3])
++  if (month < 1 || month > 12 || day < 1 || day > 31) return null
++  return Date.UTC(year, month - 1, day)
++}
++
++/**
++ * Smart cell comparator:
++ * - Empty cells always sort to the bottom regardless of asc/desc.
++ * - Pure numbers (including currency/comma/percent) sort numerically.
++ * - YYYY-MM-DD / YYYY.MM.DD / YYYY/MM/DD sort chronologically.
++ * - Otherwise uses Korean-aware natural collation.
++ */
++export function compareCellValues(aRaw: string, bRaw: string, direction: SortDirection): number {
++  const a = aRaw.trim()
++  const b = bRaw.trim()
++  const aEmpty = a.length === 0
++  const bEmpty = b.length === 0
++  if (aEmpty && bEmpty) return 0
++  if (aEmpty) return 1
++  if (bEmpty) return -1
++
++  const mul = direction === 'asc' ? 1 : -1
++
++  const aNum = parseNumeric(a)
++  const bNum = parseNumeric(b)
++  if (aNum !== null && bNum !== null) {
++    if (aNum !== bNum) return (aNum - bNum) * mul
++  }
++
++  const aDate = parseDateMs(a)
++  const bDate = parseDateMs(b)
++  if (aDate !== null && bDate !== null) {
++    if (aDate !== bDate) return (aDate - bDate) * mul
++  }
++
++  return koCollator.compare(a, b) * mul
++}
++
++function rowHasHeaderCells(row: PmNode): boolean {
++  for (let i = 0; i < row.childCount; i++) {
++    if (row.child(i).type.name === 'tableHeader') return true
++  }
++  return false
++}
++
++function cellText(row: PmNode, colIndex: number): string {
++  if (colIndex < 0 || colIndex >= row.childCount) return ''
++  return row.child(colIndex).textContent.trim()
++}
++
++export function rowMatchesFilter(row: PmNode, spec: TableFilterSpec): boolean {
++  const q = spec.query.trim().toLowerCase()
++  if (q) {
++    let found = false
++    for (let c = 0; c < row.childCount; c++) {
++      if (row.child(c).textContent.toLowerCase().includes(q)) {
++        found = true
++        break
++      }
++    }
++    if (!found) return false
++  }
++  for (const [colKey, allowed] of Object.entries(spec.columnValues)) {
++    const colIdx = Number(colKey)
++    const val = cellText(row, colIdx)
++    if (!allowed.includes(val)) return false
++  }
++  return true
++}
++
++/**
++ * Find the table enclosing the current selection, plus the active column index
++ * and column metadata for sort/filter controls.
++ */
++export function findActiveTableContext(state: EditorState): ActiveTableContext | null {
++  const { $from } = state.selection
++  let tableDepth = -1
++  let cellDepth = -1
++  for (let d = $from.depth; d > 0; d--) {
++    const name = $from.node(d).type.name
++    if (cellDepth === -1 && (name === 'tableCell' || name === 'tableHeader')) {
++      cellDepth = d
++    }
++    if (name === 'table') {
++      tableDepth = d
++      break
++    }
++  }
++  if (tableDepth === -1) return null
++
++  const tableNode = $from.node(tableDepth)
++  const tablePos = $from.before(tableDepth)
++  const colIndex = cellDepth > tableDepth ? $from.index(cellDepth - 1) : 0
++  const hasHeaderRow = tableNode.childCount > 0 && rowHasHeaderCells(tableNode.child(0))
++  const dataStart = hasHeaderRow ? 1 : 0
++  const dataRowCount = Math.max(0, tableNode.childCount - dataStart)
++
++  const colCount = tableNode.childCount > 0 ? tableNode.child(0).childCount : 0
++  const columns: TableColumnInfo[] = []
++  for (let c = 0; c < colCount; c++) {
++    const headerText = hasHeaderRow ? cellText(tableNode.child(0), c) : ''
++    const seen = new Set<string>()
++    for (let r = dataStart; r < tableNode.childCount; r++) {
++      seen.add(cellText(tableNode.child(r), c))
++    }
++    const uniqueValues = [...seen].sort((a, b) => compareCellValues(a, b, 'asc'))
++    columns.push({
++      index: c,
++      label: headerText || `열 ${c + 1}`,
++      uniqueValues,
++    })
++  }
++
++  const filterMap = tableSortFilterKey.getState(state)
++  const filter = filterMap?.get(tablePos) ?? EMPTY_TABLE_FILTER
++  let visibleRowCount = dataRowCount
++  if (isFilterActive(filter)) {
++    visibleRowCount = 0
++    for (let r = dataStart; r < tableNode.childCount; r++) {
++      if (rowMatchesFilter(tableNode.child(r), filter)) visibleRowCount += 1
++    }
++  }
++
++  return {
++    tablePos,
++    tableNode,
++    colIndex,
++    hasHeaderRow,
++    dataRowCount,
++    visibleRowCount,
++    columns,
++    filter,
++  }
++}
++
++/**
++ * Sort data rows of the active table (preserving any header row at index 0)
++ * in a single undoable ProseMirror transaction.
++ */
++export function sortActiveTable(
++  editor: Editor,
++  colIndex: number,
++  direction: SortDirection,
++): boolean {
++  const ctx = findActiveTableContext(editor.state)
++  if (!ctx || ctx.dataRowCount < 2) return false
++
++  const { tablePos, tableNode, hasHeaderRow } = ctx
++  const dataStart = hasHeaderRow ? 1 : 0
++  const rows: Array<{ node: PmNode; index: number }> = []
++  for (let r = dataStart; r < tableNode.childCount; r++) {
++    rows.push({ node: tableNode.child(r), index: r })
++  }
++
++  rows.sort((a, b) => {
++    const cmp = compareCellValues(
++      cellText(a.node, colIndex),
++      cellText(b.node, colIndex),
++      direction,
++    )
++    // Stable tie-breaker by original row order
++    return cmp !== 0 ? cmp : a.index - b.index
++  })
++
++  // Check if order actually changed
++  const unchanged = rows.every((item, i) => item.index === dataStart + i)
++  if (unchanged) return true
++
++  let replaceFrom = tablePos + 1
++  for (let r = 0; r < dataStart; r++) {
++    replaceFrom += tableNode.child(r).nodeSize
++  }
++  const replaceTo = tablePos + tableNode.nodeSize - 1
++
++  // Close the previous history group so Ctrl+Z undoes only this sort step
++  editor.view.dispatch(closeHistory(editor.state.tr))
++
++  const tr = editor.state.tr.replaceWith(
++    replaceFrom,
++    replaceTo,
++    rows.map((r) => r.node),
++  )
++  // Keep caret inside the table so consecutive sorts/filters never dismiss TableMenu
++  const safePos = Math.min(Math.max(tablePos + 2, editor.state.selection.from), tr.doc.content.size - 1)
++  tr.setSelection(TextSelection.near(tr.doc.resolve(safePos)))
++  editor.view.dispatch(tr)
++  editor.view.dispatch(closeHistory(editor.state.tr))
++  return true
++}
++
++type FilterMap = Map<number, TableFilterSpec>
++
++interface FilterMeta {
++  type: 'set' | 'clear'
++  tablePos: number
++  spec?: TableFilterSpec
++}
++
++export const tableSortFilterKey = new PluginKey<FilterMap>('tableSortFilter')
++
++export function setTableFilter(editor: Editor, tablePos: number, spec: TableFilterSpec): void {
++  const tr = editor.state.tr.setMeta(tableSortFilterKey, {
++    type: isFilterActive(spec) ? 'set' : 'clear',
++    tablePos,
++    spec,
++  } satisfies FilterMeta)
++  tr.setMeta('addToHistory', false)
++  tr.setMeta('uiOnly', true)
++  editor.view.dispatch(tr)
++}
++
++export function clearTableFilter(editor: Editor, tablePos: number): void {
++  const tr = editor.state.tr.setMeta(tableSortFilterKey, {
++    type: 'clear',
++    tablePos,
++  } satisfies FilterMeta)
++  tr.setMeta('addToHistory', false)
++  tr.setMeta('uiOnly', true)
++  editor.view.dispatch(tr)
++}
++
++export const TableSortFilter = Extension.create({
++  name: 'tableSortFilter',
++
++  addProseMirrorPlugins() {
++    const editor = this.editor
++    return [
++      new Plugin<FilterMap>({
++        key: tableSortFilterKey,
++        state: {
++          init: () => new Map(),
++          apply(tr, prev, _oldState, newState) {
++            let next = prev
++            if (tr.docChanged && prev.size > 0) {
++              const remapped = new Map<number, TableFilterSpec>()
++              for (const [pos, spec] of prev.entries()) {
++                const mapped = tr.mapping.mapResult(pos)
++                if (mapped.deleted) continue
++                const node = newState.doc.nodeAt(mapped.pos)
++                if (node && node.type.name === 'table') {
++                  remapped.set(mapped.pos, spec)
++                }
++              }
++              next = remapped
++            }
++            const meta = tr.getMeta(tableSortFilterKey) as FilterMeta | undefined
++            if (meta) {
++              next = new Map(next)
++              if (meta.type === 'clear' || !meta.spec || !isFilterActive(meta.spec)) {
++                next.delete(meta.tablePos)
++              } else {
++                next.set(meta.tablePos, meta.spec)
++              }
++            }
++            return next
++          },
++        },
++        props: {
++          decorations(state) {
++            const filters = tableSortFilterKey.getState(state)
++            if (!filters || filters.size === 0) return DecorationSet.empty
++
++            const decos: Decoration[] = []
++            for (const [tablePos, spec] of filters.entries()) {
++              const tableNode = state.doc.nodeAt(tablePos)
++              if (!tableNode || tableNode.type.name !== 'table') continue
++
++              const hasHeader = tableNode.childCount > 0 && rowHasHeaderCells(tableNode.child(0))
++              const dataStart = hasHeader ? 1 : 0
++              let rowPos = tablePos + 1
++              let total = 0
++              let visible = 0
++
++              for (let r = 0; r < tableNode.childCount; r++) {
++                const row = tableNode.child(r)
++                if (r >= dataStart) {
++                  total += 1
++                  if (rowMatchesFilter(row, spec)) {
++                    visible += 1
++                  } else {
++                    decos.push(
++                      Decoration.node(rowPos, rowPos + row.nodeSize, {
++                        class: 'md-table-row-hidden',
++                      }),
++                    )
++                  }
++                }
++                rowPos += row.nodeSize
++              }
++
++              // Status banner directly above the filtered table so hidden rows are always obvious
++              const capturedPos = tablePos
++              const capturedVisible = visible
++              const capturedTotal = total
++              decos.push(
++                Decoration.widget(
++                  tablePos,
++                  () => {
++                    const bar = document.createElement('div')
++                    bar.className = 'md-table-filter-banner'
++                    bar.contentEditable = 'false'
++
++                    const label = document.createElement('span')
++                    label.textContent = `필터 적용 중 (${capturedVisible} / ${capturedTotal}행 표시)`
++                    bar.appendChild(label)
++
++                    const reset = document.createElement('button')
++                    reset.type = 'button'
++                    reset.className = 'md-table-filter-reset'
++                    reset.textContent = '필터 초기화'
++                    reset.addEventListener('mousedown', (e) => e.preventDefault())
++                    reset.addEventListener('click', () => {
++                      clearTableFilter(editor, capturedPos)
++                    })
++                    bar.appendChild(reset)
++                    return bar
++                  },
++                  {
++                    side: -1,
++                    key: `tbl-filter-${capturedPos}-${capturedVisible}-${capturedTotal}`,
++                    ignoreSelection: true,
++                  },
++                ),
++              )
++            }
++
++            return DecorationSet.create(state.doc, decos)
++          },
++        },
++      }),
++    ]
++  },
++})
 diff --git a/apps/markdown/src/renderer/editor/underline.ts b/apps/markdown/src/renderer/editor/underline.ts
 new file mode 100644
 index 0000000..e194637
@@ -4880,7 +5717,7 @@ index 78f2d60..fd7755b 100644
    if (!target.ok || 'canceled' in target) return target
    let task: import('pdfjs-dist').PDFDocumentLoadingTask | undefined
 diff --git a/apps/markdown/src/renderer/export/printHtml.ts b/apps/markdown/src/renderer/export/printHtml.ts
-index 3fe20d0..a2ee596 100644
+index 3fe20d0..0073d20 100644
 --- a/apps/markdown/src/renderer/export/printHtml.ts
 +++ b/apps/markdown/src/renderer/export/printHtml.ts
 @@ -1,5 +1,5 @@
@@ -4904,7 +5741,7 @@ index 3fe20d0..a2ee596 100644
    size: auto;
  }
  * { box-sizing: border-box; }
-@@ -40,6 +42,23 @@ pre code { background: none; padding: 0; font-size: 0.85em; line-height: 1.6; }
+@@ -40,6 +42,25 @@ pre code { background: none; padding: 0; font-size: 0.85em; line-height: 1.6; }
  hr { border: none; border-top: 2px solid #e4e7eb; margin: 1.6em 0; }
  a { color: #0a69da; }
  img { max-width: 100%; height: auto; }
@@ -4922,13 +5759,15 @@ index 3fe20d0..a2ee596 100644
 +}
 +.md-page-break-label,
 +.md-pv-break-widget,
-+.md-pv-footer-widget {
++.md-pv-footer-widget,
++.md-table-filter-banner,
++tr.md-table-row-hidden {
 +  display: none !important;
 +}
  .md-diagram-preview { margin: 0.8em 0; text-align: center; break-inside: avoid; }
  .md-diagram-preview svg { max-width: 100%; height: auto; }
  .tableWrapper { margin: 0.8em 0; }
-@@ -64,13 +83,18 @@ sup.md-footnote-ref { color: #0a69da; font-size: 0.78em; }
+@@ -64,13 +85,18 @@ sup.md-footnote-ref { color: #0a69da; font-size: 0.78em; }
    img { max-width: 100% !important; page-break-inside: avoid; }
  }
  `
@@ -4948,15 +5787,15 @@ index 3fe20d0..a2ee596 100644
    const clone = editorRoot.cloneNode(true) as HTMLElement
    clone.removeAttribute('contenteditable')
    for (const el of clone.querySelectorAll('[contenteditable]'))
-@@ -83,11 +107,18 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -83,11 +109,18 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
      if (mark.tagName === 'SPAN' && mark.attributes.length === 0)
        mark.replaceWith(...mark.childNodes)
    }
 -  // editor-only code block chrome (language picker + copy button) must not print
-+  // editor-only chrome (code block bar, page view visual dividers/footers, separators) must not print
++  // editor-only chrome (code block bar, page view visual dividers/footers, filter banners, separators) must not print
    for (const bar of clone.querySelectorAll(
 -    '.md-codeblock-bar, .md-diagram-error, .ProseMirror-separator',
-+    '.md-codeblock-bar, .md-diagram-error, .ProseMirror-separator, .md-pv-break-widget, .md-pv-footer-widget',
++    '.md-codeblock-bar, .md-diagram-error, .ProseMirror-separator, .md-pv-break-widget, .md-pv-footer-widget, .md-table-filter-banner',
    ))
      bar.remove()
 +  // remove screen-only margin offsets applied by Page View decoration
@@ -4969,7 +5808,7 @@ index 3fe20d0..a2ee596 100644
    // an aliased wiki link prints as its alias, from the literal rather than the
    // view's hidden spans: a link under the caret has none, as it shows its syntax
    for (const link of clone.querySelectorAll('a.wiki-link')) {
-@@ -107,6 +138,9 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -107,6 +140,9 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
    // <base> lets the inlined KaTeX CSS resolve its relative font URLs from the
    // print iframe (which otherwise has no document URL to resolve against)
    const escapedBase = document.baseURI.replace(/"/g, '&quot;')
@@ -4979,7 +5818,7 @@ index 3fe20d0..a2ee596 100644
    return [
      '<!doctype html>',
      '<html>',
-@@ -115,7 +149,7 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -115,7 +151,7 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
      `<base href="${escapedBase}">`,
      `<title>${escapedTitle}</title>`,
      `<style>${katexCss}</style>`,
@@ -5259,7 +6098,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..6ae1efd 100644
+index 3226442..af3ed4e 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -5616,7 +6455,7 @@ index 3226442..6ae1efd 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,362 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,533 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -5978,6 +6817,177 @@ index 3226442..6ae1efd 100644
 +  align-items: center !important;
 +  gap: 6px;
 +  cursor: pointer;
++}
++
++/* ---- Table Sort & Filter ---- */
++
++tr.md-table-row-hidden {
++  display: none !important;
++}
++
++.md-table-filter-banner {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 8px;
++  padding: 5px 10px;
++  margin-bottom: 6px;
++  border-radius: 6px;
++  background: var(--accent-soft);
++  border: 1px solid var(--border);
++  font-size: 12px;
++  color: var(--accent-dark);
++  user-select: none;
++}
++
++.md-table-filter-reset {
++  padding: 2px 8px;
++  border-radius: 4px;
++  border: 1px solid var(--border-strong);
++  background: var(--surface);
++  color: var(--text);
++  font-size: 11px;
++  font-weight: 500;
++  cursor: pointer;
++}
++
++.md-table-filter-reset:hover {
++  background: var(--hover);
++}
++
++.tm-filter-pop {
++  margin-top: 6px;
++  margin-left: auto;
++  width: 268px;
++  padding: 10px;
++  border-radius: 10px;
++  background: var(--surface);
++  border: 1px solid var(--border-strong);
++  box-shadow: 0 10px 28px var(--md-shadow-color, rgba(0, 0, 0, 0.16));
++  display: flex;
++  flex-direction: column;
++  gap: 8px;
++  font-size: 12px;
++  color: var(--text);
++}
++
++.tm-filter-head {
++  display: flex;
++  align-items: center;
++  gap: 6px;
++}
++
++.tm-filter-title {
++  font-weight: 600;
++  font-size: 12.5px;
++}
++
++.tm-filter-count {
++  margin-left: auto;
++  font-size: 11px;
++  color: var(--text-dim);
++  font-variant-numeric: tabular-nums;
++}
++
++.tm-filter-clear {
++  padding: 2px 7px;
++  border-radius: 4px;
++  border: 1px solid var(--border);
++  background: transparent;
++  color: var(--accent-dark);
++  font-size: 11px;
++  cursor: pointer;
++}
++
++.tm-filter-clear:hover {
++  background: var(--accent-soft);
++}
++
++.tm-filter-search {
++  width: 100%;
++  box-sizing: border-box;
++  padding: 5px 8px;
++  border-radius: 6px;
++  border: 1px solid var(--border);
++  background: var(--canvas);
++  color: var(--text);
++  font-size: 12px;
++  outline: none;
++}
++
++.tm-filter-search:focus {
++  border-color: var(--accent);
++  background: var(--surface);
++}
++
++.tm-filter-col-row {
++  display: flex;
++  align-items: center;
++  gap: 4px;
++}
++
++.tm-filter-col-select {
++  flex: 1;
++  min-width: 0;
++  padding: 4px 6px;
++  border-radius: 6px;
++  border: 1px solid var(--border);
++  background: var(--surface);
++  color: var(--text);
++  font-size: 11.5px;
++}
++
++.tm-filter-sort-btn {
++  padding: 4px 6px;
++  border-radius: 5px;
++  border: 1px solid var(--border);
++  background: transparent;
++  color: var(--text);
++  font-size: 11px;
++  cursor: pointer;
++  white-space: nowrap;
++}
++
++.tm-filter-sort-btn:hover {
++  background: var(--hover);
++}
++
++.tm-filter-values {
++  max-height: 170px;
++  overflow-y: auto;
++  border: 1px solid var(--border);
++  border-radius: 6px;
++  padding: 4px;
++  display: flex;
++  flex-direction: column;
++  gap: 2px;
++}
++
++.tm-filter-val-item {
++  display: flex;
++  align-items: center;
++  gap: 6px;
++  padding: 3px 5px;
++  border-radius: 4px;
++  cursor: pointer;
++  user-select: none;
++  font-size: 11.5px;
++}
++
++.tm-filter-val-item:hover {
++  background: var(--hover);
++}
++
++.tm-filter-val-all {
++  font-weight: 600;
++  border-bottom: 1px solid var(--border);
++  margin-bottom: 2px;
++  padding-bottom: 5px;
++}
++
++.tm-filter-empty-val {
++  color: var(--text-dim);
++  font-style: italic;
 +}
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..fd5faee 100644
@@ -6670,6 +7680,140 @@ index 6db7625..f57f300 100644
  })
  
  describe('the Markdown print job PDF', () => {
+diff --git a/apps/markdown/tests/table-sort-filter.test.ts b/apps/markdown/tests/table-sort-filter.test.ts
+new file mode 100644
+index 0000000..5ae6df1
+--- /dev/null
++++ b/apps/markdown/tests/table-sort-filter.test.ts
+@@ -0,0 +1,128 @@
++/** @vitest-environment jsdom */
++import { describe, expect, it } from 'vitest'
++import { Editor } from '@tiptap/core'
++import { Markdown } from '@tiptap/markdown'
++import { buildExtensions } from '../src/renderer/editor/extensions'
++import {
++  clearTableFilter,
++  compareCellValues,
++  findActiveTableContext,
++  setTableFilter,
++  sortActiveTable,
++} from '../src/renderer/editor/tableSortFilter'
++
++function makeEditor(markdown: string): Editor {
++  const editor = new Editor({
++    extensions: [
++      Markdown,
++      ...buildExtensions({
++        slashController: {
++          onOpen: () => {},
++          onUpdate: () => {},
++          onKeyDown: () => false,
++          onClose: () => {},
++        },
++        slashItems: () => [],
++      }),
++    ],
++  })
++  editor.commands.setContent(markdown, { contentType: 'markdown' })
++  return editor
++}
++
++function firstCellPos(editor: Editor): number {
++  let found = 1
++  editor.state.doc.descendants((node, pos) => {
++    if (node.type.name === 'tableHeader' || node.type.name === 'tableCell') {
++      found = pos + 2
++      return false
++    }
++    return true
++  })
++  return found
++}
++
++function tableColumnTexts(editor: Editor, colIndex: number): string[] {
++  const out: string[] = []
++  editor.state.doc.descendants((node) => {
++    if (node.type.name === 'table') {
++      for (let r = 0; r < node.childCount; r++) {
++        out.push(node.child(r).child(colIndex).textContent.trim())
++      }
++      return false
++    }
++    return true
++  })
++  return out
++}
++
++describe('compareCellValues', () => {
++  it('sorts numbers, currency, dates, Korean text, and keeps blanks at the bottom', () => {
++    expect(compareCellValues('2', '10', 'asc')).toBeLessThan(0)
++    expect(compareCellValues('900원', '1,200원', 'asc')).toBeLessThan(0)
++    expect(compareCellValues('2026-01-05', '2026-12-06', 'asc')).toBeLessThan(0)
++    expect(compareCellValues('가나다', '다라마', 'asc')).toBeLessThan(0)
++    expect(compareCellValues('', '1', 'asc')).toBeGreaterThan(0)
++    expect(compareCellValues('', '1', 'desc')).toBeGreaterThan(0)
++  })
++})
++
++describe('Table sort and view-only filter', () => {
++  const SAMPLE_TABLE = [
++    '| 이름 | 금액 | 상태 |',
++    '| --- | --- | --- |',
++    '| 다영 | 10,000원 | 완료 |',
++    '| 가람 | 2,000원 | 진행 |',
++    '| 나래 | 500원 | 완료 |',
++  ].join('\n')
++
++  it('sorts data rows while preserving the header row and supports single-step undo', () => {
++    const editor = makeEditor(SAMPLE_TABLE)
++    editor.commands.setTextSelection(firstCellPos(editor))
++
++    // Sort by column 1 (금액) ascending: 500원 -> 2,000원 -> 10,000원
++    expect(sortActiveTable(editor, 1, 'asc')).toBe(true)
++    expect(tableColumnTexts(editor, 0)).toEqual(['이름', '나래', '가람', '다영'])
++    expect(tableColumnTexts(editor, 1)).toEqual(['금액', '500원', '2,000원', '10,000원'])
++
++    // Sort by column 0 (이름) descending: 다영 -> 나래 -> 가람
++    expect(sortActiveTable(editor, 0, 'desc')).toBe(true)
++    expect(tableColumnTexts(editor, 0)).toEqual(['이름', '다영', '나래', '가람'])
++
++    // Undo restores previous order
++    editor.commands.undo()
++    expect(tableColumnTexts(editor, 0)).toEqual(['이름', '나래', '가람', '다영'])
++    editor.destroy()
++  })
++
++  it('filters visible rows without altering underlying Markdown data', () => {
++    const editor = makeEditor(SAMPLE_TABLE)
++    editor.commands.setTextSelection(firstCellPos(editor))
++
++    const ctx0 = findActiveTableContext(editor.state)!
++    expect(ctx0.dataRowCount).toBe(3)
++    expect(ctx0.visibleRowCount).toBe(3)
++
++    // Filter column 2 (상태) to only '완료'
++    setTableFilter(editor, ctx0.tablePos, { query: '', columnValues: { 2: ['완료'] } })
++    const ctx1 = findActiveTableContext(editor.state)!
++    expect(ctx1.visibleRowCount).toBe(2)
++
++    // Add global search '나래' -> 1 visible row
++    setTableFilter(editor, ctx0.tablePos, { query: '나래', columnValues: { 2: ['완료'] } })
++    const ctx2 = findActiveTableContext(editor.state)!
++    expect(ctx2.visibleRowCount).toBe(1)
++
++    // Markdown source still preserves all 3 rows untouched
++    const md = editor.getMarkdown()
++    expect(md).toContain('다영')
++    expect(md).toContain('가람')
++    expect(md).toContain('나래')
++
++    // Clear filter restores all 3 visible rows
++    clearTableFilter(editor, ctx0.tablePos)
++    const ctx3 = findActiveTableContext(editor.state)!
++    expect(ctx3.visibleRowCount).toBe(3)
++    editor.destroy()
++  })
++})
 diff --git a/apps/shell/mango.config.ts b/apps/shell/mango.config.ts
 new file mode 100644
 index 0000000..9d42730
