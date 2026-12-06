@@ -111,9 +111,7 @@
   <line x1="254" y1="164" x2="702" y2="164" stroke="#f0f1f5"/>
   <!-- Document Title -->
   <text x="254" y="196" font-size="21" font-weight="700" fill="#111827">2026 프로젝트 실무 가이드</text>
-  <text x="254" y="218" font-size="12" fill="#4b5563">순수 Markdown 문서를 로컬에서 바로 편집하고 </text>
-  <text x="488" y="218" font-size="12" font-weight="700" fill="#185abd">[[예산_집계표]]</text>
-  <text x="580" y="218" font-size="12" fill="#4b5563">와 연결합니다.</text>
+  <text x="254" y="218" font-size="12" fill="#4b5563">순수 Markdown 문서를 로컬에서 바로 편집하고 <tspan font-weight="700" fill="#185abd">[[예산_집계표]]</tspan>와 연결합니다.</text>
 
   <!-- Notion-style Callout -->
   <rect x="254" y="234" width="448" height="58" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>

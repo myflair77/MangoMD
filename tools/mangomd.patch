@@ -899,7 +899,7 @@ index 9e79b3e..99ae795 100644
  // open documents dragged from the OS onto this tab as a new shell tab
  installDropOpenBridge()
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..1840632 100644
+index a202798..c245f43 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -55,7 +55,7 @@ import { readSourceText, writeSourceText, type SourceTextFormat } from '../share
@@ -1580,7 +1580,7 @@ index a202798..1840632 100644
        />
        {status === 'loading' && <div className="center-note">{t('loading')}</div>}
        <div className="app-main" style={status === 'ready' ? undefined : { display: 'none' }}>
-@@ -1611,6 +1980,13 @@ export default function App() {
+@@ -1611,6 +1980,14 @@ export default function App() {
              )}
            </div>
          )}
@@ -1589,12 +1589,13 @@ index a202798..1840632 100644
 +            currentPath={filePath}
 +            onOpen={(path) => void window.markdownApi.openSourcePath(path)}
 +            onClose={toggleExplorer}
++            onQuickOpen={() => setQuickOpenOpen(true)}
 +          />
 +        )}
          {outlineOpen && !sourceMode && (
            <OutlinePane
              items={outlineItems}
-@@ -1619,15 +1995,6 @@ export default function App() {
+@@ -1619,15 +1996,6 @@ export default function App() {
              onResize={setOutlineWidth}
            />
          )}
@@ -1610,7 +1611,7 @@ index a202798..1840632 100644
          <div className="app-content">
            {showFind && findTarget && (
              <FindPanel
-@@ -1658,24 +2025,125 @@ export default function App() {
+@@ -1658,24 +2026,125 @@ export default function App() {
                />
              </div>
            ) : (
@@ -1742,7 +1743,7 @@ index a202798..1840632 100644
            )}
            <footer className="status-bar">
              <div className="status-left">
-@@ -1696,6 +2164,16 @@ export default function App() {
+@@ -1696,6 +2165,16 @@ export default function App() {
                    {t('statusChars', {
                      n: docStats.chars,
                    })}
@@ -1759,7 +1760,7 @@ index a202798..1840632 100644
                  </span>
                )}
              </div>
-@@ -1735,6 +2213,19 @@ export default function App() {
+@@ -1735,6 +2214,19 @@ export default function App() {
              </div>
            </footer>
          </div>
@@ -1779,7 +1780,7 @@ index a202798..1840632 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1781,6 +2272,75 @@ export default function App() {
+@@ -1781,6 +2273,75 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -1855,7 +1856,7 @@ index a202798..1840632 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2358,7 @@ export default function App() {
+@@ -1798,6 +2359,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -3502,38 +3503,134 @@ index 0000000..5f949f8
 +}
 diff --git a/apps/markdown/src/renderer/components/FileExplorerPane.tsx b/apps/markdown/src/renderer/components/FileExplorerPane.tsx
 new file mode 100644
-index 0000000..a352d74
+index 0000000..24727fd
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/FileExplorerPane.tsx
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,314 @@
 +import { useCallback, useEffect, useMemo, useState } from 'react'
 +import type { WikiNoteEntry } from '../../shared/ipc'
++
++const DEFAULT_WIDTH = 248
++const MIN_WIDTH = 180
++const MAX_WIDTH = 480
++
++export interface ExplorerFolderNode {
++  kind: 'folder'
++  key: string
++  name: string
++  children: ExplorerTreeNode[]
++}
++
++export interface ExplorerFileNode {
++  kind: 'file'
++  key: string
++  name: string
++  isMarkdown: boolean
++  ext: string
++  entry: WikiNoteEntry
++}
++
++export type ExplorerTreeNode = ExplorerFolderNode | ExplorerFileNode
++
++/** Build a sorted nested folder/file tree from flat vault entries. */
++export function buildExplorerTree(entries: ReadonlyArray<WikiNoteEntry>): ExplorerTreeNode[] {
++  const root: ExplorerFolderNode = { kind: 'folder', key: '', name: '', children: [] }
++  const folderMap = new Map<string, ExplorerFolderNode>([['', root]])
++
++  const ensureFolder = (folderPath: string): ExplorerFolderNode => {
++    const existing = folderMap.get(folderPath)
++    if (existing) return existing
++    const parts = folderPath.split('/')
++    let acc = ''
++    let parent = root
++    for (const part of parts) {
++      acc = acc ? `${acc}/${part}` : part
++      let node = folderMap.get(acc)
++      if (!node) {
++        node = { kind: 'folder', key: acc, name: part, children: [] }
++        folderMap.set(acc, node)
++        parent.children.push(node)
++      }
++      parent = node
++    }
++    return parent
++  }
++
++  for (const entry of entries) {
++    const cleanRel = entry.relPath.replaceAll('\\', '/').replace(/^\/+/, '')
++    const slash = cleanRel.lastIndexOf('/')
++    const folderPath = slash > 0 ? cleanRel.slice(0, slash) : ''
++    const parent = ensureFolder(folderPath)
++    const isMarkdown = /\.(md|markdown)$/i.test(entry.file)
++    const dot = entry.file.lastIndexOf('.')
++    const ext = dot > 0 ? entry.file.slice(dot + 1).toLowerCase() : ''
++    parent.children.push({
++      kind: 'file',
++      key: entry.path,
++      name: isMarkdown ? entry.name : entry.file,
++      isMarkdown,
++      ext,
++      entry,
++    })
++  }
++
++  const sortChildren = (nodes: ExplorerTreeNode[]) => {
++    nodes.sort((a, b) => {
++      if (a.kind !== b.kind) return a.kind === 'folder' ? -1 : 1
++      return a.name.localeCompare(b.name, 'ko', { numeric: true })
++    })
++    for (const n of nodes) {
++      if (n.kind === 'folder') sortChildren(n.children)
++    }
++  }
++  sortChildren(root.children)
++  return root.children
++}
++
++function fileIconFor(node: ExplorerFileNode): string {
++  if (node.isMarkdown) return '📄'
++  if (node.ext === 'pdf') return '📕'
++  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif'].includes(node.ext)) return '🖼'
++  if (['xlsx', 'xls', 'csv', 'ods'].includes(node.ext)) return '📊'
++  if (['docx', 'doc', 'odt', 'hwp', 'hwpx'].includes(node.ext)) return '📝'
++  return '📎'
++}
 +
 +interface Props {
 +  currentPath: string | null
 +  onOpen: (path: string) => void
 +  onClose: () => void
++  onQuickOpen?: () => void
 +}
 +
 +/**
-+ * Collapsible left-hand local folder explorer listing Markdown notes in the
-+ * current folder/vault. Reuses `markdownApi.listWikiNotes()`.
++ * Collapsible & resizable left-hand Obsidian-style folder tree explorer
++ * listing Markdown notes and optional attachments in the current folder/vault.
 + */
-+export function FileExplorerPane({ currentPath, onOpen, onClose }: Props) {
-+  const [notes, setNotes] = useState<WikiNoteEntry[]>([])
++export function FileExplorerPane({ currentPath, onOpen, onClose, onQuickOpen }: Props) {
++  const [entries, setEntries] = useState<WikiNoteEntry[]>([])
 +  const [loading, setLoading] = useState(true)
 +  const [query, setQuery] = useState('')
++  const [showAttachments, setShowAttachments] = useState(
++    () => localStorage.getItem('mdapp.explorerShowAttachments') !== '0',
++  )
++  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
++  const [width, setWidth] = useState<number>(() => {
++    const saved = Number(localStorage.getItem('mdapp.explorerWidth'))
++    return Number.isFinite(saved) && saved >= MIN_WIDTH && saved <= MAX_WIDTH
++      ? saved
++      : DEFAULT_WIDTH
++  })
++  const [resizing, setResizing] = useState(false)
 +
 +  const refresh = useCallback(() => {
 +    setLoading(true)
 +    window.markdownApi
 +      ?.listWikiNotes?.()
 +      .then((items) => {
-+        const mdOnly = items.filter((it) => /\.(md|markdown)$/i.test(it.file))
-+        mdOnly.sort((a, b) => a.relPath.localeCompare(b.relPath, 'ko', { numeric: true }))
-+        setNotes(mdOnly)
++        setEntries(items)
 +      })
-+      .catch(() => setNotes([]))
++      .catch(() => setEntries([]))
 +      .finally(() => setLoading(false))
 +  }, [])
 +
@@ -3541,20 +3638,127 @@ index 0000000..a352d74
 +    refresh()
 +  }, [refresh, currentPath])
 +
-+  const filtered = useMemo(() => {
++  const filteredEntries = useMemo(() => {
 +    const q = query.trim().toLowerCase()
-+    if (!q) return notes
-+    return notes.filter(
-+      (n) => n.name.toLowerCase().includes(q) || n.relPath.toLowerCase().includes(q),
-+    )
-+  }, [notes, query])
++    return entries.filter((it) => {
++      const isMd = /\.(md|markdown)$/i.test(it.file)
++      if (!showAttachments && !isMd) return false
++      if (!q) return true
++      return (
++        it.name.toLowerCase().includes(q) ||
++        it.file.toLowerCase().includes(q) ||
++        it.relPath.toLowerCase().includes(q)
++      )
++    })
++  }, [entries, query, showAttachments])
 +
++  const tree = useMemo(() => buildExplorerTree(filteredEntries), [filteredEntries])
 +  const normalizedCurrent = (currentPath ?? '').replace(/\\/g, '/').toLowerCase()
++  const isSearching = query.trim().length > 0
++
++  const toggleFolder = (key: string) => {
++    setCollapsed((prev) => {
++      const next = new Set(prev)
++      if (next.has(key)) next.delete(key)
++      else next.add(key)
++      return next
++    })
++  }
++
++  const toggleAttachments = (checked: boolean) => {
++    setShowAttachments(checked)
++    localStorage.setItem('mdapp.explorerShowAttachments', checked ? '1' : '0')
++  }
++
++  const onResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
++    if (e.button !== 0) return
++    e.preventDefault()
++    const startX = e.clientX
++    const startWidth = width
++    let latest = startWidth
++    setResizing(true)
++    document.body.classList.add('md-is-resizing-h')
++
++    const onMove = (ev: PointerEvent) => {
++      ev.preventDefault()
++      latest = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.round(startWidth + (ev.clientX - startX))))
++      setWidth(latest)
++    }
++    const onUp = () => {
++      window.removeEventListener('pointermove', onMove, true)
++      window.removeEventListener('pointerup', onUp, true)
++      window.removeEventListener('pointercancel', onUp, true)
++      document.body.classList.remove('md-is-resizing-h')
++      setResizing(false)
++      localStorage.setItem('mdapp.explorerWidth', String(latest))
++    }
++    window.addEventListener('pointermove', onMove, true)
++    window.addEventListener('pointerup', onUp, true)
++    window.addEventListener('pointercancel', onUp, true)
++  }
++
++  const renderNodes = (nodes: ExplorerTreeNode[], depth: number) =>
++    nodes.map((node) => {
++      if (node.kind === 'folder') {
++        const isClosed = !isSearching && collapsed.has(node.key)
++        return (
++          <div key={`folder:${node.key}`} className="md-explorer-folder-group">
++            <button
++              type="button"
++              className="md-explorer-folder-row"
++              style={{ paddingLeft: `${8 + depth * 14}px` }}
++              aria-expanded={!isClosed}
++              onClick={() => toggleFolder(node.key)}
++            >
++              <span className="md-explorer-chevron">{isClosed ? '▸' : '▾'}</span>
++              <span className="md-explorer-icon" aria-hidden="true">
++                📁
++              </span>
++              <span className="md-explorer-folder-name">{node.name}</span>
++            </button>
++            {!isClosed && renderNodes(node.children, depth + 1)}
++          </div>
++        )
++      }
++
++      const isCurrent = node.entry.path.replace(/\\/g, '/').toLowerCase() === normalizedCurrent
++      return (
++        <button
++          key={node.key}
++          type="button"
++          className={`md-explorer-item${isCurrent ? ' active' : ''}${node.isMarkdown ? '' : ' is-attachment'}`}
++          style={{ paddingLeft: `${12 + depth * 14}px` }}
++          title={node.entry.relPath}
++          onClick={() => onOpen(node.entry.path)}
++        >
++          <span className="md-explorer-icon" aria-hidden="true">
++            {fileIconFor(node)}
++          </span>
++          <span className="md-explorer-item-name">{node.name}</span>
++        </button>
++      )
++    })
 +
 +  return (
-+    <aside className="md-explorer-pane" aria-label="로컬 폴더 탐색기">
++    <aside
++      className={`md-explorer-pane${resizing ? ' is-resizing' : ''}`}
++      style={{ width: `${width}px` }}
++      aria-label="로컬 폴더 탐색기"
++    >
++      <div
++        className="md-explorer-resizer"
++        role="separator"
++        aria-orientation="vertical"
++        aria-label="파일 탐색기 너비 조절"
++        title="드래그하여 너비 조절 (더블클릭: 기본 크기)"
++        onPointerDown={onResizeStart}
++        onDoubleClick={() => {
++          setWidth(DEFAULT_WIDTH)
++          localStorage.setItem('mdapp.explorerWidth', String(DEFAULT_WIDTH))
++        }}
++      />
 +      <div className="md-explorer-head">
-+        <span className="md-explorer-title">폴더 탐색기</span>
++        <span className="md-explorer-title">파일 탐색기</span>
 +        <div className="md-explorer-actions">
 +          <button
 +            type="button"
@@ -3582,36 +3786,38 @@ index 0000000..a352d74
 +          placeholder="파일 이름 필터..."
 +          onChange={(e) => setQuery(e.target.value)}
 +        />
++        <label className="md-explorer-att-toggle" title="PDF·이미지 등 첨부파일도 함께 표시">
++          <input
++            type="checkbox"
++            checked={showAttachments}
++            onChange={(e) => toggleAttachments(e.target.checked)}
++          />
++          <span>첨부파일</span>
++        </label>
 +      </div>
 +
 +      <div className="md-explorer-list">
 +        {loading ? (
 +          <div className="md-explorer-empty">불러오는 중...</div>
-+        ) : filtered.length === 0 ? (
++        ) : tree.length === 0 ? (
 +          <div className="md-explorer-empty">
-+            {currentPath ? '표시할 Markdown 파일이 없습니다.' : '저장된 파일을 열면 폴더 목록이 표시됩니다.'}
++            {currentPath
++              ? '표시할 파일이 없습니다.'
++              : '저장된 파일을 열면 폴더 목록이 표시됩니다.'}
 +          </div>
 +        ) : (
-+          filtered.map((note) => {
-+            const isCurrent = note.path.replace(/\\/g, '/').toLowerCase() === normalizedCurrent
-+            const folder = note.relPath.includes('/')
-+              ? note.relPath.slice(0, note.relPath.lastIndexOf('/'))
-+              : ''
-+            return (
-+              <button
-+                key={note.path}
-+                type="button"
-+                className={`md-explorer-item${isCurrent ? ' active' : ''}`}
-+                title={note.relPath}
-+                onClick={() => onOpen(note.path)}
-+              >
-+                <span className="md-explorer-item-name">{note.name}</span>
-+                {folder && <span className="md-explorer-item-folder">{folder}</span>}
-+              </button>
-+            )
-+          })
++          renderNodes(tree, 0)
 +        )}
 +      </div>
++
++      {onQuickOpen && (
++        <div className="md-explorer-footer">
++          <button type="button" className="md-explorer-quick-btn" onClick={onQuickOpen}>
++            <span>⚡ 빠른 열기</span>
++            <kbd>Ctrl+O</kbd>
++          </button>
++        </div>
++      )}
 +    </aside>
 +  )
 +}
@@ -4138,7 +4344,7 @@ index 0000000..f5f8a70
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..f96a5bc 100644
+index 6a83202..b7a387f 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -5172,7 +5378,7 @@ index 6a83202..f96a5bc 100644
          </button>
          <QuickPrintButton
            lang={lang}
-@@ -725,246 +1538,1225 @@ export function Ribbon({
+@@ -725,246 +1538,1234 @@ export function Ribbon({
              onChange={(e) => onToggleAutoSave(e.target.checked)}
            />
          </label>
@@ -5484,16 +5690,6 @@ index 6a83202..f96a5bc 100644
 -                    />
 -                    <button type="button" disabled={!linkUrl.trim()} onClick={applyLink}>
 -                      {t('linkApply')}
--                    </button>
--                  </span>
--                )}
--              </span>
--              <IconBtn title={t('blockLink')} disabled={off} onClick={onCopyBlockLink}>
--                <IconBlockLink size={ICON} />
--              </IconBtn>
--            </div>
--          </div>
--        )}
 +              {/* 구획 3: 문단 (2행 + 편집 기호 토글) */}
 +              <div className="ribbon-group">
 +                <div className="ribbon-group-items">
@@ -5602,40 +5798,9 @@ index 6a83202..f96a5bc 100644
 +                </div>
 +                <div className="ribbon-group-label">단락</div>
 +              </div>
- 
--        {!sourceMode && <div className="rb-sep" />}
++
 +              <div className="rb-sep" />
- 
--        {!sourceMode && (
--          <div className="ribbon-group">
--            <div className="ribbon-group-items">
--              <IconBtn
--                title={t('bulletList')}
--                active={state?.bullet}
--                disabled={off}
--                onClick={() => toggleList(editor, 'bullet')}
--              >
--                <IconBullets size={ICON} />
--              </IconBtn>
--              <IconBtn
--                title={t('orderedList')}
--                active={state?.ordered}
--                disabled={off}
--                onClick={() => toggleList(editor, 'ordered')}
--              >
--                <IconNumbered size={ICON} />
--              </IconBtn>
--              <IconBtn
--                title={t('taskList')}
--                active={state?.task}
--                disabled={off}
--                onClick={() => toggleList(editor, 'task')}
--              >
--                <IconTaskList size={ICON} />
--              </IconBtn>
--            </div>
--          </div>
--        )}
++
 +              {/* 구획 4: MS Word 스타일 넓은 라이브 스타일 갤러리 */}
 +              <div className="ribbon-group">
 +                <div className="ribbon-group-items">
@@ -5677,42 +5842,9 @@ index 6a83202..f96a5bc 100644
 +                </div>
 +                <div className="ribbon-group-label">스타일</div>
 +              </div>
- 
--        {!sourceMode && <div className="rb-sep" />}
++
 +              <div className="rb-sep" />
- 
--        {!sourceMode && (
--          <div className="ribbon-group">
--            <div className="ribbon-group-items">
--              <IconBtn
--                title={t('insertTable')}
--                disabled={off}
--                onClick={() => editor && uiOp(editor, { op: 'insertTable', after: 'selection' })}
--              >
--                <IconTable size={ICON} />
--              </IconBtn>
--              <IconBtn
--                title={t('insertImage')}
--                disabled={off || !imageEnabled}
--                onClick={onInsertImage}
--              >
--                <IconPicture size={ICON} />
--              </IconBtn>
--              <IconBtn title={t('imageHostTitle')} onClick={onImageHost}>
--                <IconCloudUpload size={ICON} />
--              </IconBtn>
--              <IconBtn
--                title={t('insertHr')}
--                disabled={off}
--                onClick={() =>
--                  editor && uiOp(editor, { op: 'insertHorizontalRule', after: 'selection' })
--                }
--              >
--                <IconHr size={ICON} />
--              </IconBtn>
--            </div>
--          </div>
--        )}
++
 +              {/* 구획 5: 편집 (MS Word 스타일 찾기 · 바꾸기 · 모두 선택 3행 스택) */}
 +              <div className="ribbon-group">
 +                <div className="ribbon-group-items">
@@ -5729,7 +5861,16 @@ index 6a83202..f96a5bc 100644
 +                        <IconSearch size={14} />
 +                      </span>
 +                      <span>찾기</span>
-+                    </button>
+                     </button>
+-                  </span>
+-                )}
+-              </span>
+-              <IconBtn title={t('blockLink')} disabled={off} onClick={onCopyBlockLink}>
+-                <IconBlockLink size={ICON} />
+-              </IconBtn>
+-            </div>
+-          </div>
+-        )}
 +                    <button
 +                      type="button"
 +                      className="rb-small"
@@ -5758,10 +5899,62 @@ index 6a83202..f96a5bc 100644
 +                </div>
 +                <div className="ribbon-group-label">편집</div>
 +              </div>
+ 
+-        {!sourceMode && <div className="rb-sep" />}
++              {onToggleExplorer && (
++                <>
++                  <div className="rb-sep" />
++                  <div className="ribbon-group">
++                    <div className="ribbon-group-items">
++                      <button
++                        type="button"
++                        className={`rb-big${explorerOpen ? ' active' : ''}`}
++                        data-tip={formatCommandTip('fileExplorer')}
++                        disabled={disabled}
++                        onMouseDown={(e) => e.preventDefault()}
++                        onClick={onToggleExplorer}
++                      >
++                        <span className="rb-big-icon">📂</span>
++                        <span>파일 탐색기</span>
++                      </button>
++                    </div>
++                    <div className="ribbon-group-label">탐색</div>
++                  </div>
++                </>
++              )}
 +            </>
 +          )}
  
--        <div className="rb-spacer" />
+-        {!sourceMode && (
+-          <div className="ribbon-group">
+-            <div className="ribbon-group-items">
+-              <IconBtn
+-                title={t('bulletList')}
+-                active={state?.bullet}
+-                disabled={off}
+-                onClick={() => toggleList(editor, 'bullet')}
+-              >
+-                <IconBullets size={ICON} />
+-              </IconBtn>
+-              <IconBtn
+-                title={t('orderedList')}
+-                active={state?.ordered}
+-                disabled={off}
+-                onClick={() => toggleList(editor, 'ordered')}
+-              >
+-                <IconNumbered size={ICON} />
+-              </IconBtn>
+-              <IconBtn
+-                title={t('taskList')}
+-                active={state?.task}
+-                disabled={off}
+-                onClick={() => toggleList(editor, 'task')}
+-              >
+-                <IconTaskList size={ICON} />
+-              </IconBtn>
+-            </div>
+-          </div>
+-        )}
 +          {activeTab === 'insert' && !sourceMode && (
 +            <>
 +              {/* 삽입 탭 구획 1: 표 · 미디어 */}
@@ -5827,33 +6020,41 @@ index 6a83202..f96a5bc 100644
 +                <div className="ribbon-group-label">표 · 미디어</div>
 +              </div>
  
--        <div className="ribbon-group">
--          <div className="ribbon-group-items" ref={viewRowRef}>
--            {inlineTools.map(({ key, node }) => (
--              <Fragment key={key}>{node}</Fragment>
--            ))}
--            {foldedCount > 0 && (
--              <span className="rb-more-wrap" ref={moreRef}>
--                <IconBtn
--                  title={t('ribbonMore')}
--                  hasPopup
--                  active={moreOpen}
--                  onClick={() => setMoreOpen((v) => !v)}
--                >
--                  <IconMore size={ICON} />
--                </IconBtn>
--                {moreOpen && (
--                  <div
--                    className="rb-more-pop"
--                    role="group"
--                    aria-label={t('ribbonMore')}
--                    onClick={(e) => {
--                      // a command closes the flyout; a menu trigger keeps it as the menu's anchor
--                      const btn = (e.target as Element).closest('button')
--                      if (btn && !btn.hasAttribute('aria-haspopup')) setMoreOpen(false)
--                    }}
+-        {!sourceMode && <div className="rb-sep" />}
 +              <div className="rb-sep" />
-+
+ 
+-        {!sourceMode && (
+-          <div className="ribbon-group">
+-            <div className="ribbon-group-items">
+-              <IconBtn
+-                title={t('insertTable')}
+-                disabled={off}
+-                onClick={() => editor && uiOp(editor, { op: 'insertTable', after: 'selection' })}
+-              >
+-                <IconTable size={ICON} />
+-              </IconBtn>
+-              <IconBtn
+-                title={t('insertImage')}
+-                disabled={off || !imageEnabled}
+-                onClick={onInsertImage}
+-              >
+-                <IconPicture size={ICON} />
+-              </IconBtn>
+-              <IconBtn title={t('imageHostTitle')} onClick={onImageHost}>
+-                <IconCloudUpload size={ICON} />
+-              </IconBtn>
+-              <IconBtn
+-                title={t('insertHr')}
+-                disabled={off}
+-                onClick={() =>
+-                  editor && uiOp(editor, { op: 'insertHorizontalRule', after: 'selection' })
+-                }
+-              >
+-                <IconHr size={ICON} />
+-              </IconBtn>
+-            </div>
+-          </div>
+-        )}
 +              {/* 삽입 탭 구획 2: 구조 블록 (/명령 1:1 매핑) */}
 +              <div className="ribbon-group">
 +                <div className="ribbon-group-items">
@@ -5877,11 +6078,7 @@ index 6a83202..f96a5bc 100644
 +                    disabled={off}
 +                    onMouseDown={(e) => e.preventDefault()}
 +                    onClick={() => editor && insertToggleBlock(editor)}
-                   >
--                    {foldedPresets.map(presetButton)}
--                    {foldedPresets.length > 0 && <div className="rb-sep" />}
--                    {foldedTools.map(({ key, node }) => (
--                      <Fragment key={key}>{node}</Fragment>
++                  >
 +                    <span className="rb-big-icon">
 +                      <IconToggleBtn size={22} />
 +                    </span>
@@ -5935,9 +6132,35 @@ index 6a83202..f96a5bc 100644
 +                </div>
 +                <div className="ribbon-group-label">구조 블록</div>
 +              </div>
-+
+ 
+-        <div className="rb-spacer" />
 +              <div className="rb-sep" />
-+
+ 
+-        <div className="ribbon-group">
+-          <div className="ribbon-group-items" ref={viewRowRef}>
+-            {inlineTools.map(({ key, node }) => (
+-              <Fragment key={key}>{node}</Fragment>
+-            ))}
+-            {foldedCount > 0 && (
+-              <span className="rb-more-wrap" ref={moreRef}>
+-                <IconBtn
+-                  title={t('ribbonMore')}
+-                  hasPopup
+-                  active={moreOpen}
+-                  onClick={() => setMoreOpen((v) => !v)}
+-                >
+-                  <IconMore size={ICON} />
+-                </IconBtn>
+-                {moreOpen && (
+-                  <div
+-                    className="rb-more-pop"
+-                    role="group"
+-                    aria-label={t('ribbonMore')}
+-                    onClick={(e) => {
+-                      // a command closes the flyout; a menu trigger keeps it as the menu's anchor
+-                      const btn = (e.target as Element).closest('button')
+-                      if (btn && !btn.hasAttribute('aria-haspopup')) setMoreOpen(false)
+-                    }}
 +              {/* 삽입 탭 구획 3: 목차 · 참조 · 구분 */}
 +              <div className="ribbon-group">
 +                <div className="ribbon-group-items">
@@ -5948,7 +6171,11 @@ index 6a83202..f96a5bc 100644
 +                    disabled={off}
 +                    onMouseDown={(e) => e.preventDefault()}
 +                    onClick={() => editor && insertTableOfContents(editor)}
-+                  >
+                   >
+-                    {foldedPresets.map(presetButton)}
+-                    {foldedPresets.length > 0 && <div className="rb-sep" />}
+-                    {foldedTools.map(({ key, node }) => (
+-                      <Fragment key={key}>{node}</Fragment>
 +                    <span className="rb-big-icon">
 +                      <IconOutlineView size={22} />
 +                    </span>
@@ -6398,19 +6625,6 @@ index 6a83202..f96a5bc 100644
 +                  {/* 보기 탭 구획 2: 탐색 패널 */}
 +                  <div className="ribbon-group">
 +                    <div className="ribbon-group-items">
-+                      {onToggleExplorer && (
-+                        <button
-+                          type="button"
-+                          className={`rb-big${explorerOpen ? ' active' : ''}`}
-+                          data-tip={formatCommandTip('fileExplorer')}
-+                          disabled={disabled}
-+                          onMouseDown={(e) => e.preventDefault()}
-+                          onClick={onToggleExplorer}
-+                        >
-+                          <span className="rb-big-icon">📂</span>
-+                          <span>폴더 탐색기</span>
-+                        </button>
-+                      )}
 +                      <button
 +                        type="button"
 +                        className={`rb-big${outlineOpen ? ' active' : ''}`}
@@ -16046,7 +16260,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..d50a91e 100644
+index 3226442..d5e8aea 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -16403,7 +16617,7 @@ index 3226442..d50a91e 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,2931 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,3054 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -18669,7 +18883,8 @@ index 3226442..d50a91e 100644
 +
 +/* Collapsible Local Folder Explorer Sidebar */
 +.md-explorer-pane {
-+  width: 230px;
++  position: relative;
++  width: 248px;
 +  flex-shrink: 0;
 +  display: flex;
 +  flex-direction: column;
@@ -18677,6 +18892,28 @@ index 3226442..d50a91e 100644
 +  background: var(--surface);
 +  color: var(--text);
 +  min-height: 0;
++  z-index: 2;
++}
++
++.md-explorer-resizer {
++  position: absolute;
++  top: 0;
++  right: -4px;
++  width: 8px;
++  height: 100%;
++  cursor: col-resize;
++  z-index: 5;
++}
++
++.md-explorer-resizer:hover::after,
++.md-explorer-pane.is-resizing .md-explorer-resizer::after {
++  content: '';
++  position: absolute;
++  top: 0;
++  left: 3px;
++  width: 2px;
++  height: 100%;
++  background: var(--accent);
 +}
 +
 +.md-explorer-head {
@@ -19334,6 +19571,106 @@ index 3226442..d50a91e 100644
 +.md-backlinks-item.unresolved {
 +  opacity: 0.6;
 +  cursor: default;
++}
++
++/* ---- Upgraded Tree FileExplorerPane ---- */
++
++.md-explorer-att-toggle {
++  display: inline-flex;
++  align-items: center;
++  gap: 5px;
++  margin-top: 6px;
++  font-size: 11px;
++  color: var(--text-muted);
++  cursor: pointer;
++  user-select: none;
++}
++
++.md-explorer-folder-row {
++  display: flex;
++  align-items: center;
++  gap: 5px;
++  width: 100%;
++  padding: 5px 8px;
++  border: none;
++  border-radius: 6px;
++  background: transparent;
++  color: var(--text);
++  font-size: 12px;
++  font-weight: 600;
++  text-align: left;
++  cursor: pointer;
++}
++
++.md-explorer-folder-row:hover {
++  background: var(--surface-subtle);
++}
++
++.md-explorer-chevron {
++  width: 12px;
++  flex-shrink: 0;
++  font-size: 10px;
++  color: var(--text-muted);
++  text-align: center;
++}
++
++.md-explorer-icon {
++  flex-shrink: 0;
++  font-size: 12px;
++  line-height: 1;
++}
++
++.md-explorer-folder-name {
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++.md-explorer-pane .md-explorer-item {
++  display: flex;
++  flex-direction: row;
++  align-items: center;
++  gap: 6px;
++}
++
++.md-explorer-pane .md-explorer-item.is-attachment {
++  color: var(--text-muted);
++}
++
++.md-explorer-footer {
++  padding: 8px;
++  border-top: 1px solid var(--border);
++  flex-shrink: 0;
++}
++
++.md-explorer-quick-btn {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  width: 100%;
++  padding: 6px 10px;
++  border: 1px solid var(--border);
++  border-radius: 6px;
++  background: var(--surface-subtle);
++  color: var(--text);
++  font-size: 11.5px;
++  font-weight: 600;
++  cursor: pointer;
++}
++
++.md-explorer-quick-btn:hover {
++  border-color: var(--accent);
++  color: var(--accent);
++}
++
++.md-explorer-quick-btn kbd {
++  font-family: 'SF Mono', Menlo, Consolas, monospace;
++  font-size: 10px;
++  padding: 1px 5px;
++  border: 1px solid var(--border);
++  border-radius: 4px;
++  background: var(--surface);
++  color: var(--text-muted);
 +}
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..fd5faee 100644
@@ -20421,10 +20758,10 @@ index 6db7625..f57f300 100644
  describe('the Markdown print job PDF', () => {
 diff --git a/apps/markdown/tests/pro-features.test.ts b/apps/markdown/tests/pro-features.test.ts
 new file mode 100644
-index 0000000..f807cf7
+index 0000000..23e9f91
 --- /dev/null
 +++ b/apps/markdown/tests/pro-features.test.ts
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,202 @@
 +/** @vitest-environment jsdom */
 +import { describe, expect, it } from 'vitest'
 +import { Editor } from '@tiptap/core'
@@ -20446,6 +20783,7 @@ index 0000000..f807cf7
 +import { buildLocalGraphLayout } from '../src/renderer/components/LocalGraphView'
 +import { appendTagToFrontmatter, collectDocTags } from '../src/renderer/components/DocTagsBar'
 +import { extractOutgoingLinks } from '../src/renderer/components/BacklinksPane'
++import { buildExplorerTree } from '../src/renderer/components/FileExplorerPane'
 +
 +function makeEditor(markdown = ''): Editor {
 +  const editor = new Editor({
@@ -20609,6 +20947,21 @@ index 0000000..f807cf7
 +    expect(outgoing.some((l) => l.kind === 'wiki' && l.target === '기획안')).toBe(true)
 +    expect(outgoing.some((l) => l.kind === 'embed' && l.target === '보고서.pdf')).toBe(true)
 +    editor.destroy()
++  })
++
++  it('builds sorted nested folder tree with markdown and attachment files', () => {
++    const tree = buildExplorerTree([
++      { path: '/v/root.md', file: 'root.md', name: 'root', relPath: 'root.md' },
++      { path: '/v/참고/doc.pdf', file: 'doc.pdf', name: 'doc', relPath: '참고/doc.pdf' },
++      { path: '/v/기획/a.md', file: 'a.md', name: 'a', relPath: '기획/a.md' },
++    ])
++    expect(tree.map((n) => `${n.kind}:${n.name}`)).toEqual(['folder:기획', 'folder:참고', 'file:root'])
++    const refFolder = tree[1]
++    expect(refFolder.kind).toBe('folder')
++    if (refFolder.kind === 'folder') {
++      expect(refFolder.children[0].kind).toBe('file')
++      expect(refFolder.children[0].name).toBe('doc.pdf')
++    }
 +  })
 +})
 diff --git a/apps/markdown/tests/table-sort-filter.test.ts b/apps/markdown/tests/table-sort-filter.test.ts
