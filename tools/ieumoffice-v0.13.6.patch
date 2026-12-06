@@ -4441,10 +4441,10 @@ index 0000000..a0acc49
 +})
 diff --git a/apps/markdown/src/renderer/editor/pageView.ts b/apps/markdown/src/renderer/editor/pageView.ts
 new file mode 100644
-index 0000000..ad8b529
+index 0000000..9cadc20
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/pageView.ts
-@@ -0,0 +1,573 @@
+@@ -0,0 +1,716 @@
 +import { Extension } from '@tiptap/core'
 +import { Plugin, PluginKey } from '@tiptap/pm/state'
 +import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
@@ -4692,6 +4692,142 @@ index 0000000..ad8b529
 +  }
 +
 +  /**
++   * Paginate a tall code block across page boundaries by placing real sheet-break
++   * widgets at exact newline (`\n`) positions inside the code text. Subtracting
++   * the heights of any already-mounted widgets guarantees an invariant measurement
++   * with zero layout feedback loops.
++   */
++  const placeCodeBlock = (
++    node: ReturnType<EditorView['state']['doc']['child']>,
++    pos: number,
++    dom: HTMLElement,
++    breakPos: number,
++    breakIndent: number,
++  ): void => {
++    const codeEl = dom.querySelector<HTMLElement>('code')
++    // Rendered diagram blocks (Mermaid/WaveDrom SVG) or empty blocks behave as atomic units
++    if (!codeEl || dom.getAttribute('data-diagram') === 'rendered' || !node.textContent.includes('\n')) {
++      placeUnit(breakPos, dom, breakIndent)
++      return
++    }
++
++    const domRect = dom.getBoundingClientRect()
++    const docPageRect = docPageEl?.getBoundingClientRect()
++    const zoomScale =
++      docPageRect && pageWidthPx > 0 ? Math.max(0.1, docPageRect.width / pageWidthPx) : 1
++
++    const existingWidgets = Array.from(
++      codeEl.querySelectorAll<HTMLElement>('.md-pv-break-widget'),
++    ).map((w) => {
++      const r = w.getBoundingClientRect()
++      return { top: r.top, height: r.height }
++    })
++    const existingWidgetsTotal = existingWidgets.reduce((sum, w) => sum + w.height, 0)
++
++    const style = window.getComputedStyle(dom)
++    const marginTop = parseFloat(style.marginTop) || 0
++    const marginBottom = parseFloat(style.marginBottom) || 0
++    const pureHeight = Math.max(0, (domRect.height - existingWidgetsTotal) / zoomScale)
++    const collapsedGap = usedPx === 0 ? 0 : Math.max(prevMarginBottom, marginTop)
++    const addedPx = collapsedGap + pureHeight
++    const remainingOnPage = contentHeightPx - usedPx
++
++    // Fits completely on the current page: fast path, no internal splits needed
++    if (!forceBreakNext && usedPx + addedPx <= contentHeightPx) {
++      usedPx += addedPx
++      prevMarginBottom = marginBottom
++      return
++    }
++
++    // Fits on a single page cleanly, or almost no room left on current page: push whole block
++    if (
++      forceBreakNext ||
++      (usedPx > 0 && (pureHeight <= contentHeightPx || remainingOnPage < 120))
++    ) {
++      const fillerPx = Math.max(0, Math.round(contentHeightPx - usedPx))
++      breaks.push({
++        pos: breakPos,
++        fillerPx,
++        pageNumber: currentPage,
++        manual: false,
++        indentLeftPx: breakIndent,
++        pageWidthPx,
++      })
++      currentPage += 1
++      usedPx = 0
++      prevMarginBottom = 0
++      forceBreakNext = false
++
++      if (pureHeight <= contentHeightPx) {
++        usedPx = pureHeight
++        prevMarginBottom = marginBottom
++        return
++      }
++    } else if (usedPx > 0) {
++      usedPx += collapsedGap
++    }
++
++    // Code block crosses at least one page boundary: measure each line's invariant pure Y
++    const text = node.textContent
++    const lineStarts: number[] = [0]
++    for (let i = 0; i < text.length; i++) {
++      if (text.charCodeAt(i) === 10 && i + 1 < text.length) {
++        lineStarts.push(i + 1)
++      }
++    }
++
++    const codeRect = codeEl.getBoundingClientRect()
++    const codeIndentLeft = docPageRect
++      ? Math.round((codeRect.left - docPageRect.left) / zoomScale)
++      : breakIndent
++
++    const pureLineTops: number[] = []
++    for (const start of lineStarts) {
++      try {
++        const c = view.coordsAtPos(pos + 1 + start)
++        let widgetsAbove = 0
++        for (const w of existingWidgets) {
++          if (w.top < c.top - 1) widgetsAbove += w.height
++        }
++        pureLineTops.push(Math.max(0, (c.top - domRect.top - widgetsAbove) / zoomScale))
++      } catch {
++        pureLineTops.push(pureLineTops.length > 0 ? pureLineTops[pureLineTops.length - 1]! : 0)
++      }
++    }
++
++    let segmentStartY = 0
++    const firstPageAvailable = Math.max(60, contentHeightPx - usedPx)
++    let pageLimitY = segmentStartY + firstPageAvailable
++
++    for (let i = 1; i < lineStarts.length; i++) {
++      const lineTop = pureLineTops[i]!
++      const nextTop = i + 1 < pureLineTops.length ? pureLineTops[i + 1]! : pureHeight
++      const lineBottom = Math.max(lineTop, nextTop)
++
++      if (lineBottom > pageLimitY && lineTop > segmentStartY + 20) {
++        const segmentUsed = lineTop - segmentStartY
++        const pageUsed = segmentStartY === 0 ? usedPx + segmentUsed : segmentUsed
++        const fillerPx = Math.max(0, Math.round(contentHeightPx - pageUsed))
++        breaks.push({
++          pos: pos + 1 + lineStarts[i]!,
++          fillerPx,
++          pageNumber: currentPage,
++          manual: false,
++          indentLeftPx: codeIndentLeft,
++          pageWidthPx,
++        })
++        currentPage += 1
++        segmentStartY = lineTop
++        pageLimitY = segmentStartY + contentHeightPx
++      }
++    }
++
++    const tailHeight = Math.max(0, pureHeight - segmentStartY)
++    usedPx = segmentStartY === 0 ? usedPx + tailHeight : tailHeight
++    prevMarginBottom = marginBottom
++  }
++
++  /**
 +   * Recursively walk block/list/listItem nodes so nested sub-lists (e.g. an
 +   * ordered item containing 6 bullet sub-items) paginate cleanly item-by-item
 +   * instead of pushing the whole parent item to the next page.
@@ -4764,6 +4900,13 @@ index 0000000..ad8b529
 +        const bIndent = childIndex === 0 ? (breakIndentOverride ?? marginPx) : Math.round(itemLeft)
 +        walkNode(childNode, childPos, bPos, bIndent)
 +      })
++      return
++    }
++
++    if (node.type.name === 'codeBlock') {
++      const dom = view.nodeDOM(pos)
++      if (!(dom instanceof HTMLElement)) return
++      placeCodeBlock(node, pos, dom, breakPosOverride ?? pos, breakIndentOverride ?? marginPx)
 +      return
 +    }
 +
@@ -5847,7 +5990,7 @@ index 78f2d60..fd7755b 100644
    if (!target.ok || 'canceled' in target) return target
    let task: import('pdfjs-dist').PDFDocumentLoadingTask | undefined
 diff --git a/apps/markdown/src/renderer/export/printHtml.ts b/apps/markdown/src/renderer/export/printHtml.ts
-index 3fe20d0..0073d20 100644
+index 3fe20d0..4cb5fb3 100644
 --- a/apps/markdown/src/renderer/export/printHtml.ts
 +++ b/apps/markdown/src/renderer/export/printHtml.ts
 @@ -1,5 +1,5 @@
@@ -5871,7 +6014,13 @@ index 3fe20d0..0073d20 100644
    size: auto;
  }
  * { box-sizing: border-box; }
-@@ -40,6 +42,25 @@ pre code { background: none; padding: 0; font-size: 0.85em; line-height: 1.6; }
+@@ -35,11 +37,30 @@ ul, ol { padding-left: 1.6em; margin: 0.6em 0; }
+ li > p { margin: 0.15em 0; }
+ blockquote { margin: 0.8em 0; padding: 0.1em 1em; border-left: 3px solid #d0d5db; color: #57606a; }
+ code { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 0.875em; background: rgba(129,139,152,0.14); border-radius: 4px; padding: 0.15em 0.35em; }
+-pre { background: #f6f8fa; border: 1px solid #e4e7eb; border-radius: 8px; padding: 12px 16px; margin: 0.8em 0; white-space: pre-wrap; break-inside: avoid; }
++pre { background: #f6f8fa; border: 1px solid #e4e7eb; border-radius: 8px; padding: 12px 16px; margin: 0.8em 0; white-space: pre-wrap; break-inside: auto; }
+ pre code { background: none; padding: 0; font-size: 0.85em; line-height: 1.6; }
  hr { border: none; border-top: 2px solid #e4e7eb; margin: 1.6em 0; }
  a { color: #0a69da; }
  img { max-width: 100%; height: auto; }
@@ -5897,7 +6046,12 @@ index 3fe20d0..0073d20 100644
  .md-diagram-preview { margin: 0.8em 0; text-align: center; break-inside: avoid; }
  .md-diagram-preview svg { max-width: 100%; height: auto; }
  .tableWrapper { margin: 0.8em 0; }
-@@ -64,13 +85,18 @@ sup.md-footnote-ref { color: #0a69da; font-size: 0.78em; }
+@@ -60,17 +81,22 @@ sup.md-footnote-ref { color: #0a69da; font-size: 0.78em; }
+ @media print {
+   /* High-quality rendering for text */
+   body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+-  pre, blockquote, tr { break-inside: avoid; }
++  blockquote, tr { break-inside: avoid; }
    img { max-width: 100% !important; page-break-inside: avoid; }
  }
  `
@@ -6228,7 +6382,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..af3ed4e 100644
+index 3226442..3c8acbe 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -6585,7 +6739,7 @@ index 3226442..af3ed4e 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,533 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,544 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -6639,10 +6793,21 @@ index 3226442..af3ed4e 100644
 +
 +.md-pv-break-widget,
 +.md-pv-footer-widget {
++  display: block;
 +  margin-left: calc(-1 * var(--pv-margin, 58px));
 +  margin-right: calc(-1 * var(--pv-margin, 58px));
++  white-space: normal;
++  font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
++  font-style: normal;
++  font-weight: 400;
++  line-height: 1.4;
 +  user-select: none;
 +  pointer-events: none;
++}
++
++.doc-page.md-page-view .md-codeblock,
++.doc-page.md-page-view .md-codeblock pre {
++  overflow: visible;
 +}
 +
 +.md-pv-filler {
