@@ -1,35 +1,527 @@
-:root{--ink:#24251f;--muted:#585b53;--line:#deded5;--paper:#fffdf8;--accent:#185abd;color:var(--ink);background:var(--paper);font:16px/1.65 "Malgun Gothic","Apple SD Gothic Neo",sans-serif;word-break:keep-all;overflow-wrap:break-word}
-*{box-sizing:border-box}
-body,h1,h2,h3,p,figure{margin:0}
-.wrap{width:min(1200px,calc(100% - 80px));margin:auto}
-.site-header{background:#fff;border-bottom:1px solid var(--line)}
-.header-inner,.brand,nav,.button{display:flex;align-items:center}
-.header-inner{min-height:72px;justify-content:space-between;gap:16px}
-.brand{font:750 23px/1 "Segoe UI",sans-serif;letter-spacing:-1px;text-decoration:none;color:var(--ink)}
-.brand img{margin-right:10px}.brand span{color:var(--accent)}
-nav{gap:24px}nav a{color:var(--ink);font-size:14px;font-weight:650;text-underline-offset:4px;text-decoration:none}
-nav a:hover{text-decoration:underline}
-.hero{padding-block:64px}
-h1,h2,h3{line-height:1.25;letter-spacing:-.05em}h1{font-size:clamp(40px,3.67vw,54px)}h1 span{color:var(--accent)}
-.intro p{max-width:38em;margin:20px 0 25px;font-size:17px;line-height:1.8;color:#46483f}
-.button{display:inline-flex;gap:12px;border:1px solid #df9d26;border-radius:10px;padding:12px 20px;background:#ffbd42;color:#272315;font-weight:750;text-decoration:none}.button:hover{background:#ffae21}.button span{font:700 24px/1 "Segoe UI",sans-serif}
-.meta,footer{font-size:13px;color:var(--muted)}.meta{margin-top:8px}.meta i{font-style:normal;margin:0 3px}
-.guide{background:#f5f5ef;border-block:1px solid var(--line);padding:52px 0 60px}
-h2{font-size:clamp(26px,3vw,38px)}
-.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;margin-top:26px}
-.card{display:flex;flex-direction:column;min-width:0;padding:clamp(18px,2.2vw,32px);border:1px solid var(--line);border-radius:16px;background:white}
-.card h3{font-size:clamp(20px,1.8vw,24px)}
-.card p{margin:11px 0 0;color:#4c5048}
-strong{color:var(--ink)}code{padding:0 4px;background:#f3f4f6;border-radius:4px;font-size:.9em}
-.install{display:grid;grid-template-columns:1fr 2fr;gap:30px;padding-block:52px}
-.install p+p{margin-top:8px}.install a,footer a{color:inherit;text-underline-offset:3px}
-details{margin-top:16px;font-size:14px}summary{cursor:pointer}details code{display:block;margin-top:8px;overflow-wrap:anywhere;padding:8px}
-footer{border-top:1px solid var(--line);padding:24px 0 30px}footer p{margin-bottom:5px}footer small{font-size:inherit;margin-right:12px}
-:focus-visible{outline:3px solid #2264a1;outline-offset:3px}
-.feedback{border-top:1px solid var(--line)}
-#copy-feedback-email{display:inline-flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:12px;padding:10px 15px;border:1px solid #df9d26;border-radius:9px;background:#fff2d2;color:var(--ink);font:inherit;cursor:pointer}
-#copy-feedback-email:hover{background:#ffe4a8}
-#copy-feedback-email span:last-child{font-size:14px;font-weight:700}
-#feedback-status{font-size:14px;color:var(--muted)}
-#feedback-status:not(:empty){margin-top:8px}
-@media(max-width:750px){.wrap{width:calc(100% - 32px)}.cards,.install{grid-template-columns:1fr}}
+:root {
+  --ink: #24251f;
+  --muted: #585b53;
+  --line: #deded5;
+  --paper: #fffdf8;
+  --accent: #185abd;
+  --accent-soft: #eff6ff;
+  --gold: #ffbd42;
+  --gold-border: #df9d26;
+  color: var(--ink);
+  background: var(--paper);
+  font: 16px/1.65 "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body, h1, h2, h3, p, figure, ul {
+  margin: 0;
+}
+
+.wrap {
+  width: min(1200px, calc(100% - 72px));
+  margin: auto;
+}
+
+.site-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--line);
+}
+
+.header-inner, .brand, nav, .button {
+  display: flex;
+  align-items: center;
+}
+
+.header-inner {
+  min-height: 68px;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.brand {
+  font: 750 23px/1 "Segoe UI", sans-serif;
+  letter-spacing: -1px;
+  text-decoration: none;
+  color: var(--ink);
+  flex-shrink: 0;
+}
+
+.brand img {
+  margin-right: 10px;
+}
+
+.brand span {
+  color: var(--accent);
+}
+
+nav {
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+nav a {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 650;
+  text-underline-offset: 4px;
+  text-decoration: none;
+}
+
+nav a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+/* Hero 2-column layout (MangoPDF family style) */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.18fr);
+  gap: clamp(28px, 3.6vw, 52px);
+  align-items: center;
+  padding-block: 56px 64px;
+}
+
+.eyebrow {
+  display: inline-block;
+  margin-bottom: 14px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+h1, h2, h3 {
+  line-height: 1.25;
+  letter-spacing: -0.04em;
+}
+
+h1 {
+  font-size: clamp(34px, 3.4vw, 50px);
+}
+
+h1 span {
+  color: var(--accent);
+}
+
+.intro p {
+  max-width: 38em;
+  margin: 18px 0 24px;
+  font-size: 16.5px;
+  line-height: 1.78;
+  color: #46483f;
+}
+
+.button {
+  display: inline-flex;
+  gap: 12px;
+  border: 1px solid var(--gold-border);
+  border-radius: 10px;
+  padding: 13px 22px;
+  background: var(--gold);
+  color: #272315;
+  font-weight: 750;
+  text-decoration: none;
+  box-shadow: 0 2px 6px rgba(223, 157, 38, 0.22);
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.button:hover {
+  background: #ffae21;
+  transform: translateY(-1px);
+}
+
+.button span {
+  font: 700 22px/1 "Segoe UI", sans-serif;
+}
+
+.meta, footer {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.meta {
+  margin-top: 10px;
+}
+
+.meta i {
+  font-style: normal;
+  margin: 0 4px;
+}
+
+.trust-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0;
+  margin-top: 20px;
+  list-style: none;
+}
+
+.trust-badges li {
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  color: #4c5048;
+}
+
+/* Hero window frame */
+.hero-shot a {
+  display: block;
+  border: 1px solid #d4d4cc;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 14px 34px rgba(36, 37, 31, 0.1);
+  text-decoration: none;
+  transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.hero-shot a:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 18px 40px rgba(36, 37, 31, 0.14);
+}
+
+.window-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #f6f6f2;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+  color: #4b5563;
+}
+
+.hero-shot img.editor {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.hero-shot figcaption {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.hero-shot figcaption a {
+  display: inline;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.hero-shot figcaption a:hover {
+  transform: none;
+  box-shadow: none;
+  text-decoration: underline;
+}
+
+/* Section Headers & Infographic Bands */
+.section-head {
+  max-width: 760px;
+}
+
+.section-kicker {
+  display: inline-block;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 750;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+
+h2 {
+  font-size: clamp(24px, 2.7vw, 35px);
+}
+
+.section-desc, .guide-hint {
+  margin-top: 10px;
+  font-size: 15.5px;
+  color: #4c5048;
+}
+
+.infographic-band {
+  padding: 54px 0 60px;
+  border-top: 1px solid var(--line);
+  background: #ffffff;
+}
+
+.workflow-band {
+  background: #fffdf8;
+}
+
+.infographic-frame {
+  margin-top: 24px;
+}
+
+.infographic-frame a {
+  display: block;
+  border-radius: 18px;
+  overflow: hidden;
+  transition: transform 0.15s ease;
+}
+
+.infographic-frame a:hover {
+  transform: translateY(-2px);
+}
+
+.infographic-frame img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+/* Visual Feature Guide Cards */
+.guide {
+  background: #f5f5ef;
+  border-block: 1px solid var(--line);
+  padding: 56px 0 64px;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  margin-top: 28px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: clamp(20px, 2.2vw, 30px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(36, 37, 31, 0.03);
+}
+
+.card h3 {
+  font-size: clamp(19px, 1.7vw, 22px);
+}
+
+.card p {
+  margin: 10px 0 0;
+  font-size: 15px;
+  line-height: 1.72;
+  color: #4c5048;
+}
+
+.card figure {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid #efefe8;
+}
+
+.card .stage a {
+  display: block;
+  border-radius: 12px;
+  overflow: hidden;
+  transition: transform 0.14s ease;
+}
+
+.card .stage a:hover {
+  transform: scale(1.01);
+}
+
+.card .stage img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.card figcaption {
+  margin-top: 9px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+strong {
+  color: var(--ink);
+}
+
+code {
+  padding: 1px 5px;
+  background: #f1f3f5;
+  border-radius: 4px;
+  font-size: 0.9em;
+}
+
+kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  border: 1px solid #cbd5e1;
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: #ffffff;
+  font-family: "Segoe UI", Consolas, monospace;
+  font-size: 12px;
+  font-weight: 700;
+  color: #1f2937;
+}
+
+/* Shortcuts Section */
+.shortcuts {
+  padding: 52px 0;
+  border-top: 1px solid var(--line);
+}
+
+.shortcut-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 22px;
+}
+
+.shortcut-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #ffffff;
+}
+
+.shortcut-item span {
+  font-size: 13.5px;
+  color: #46483f;
+}
+
+/* Install & Feedback */
+.install {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 30px;
+  padding-block: 50px;
+  border-top: 1px solid var(--line);
+}
+
+.install p + p {
+  margin-top: 10px;
+}
+
+.install a, footer a {
+  color: inherit;
+  text-underline-offset: 3px;
+}
+
+details {
+  margin-top: 16px;
+  font-size: 14px;
+}
+
+summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+details code {
+  display: block;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+  padding: 8px 10px;
+}
+
+footer {
+  border-top: 1px solid var(--line);
+  padding: 26px 0 34px;
+  background: #fafaf6;
+}
+
+footer p {
+  margin-bottom: 6px;
+}
+
+footer small {
+  font-size: inherit;
+  margin-right: 12px;
+}
+
+:focus-visible {
+  outline: 3px solid #2264a1;
+  outline-offset: 3px;
+}
+
+#copy-feedback-email {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 10px 16px;
+  border: 1px solid var(--gold-border);
+  border-radius: 9px;
+  background: #fff2d2;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+#copy-feedback-email:hover {
+  background: #ffe4a8;
+}
+
+#copy-feedback-email span:last-child {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+#feedback-status {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+#feedback-status:not(:empty) {
+  margin-top: 8px;
+}
+
+@media (max-width: 960px) {
+  .hero {
+    grid-template-columns: 1fr;
+    padding-block: 40px 48px;
+  }
+  .shortcut-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 750px) {
+  .wrap {
+    width: calc(100% - 32px);
+  }
+  .cards, .install {
+    grid-template-columns: 1fr;
+  }
+  nav {
+    gap: 12px;
+  }
+}

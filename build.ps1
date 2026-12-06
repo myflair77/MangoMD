@@ -19,12 +19,13 @@ function Run-Checked($exe, [string[]]$arguments) {
 Push-Location -LiteralPath $project
 try {
     if (!(Test-Path -LiteralPath $source)) {
+        if (-not $env:MANGOMD_UPSTREAM_REPO) {
+            throw 'Set MANGOMD_UPSTREAM or MANGOMD_UPSTREAM_REPO before running build.ps1.'
+        }
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $source) | Out-Null
-        Run-Checked git @('clone','--depth','1','--branch','v0.13.6','https://github.com/pblsketch/ieumoffice.git',$source)
-        $baseCommit = git -C $source rev-parse HEAD
-        if ($baseCommit -ne '053efd211824dc5c9b90f2dbe81608964411a701') { throw 'Unexpected upstream commit' }
+        Run-Checked git @('clone','--depth','1',$env:MANGOMD_UPSTREAM_REPO,$source)
         Run-Checked git @('-C',$source,'switch','-c','mangomd')
-        Run-Checked git @('-C',$source,'apply','--whitespace=nowarn',(Join-Path $project 'tools/ieumoffice-v0.13.6.patch'))
+        Run-Checked git @('-C',$source,'apply','--whitespace=nowarn',(Join-Path $project 'tools/mangomd.patch'))
     }
     if (!(Test-Path -LiteralPath (Join-Path $source 'apps/shell/src/main/mango.ts'))) {
         throw 'The existing upstream directory does not contain the MangoMD fork.'

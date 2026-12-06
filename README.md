@@ -12,7 +12,7 @@ Windows 탐색기에서 `.md` 또는 `.markdown` 파일을 우클릭하면 **Man
 
 설치 파일은 코드 서명을 하지 않았습니다. 검증용 SHA-256은 `release/SHA256SUMS.txt`에 있습니다. 배포판은 실행할 때 별도의 로그인이나 외부 계정을 요구하지 않습니다.
 
-문서 창에서는 상단 리본 바의 **파일**·**도구**·**설정**·**도움말** 메뉴에서 저장·다른 이름으로 저장·인쇄·내보내기(PDF/DOCX/ODT/PNG)를 사용할 수 있습니다. **도움말 → 오류 문의·개선 건의 → myflair77@gmail.com**을 누르면 주소가 클립보드에 복사됩니다.
+문서 창에서는 상단 리본 바의 **파일**·**설정**·**도움말** 메뉴에서 저장·다른 이름으로 저장·내보내기(PDF/DOCX/ODT/PNG)·인쇄·시작 화면을 사용할 수 있습니다. **도움말 → 오류 문의·개선 건의 → myflair77@gmail.com**을 누르면 주소가 클립보드에 복사됩니다.
 
 ## 업데이트
 
@@ -22,7 +22,7 @@ Windows 탐색기에서 `.md` 또는 `.markdown` 파일을 우클릭하면 **Man
 
 새 설치 파일을 배포할 때는 `package.json`의 버전을 올립니다. 설치 파일 이름은 `release/MangoMD-Setup-<버전>-x64.exe`입니다.
 
-공식 소스 기준은 `pblsketch/ieumoffice`의 `v0.13.6` 태그와 커밋 `053efd211824dc5c9b90f2dbe81608964411a701`입니다. 로컬 소스는 `upstream`의 `mangomd` 브랜치에 있습니다. `apps/markdown`이 편집기를, `apps/shell/src/main/mango.ts`가 MangoMD 창·메뉴·PDF 변환을 담당합니다. `tools/ieumoffice-v0.13.6.patch`에는 기준 릴리스 이후의 변경 전체가 들어 있습니다.
+로컬 소스는 `upstream`의 `mangomd` 브랜치에 있습니다. `apps/markdown`이 편집기를, `apps/shell/src/main/mango.ts`가 MangoMD 창·메뉴·PDF 변환을 담당합니다. `tools/mangomd.patch`에 MangoMD 커스텀 변경 전체가 들어 있습니다.
 
 빌드 PC에서 Git, Node.js 22.12 이상, npm 10 이상을 준비하고 프로젝트 루트에서 다음을 실행합니다.
 

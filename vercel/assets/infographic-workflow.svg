@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 220" width="1120" height="220" font-family="'Malgun Gothic','Apple SD Gothic Neo','Segoe UI',sans-serif">
+  <rect width="1120" height="220" rx="18" fill="#ffffff" stroke="#deded5"/>
+
+  <!-- Step 1 -->
+  <rect x="28" y="28" width="320" height="164" rx="14" fill="#f8fbff" stroke="#bfdbfe"/>
+  <circle cx="62" cy="62" r="18" fill="#185abd"/>
+  <text x="62" y="68" font-size="15" font-weight="800" text-anchor="middle" fill="#ffffff">1</text>
+  <text x="90" y="67" font-size="17" font-weight="800" fill="#1e293b">빠른 작성 · 구조화</text>
+  <text x="44" y="102" font-size="13" fill="#475569">• 블록 편집 + 원문 분할 보기(Ctrl+Shift+E)</text>
+  <text x="44" y="126" font-size="13" fill="#475569">• / 슬래시 명령 · 표 · 수식 · 다이어그램</text>
+  <text x="44" y="150" font-size="13" fill="#475569">• 회의록·보고서 등 템플릿 5종 즉시 삽입</text>
+  <text x="44" y="176" font-size="11.5" font-weight="700" fill="#185abd">100% 표준 .md 파일 · 외부 전송 없음</text>
+
+  <!-- Arrow 1 -->
+  <text x="374" y="118" font-size="28" font-weight="700" text-anchor="middle" fill="#df9d26">➜</text>
+
+  <!-- Step 2 -->
+  <rect x="400" y="28" width="320" height="164" rx="14" fill="#faf5ff" stroke="#e9d5ff"/>
+  <circle cx="434" cy="62" r="18" fill="#7c3aed"/>
+  <text x="434" y="68" font-size="15" font-weight="800" text-anchor="middle" fill="#ffffff">2</text>
+  <text x="462" y="67" font-size="17" font-weight="800" fill="#1e293b">지식 연결 · 정밀 편집</text>
+  <text x="416" y="102" font-size="13" fill="#475569">• A4 쪽 보기 · 워터마크 · 머리말/꼬리말</text>
+  <text x="416" y="126" font-size="13" fill="#475569">• 오른쪽 패널 (속성 · 태그 · 백링크 · 그래프)</text>
+  <text x="416" y="150" font-size="13" fill="#475569">• 자동 로컬 스냅샷 비교(Diff) 및 안전 복원</text>
+  <text x="416" y="176" font-size="11.5" font-weight="700" fill="#7c3aed">연결 깊이(1~3단계) · 첨부파일까지 시각화</text>
+
+  <!-- Arrow 2 -->
+  <text x="746" y="118" font-size="28" font-weight="700" text-anchor="middle" fill="#df9d26">➜</text>
+
+  <!-- Step 3 -->
+  <rect x="772" y="28" width="320" height="164" rx="14" fill="#f0fdf4" stroke="#bbf7d0"/>
+  <circle cx="806" cy="62" r="18" fill="#16a34a"/>
+  <text x="806" y="68" font-size="15" font-weight="800" text-anchor="middle" fill="#ffffff">3</text>
+  <text x="834" y="67" font-size="17" font-weight="800" fill="#1e293b">원클릭 변환 · 배포</text>
+  <text x="788" y="102" font-size="13" fill="#475569">• PDF · Word(DOCX) · ODT · 쪽 이미지(PNG)</text>
+  <text x="788" y="126" font-size="13" fill="#475569">• 탐색기 우클릭으로 바로 PDF 변환</text>
+  <text x="788" y="150" font-size="13" fill="#475569">• 서식 유지 HTML 복사 (메일·블로그 바로 붙여넣기)</text>
+  <text x="788" y="176" font-size="11.5" font-weight="700" fill="#15803d">설치 한 번으로 인쇄·공유까지 올인원</text>
+</svg>

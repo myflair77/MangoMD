@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 430" width="1120" height="430" font-family="'Malgun Gothic','Apple SD Gothic Neo','Segoe UI',sans-serif">
+  <defs>
+    <filter id="softShadow" x="-5%" y="-5%" width="110%" height="114%">
+      <feDropShadow dx="0" dy="4" stdDeviation="8" flood-color="#1e293b" flood-opacity="0.06"/>
+    </filter>
+    <linearGradient id="hubGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffcf6b"/>
+      <stop offset="100%" stop-color="#ffae21"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1120" height="430" rx="20" fill="#ffffff" stroke="#deded5"/>
+
+  <!-- Connecting Lines to Center Hub -->
+  <path d="M 355 120 C 430 120, 445 185, 492 200" fill="none" stroke="#185abd" stroke-width="2.5" stroke-dasharray="5 5"/>
+  <path d="M 355 310 C 430 310, 445 245, 492 230" fill="none" stroke="#0d9488" stroke-width="2.5" stroke-dasharray="5 5"/>
+  <path d="M 765 120 C 690 120, 675 185, 628 200" fill="none" stroke="#d97706" stroke-width="2.5" stroke-dasharray="5 5"/>
+  <path d="M 765 310 C 690 310, 675 245, 628 230" fill="none" stroke="#7c3aed" stroke-width="2.5" stroke-dasharray="5 5"/>
+
+  <!-- Top-Left: HWP / Korean Document Style -->
+  <g filter="url(#softShadow)">
+    <rect x="34" y="34" width="320" height="164" rx="14" fill="#f8fbff" stroke="#bfdbfe"/>
+    <rect x="52" y="50" width="96" height="24" rx="12" fill="#185abd"/>
+    <text x="100" y="66" font-size="11.5" font-weight="700" text-anchor="middle" fill="#ffffff">한글(HWP) 감각</text>
+    <text x="52" y="100" font-size="16" font-weight="700" fill="#1e293b">한국형 보고서 · 인쇄 정밀 제어</text>
+    <text x="52" y="126" font-size="12.5" fill="#475569">• A4/B5 쪽 보기 · 강제 쪽 나누기</text>
+    <text x="52" y="148" font-size="12.5" fill="#475569">• 1쪽 맞추기 · 머리말/꼬리말 · 서식 복사</text>
+    <text x="52" y="170" font-size="12.5" fill="#475569">• 표 열 합계·평균 실시간 계산 &amp; 요약 행</text>
+  </g>
+
+  <!-- Bottom-Left: MS Word Style -->
+  <g filter="url(#softShadow)">
+    <rect x="34" y="232" width="320" height="164" rx="14" fill="#f4fbfa" stroke="#99f6e4"/>
+    <rect x="52" y="248" width="96" height="24" rx="12" fill="#0d9488"/>
+    <text x="100" y="264" font-size="11.5" font-weight="700" text-anchor="middle" fill="#ffffff">MS Word 감각</text>
+    <text x="52" y="298" font-size="16" font-weight="700" fill="#1e293b">익숙한 4탭 리본 · 전문 내보내기</text>
+    <text x="52" y="324" font-size="12.5" fill="#475569">• 홈 · 삽입 · 쪽 · 보기 4탭 리본 메뉴</text>
+    <text x="52" y="346" font-size="12.5" fill="#475569">• 실시간 스타일 갤러리 · 워터마크 · 서식 기호 ¶</text>
+    <text x="52" y="368" font-size="12.5" fill="#475569">• PDF · Word(DOCX) · ODT · PNG 원클릭 변환</text>
+  </g>
+
+  <!-- Top-Right: Notion Style -->
+  <g filter="url(#softShadow)">
+    <rect x="766" y="34" width="320" height="164" rx="14" fill="#fffbeb" stroke="#fde68a"/>
+    <rect x="784" y="50" width="96" height="24" rx="12" fill="#d97706"/>
+    <text x="832" y="66" font-size="11.5" font-weight="700" text-anchor="middle" fill="#ffffff">Notion 감각</text>
+    <text x="784" y="100" font-size="16" font-weight="700" fill="#1e293b">빠른 블록 작성 · 깔끔한 구조화</text>
+    <text x="784" y="126" font-size="12.5" fill="#475569">• / 슬래시 명령 · 콜아웃 · 토글 블록</text>
+    <text x="784" y="148" font-size="12.5" fill="#475569">• 제목 섹션 접기 · 이미지 크기/정렬 프리셋</text>
+    <text x="784" y="170" font-size="12.5" fill="#475569">• 회의록·보고서 등 문서 템플릿 5종 기본 내장</text>
+  </g>
+
+  <!-- Bottom-Right: Obsidian Style -->
+  <g filter="url(#softShadow)">
+    <rect x="766" y="232" width="320" height="164" rx="14" fill="#faf5ff" stroke="#e9d5ff"/>
+    <rect x="784" y="248" width="104" height="24" rx="12" fill="#7c3aed"/>
+    <text x="836" y="264" font-size="11.5" font-weight="700" text-anchor="middle" fill="#ffffff">Obsidian 감각</text>
+    <text x="784" y="298" font-size="16" font-weight="700" fill="#1e293b">로컬 지식 연결 · 로컬 그래프</text>
+    <text x="784" y="324" font-size="12.5" fill="#475569">• 접이식 폴더 탐색기(Ctrl+\) · 빠른 열기(Ctrl+O)</text>
+    <text x="784" y="346" font-size="12.5" fill="#475569">• 오른쪽 통합 패널 (속성 · 태그 · 백링크 · 그래프)</text>
+    <text x="784" y="368" font-size="12.5" fill="#475569">• 연결 깊이(1~3단계) · 첨부파일 표시 로컬 그래프</text>
+  </g>
+
+  <!-- Center Hub: Pure .md -->
+  <g filter="url(#softShadow)">
+    <circle cx="560" cy="215" r="88" fill="#fffdf8" stroke="#df9d26" stroke-width="3"/>
+    <circle cx="560" cy="215" r="76" fill="url(#hubGrad)"/>
+    <text x="560" y="196" font-size="13" font-weight="700" text-anchor="middle" fill="#422006">100% 표준 호환</text>
+    <text x="560" y="226" font-size="26" font-weight="800" text-anchor="middle" fill="#272315">순수 .md</text>
+    <text x="560" y="250" font-size="11.5" font-weight="600" text-anchor="middle" fill="#422006">내 PC 로컬 저장</text>
+  </g>
+</svg>

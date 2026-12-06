@@ -5,8 +5,8 @@ const path = require('node:path')
 const root = path.resolve(__dirname, '..')
 const pkg = require(path.join(root, 'package.json'))
 const upstream = process.env.MANGOMD_UPSTREAM || path.join(root, 'upstream')
-const installed = process.env.IEUMOFFICE_DIR || path.join(process.env.ProgramFiles || '', 'IeumOffice')
-const installedResources = path.join(installed, 'resources')
+const installed = process.env.MANGOMD_RESOURCES_DIR || ''
+const installedResources = installed ? path.join(installed, 'resources') : ''
 
 fs.mkdirSync(path.join(root, '.build'), { recursive: true })
 const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'mangomd-stage-'))
@@ -26,7 +26,7 @@ const upstreamNotice = fs.existsSync(path.join(upstream, 'NOTICE'))
   : ''
 fs.writeFileSync(
   notice,
-  `MangoMD ${pkg.version}\nModified from IeumOffice v0.13.6 (053efd2), a fork of GenOffice.\nMangoMD adds a standalone Markdown host and removes AI entry points.\n\n` +
+  `MangoMD ${pkg.version}\nStandalone local Markdown viewer and editor built with open-source projects (Electron, React, TipTap/ProseMirror, Marked, KaTeX, Mermaid).\n\n` +
     upstreamNotice,
 )
 
@@ -41,6 +41,7 @@ if (fs.existsSync(path.join(upstream, 'LICENSE'))) {
 }
 
 for (const file of ['ui-fonts', 'THIRD-PARTY-NOTICES.txt']) {
+  if (!installedResources) continue
   const donorPath = path.join(installedResources, file)
   if (fs.existsSync(donorPath)) {
     extras.push({ from: donorPath, to: file })

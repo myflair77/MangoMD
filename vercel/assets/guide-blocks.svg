@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 220" width="560" height="220" font-family="'Malgun Gothic','Apple SD Gothic Neo','Segoe UI',sans-serif">
+  <rect width="560" height="220" rx="12" fill="#fffbeb" stroke="#fde68a"/>
+  <!-- Left: Slash Menu Popup -->
+  <rect x="18" y="18" width="214" height="184" rx="10" fill="#ffffff" stroke="#e5e7eb"/>
+  <rect x="28" y="28" width="194" height="24" rx="5" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="38" y="44" font-size="11.5" font-weight="700" fill="#185abd">/ <tspan font-weight="400" fill="#64748b">명령어 입력...</tspan></text>
+  <rect x="28" y="60" width="194" height="26" rx="5" fill="#eff6ff"/>
+  <text x="38" y="77" font-size="11" font-weight="700" fill="#185abd">💡 콜아웃 박스 ([!NOTE])</text>
+  <text x="38" y="102" font-size="11" fill="#334155">▸ 토글 접기 블록 (&lt;details&gt;)</text>
+  <text x="38" y="126" font-size="11" fill="#334155">📊 Mermaid 다이어그램</text>
+  <text x="38" y="150" font-size="11" fill="#334155">∑ KaTeX 수식 블록</text>
+  <text x="38" y="174" font-size="11" fill="#334155">📑 문서 템플릿 (회의록·보고서)</text>
+
+  <!-- Right: Rendered Rich Blocks -->
+  <g transform="translate(248, 18)">
+    <!-- Callout -->
+    <rect width="294" height="52" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+    <rect width="4" height="52" rx="2" fill="#185abd"/>
+    <text x="14" y="20" font-size="11" font-weight="700" fill="#1d4ed8">💡 TIP · 표준 문법 유지</text>
+    <text x="14" y="38" font-size="10.5" fill="#334155">GitHub·Obsidian 호환 콜아웃과 토글 블록</text>
+
+    <!-- Mermaid Mini Flowchart -->
+    <rect y="62" width="294" height="60" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="12" y="78" font-size="9.5" font-weight="700" fill="#64748b">Mermaid 다이어그램 실시간 렌더링</text>
+    <rect x="14" y="88" width="72" height="24" rx="5" fill="#dbeafe" stroke="#60a5fa"/>
+    <text x="50" y="104" font-size="10" font-weight="700" text-anchor="middle" fill="#1e40af">초안 작성</text>
+    <text x="98" y="104" font-size="12" text-anchor="middle" fill="#64748b">→</text>
+    <rect x="110" y="88" width="72" height="24" rx="5" fill="#fef3c7" stroke="#f59e0b"/>
+    <text x="146" y="104" font-size="10" font-weight="700" text-anchor="middle" fill="#92400e">내부 검토</text>
+    <text x="194" y="104" font-size="12" text-anchor="middle" fill="#64748b">→</text>
+    <rect x="206" y="88" width="74" height="24" rx="5" fill="#dcfce7" stroke="#22c55e"/>
+    <text x="243" y="104" font-size="10" font-weight="700" text-anchor="middle" fill="#166534">PDF 배포</text>
+
+    <!-- Image Presets + Heading Fold -->
+    <rect y="132" width="294" height="52" rx="8" fill="#ffffff" stroke="#e2e8f0"/>
+    <text x="12" y="152" font-size="11" font-weight="700" fill="#0f172a">▾ 제목 섹션 접기 &amp; 이미지 프리셋</text>
+    <text x="12" y="170" font-size="10.5" fill="#585b53">이미지 너비(25%·50%·75%·100%) · 좌/중/우 정렬</text>
+  </g>
+</svg>
