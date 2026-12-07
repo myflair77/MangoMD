@@ -1126,7 +1126,7 @@ index 9e79b3e..a5f7c42 100644
  // open documents dragged from the OS onto this tab as a new shell tab
  installDropOpenBridge()
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..c7d4fe4 100644
+index a202798..adbed2b 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -55,7 +55,7 @@ import { readSourceText, writeSourceText, type SourceTextFormat } from '../share
@@ -1298,20 +1298,20 @@ index a202798..c7d4fe4 100644
 +      else selectLeftTab(tab)
 +    },
 +    [leftPanelOpen, leftPanelTab, closeLeftPanel, selectLeftTab],
-+  )
+   )
+-  const [outlineWidth, setOutlineWidth] = useState(
+-    () => Number(localStorage.getItem('mdapp.outlineWidth')) || undefined,
 +  const toggleExplorer = useCallback(() => toggleLeftTab('explorer'), [toggleLeftTab])
 +  const [quickOpenOpen, setQuickOpenOpen] = useState(false)
 +  const [historyOpen, setHistoryOpen] = useState(false)
 +  const [focusMode, setFocusMode] = useState(
 +    () => localStorage.getItem('mdapp.focusMode') === '1',
    )
--  const [outlineWidth, setOutlineWidth] = useState(
--    () => Number(localStorage.getItem('mdapp.outlineWidth')) || undefined,
-+  const [typewriterMode, setTypewriterMode] = useState(
-+    () => localStorage.getItem('mdapp.typewriterMode') === '1',
-   )
 -  const [backlinksOpen, setBacklinksOpen] = useState(false)
 -  const [tagsOpen, setTagsOpen] = useState(false)
++  const [typewriterMode, setTypewriterMode] = useState(
++    () => localStorage.getItem('mdapp.typewriterMode') === '1',
++  )
 +  const [formatSnap, setFormatSnap] = useState<FormatSnapshot | null>(null)
 +  const toggleFocusMode = useCallback(() => {
 +    setFocusMode((prev) => {
@@ -1419,7 +1419,7 @@ index a202798..c7d4fe4 100644
          // a link into the note already on screen opens no tab; jump here
          if (filePathRef.current === result.path) jumpToWikiFragment(result.path)
        })
-@@ -396,13 +589,16 @@ export default function App() {
+@@ -396,13 +589,35 @@ export default function App() {
      return buildExtensions({
        slashController: controller,
        slashItems: () =>
@@ -1429,6 +1429,25 @@ index a202798..c7d4fe4 100644
 +          insertAttachment: filePathRef.current ? insertAttachment : undefined,
 +        }),
        wikiSuggestController,
++      onOpenLocalLink: (href) => {
++        const clean = href.replace(/^\.\//, '')
++        const [rawPath, fragment = ''] = clean.split('#')
++        const target = rawPath.trim()
++        if (!target) return
++        const fromPath = filePathRef.current ?? ''
++        void window.markdownApi
++          .resolveWikiLinks({ fromPath, targets: [target] })
++          .then((res) => {
++            const hit = res[target]
++            if (hit?.found && hit.path) {
++              if (fragment) void window.markdownApi.rememberWikiFragment(hit.path, `#${fragment}`)
++              openNoteInTabRef.current(hit.path)
++            } else {
++              showToast(`링크 대상을 찾을 수 없습니다: ${target}`)
++            }
++          })
++          .catch(() => {})
++      },
        wikiLink: {
          getDocumentPath: () => filePathRef.current ?? '',
          onOpen: (path, fragment) => {
@@ -1438,7 +1457,7 @@ index a202798..c7d4fe4 100644
            // a link into the note already on screen opens no tab; jump here
            if (filePathRef.current === path) jumpToWikiFragment(path)
          },
-@@ -423,8 +619,28 @@ export default function App() {
+@@ -423,8 +638,28 @@ export default function App() {
          onCopied: (link) => showToast(translate('blockLinkCopied', { link })),
          onNothing: () => showToast(translate('blockLinkNone'), 'error'),
        },
@@ -1468,7 +1487,7 @@ index a202798..c7d4fe4 100644
  
    // status-bar text statistics: Word's CJK counting rule (asian chars count
    // one by one, non-asian words by whitespace) shared with the docs status bar
-@@ -457,20 +673,55 @@ export default function App() {
+@@ -457,20 +692,55 @@ export default function App() {
      })
    }, [editor, spellcheck])
  
@@ -1532,7 +1551,7 @@ index a202798..c7d4fe4 100644
    /**
     * Read `path` and put it on the surface its extension calls for. Shared by
     * the initial load and by a rename that crossed surfaces, so a file cannot
-@@ -495,7 +746,6 @@ export default function App() {
+@@ -495,7 +765,6 @@ export default function App() {
          setDocStats(statsOf(text))
          setFilePath(path)
          setFmText('')
@@ -1540,7 +1559,7 @@ index a202798..c7d4fe4 100644
          setOutlineItems([])
          return
        }
-@@ -523,7 +773,6 @@ export default function App() {
+@@ -523,7 +792,6 @@ export default function App() {
        setFilePath(path)
        const inner = frontmatterInner(envelope.frontmatter)
        setFmText(inner)
@@ -1548,7 +1567,7 @@ index a202798..c7d4fe4 100644
      },
      [editor, roundTripEnabled],
    )
-@@ -664,15 +913,11 @@ export default function App() {
+@@ -664,15 +932,11 @@ export default function App() {
      pendingSourceRef.current = null
      const current = editorRef.current
      if (!current || statusRef.current !== 'ready') return
@@ -1564,7 +1583,7 @@ index a202798..c7d4fe4 100644
    }, [])
  
    const closeSource = useCallback(() => {
-@@ -745,15 +990,18 @@ export default function App() {
+@@ -745,15 +1009,18 @@ export default function App() {
    // re-parse is debounced; the pane itself updates immediately.
    const onSourceChange = useCallback(
      (text: string) => {
@@ -1583,7 +1602,7 @@ index a202798..c7d4fe4 100644
  
    const onSourceFocusChange = useCallback(() => {
      flushSource()
-@@ -827,9 +1075,14 @@ export default function App() {
+@@ -827,9 +1094,14 @@ export default function App() {
          const imageSources = imageSourcesFromEditor(current)
          // Save As can write the rendered document as a PDF instead; the HTML
          // comes from what is on screen (pending edits included)
@@ -1599,7 +1618,7 @@ index a202798..c7d4fe4 100644
              : undefined
          const result = await window.markdownApi.save({
            text,
-@@ -837,7 +1090,7 @@ export default function App() {
+@@ -837,7 +1109,7 @@ export default function App() {
            mode,
            suggestedName,
            auto,
@@ -1608,7 +1627,7 @@ index a202798..c7d4fe4 100644
          })
          if (result.ok && 'path' in result) {
            // A PDF target is an export of this document: its path, unsaved edits
-@@ -851,6 +1104,10 @@ export default function App() {
+@@ -851,6 +1123,10 @@ export default function App() {
            // keeps its path and unsaved edits like the PDF answer above
            if (result.exportAs) {
              setSaveState('idle')
@@ -1619,7 +1638,7 @@ index a202798..c7d4fe4 100644
              void runExportRef.current(result.exportAs, undefined, result.path)
              return true
            }
-@@ -950,11 +1207,13 @@ export default function App() {
+@@ -950,11 +1226,13 @@ export default function App() {
                ),
              ].map((image) => image.decode().catch(() => {})),
            )
@@ -1634,7 +1653,7 @@ index a202798..c7d4fe4 100644
            )
            if (!result.ok) throw new Error(result.error)
            if ('canceled' in result) {
-@@ -978,10 +1237,12 @@ export default function App() {
+@@ -978,10 +1256,12 @@ export default function App() {
        }
        try {
          if (format === 'pdf') {
@@ -1648,7 +1667,7 @@ index a202798..c7d4fe4 100644
              ...(outPath ? { outPath } : {}),
            })
            if (!result.ok) console.error('[markdown] pdf export failed:', result.error)
-@@ -1099,9 +1360,10 @@ export default function App() {
+@@ -1099,9 +1379,10 @@ export default function App() {
      } else {
        selectionRoot = selectionPrintRoot(current.view)
      }
@@ -1661,7 +1680,7 @@ index a202798..c7d4fe4 100644
        title,
      }
    }, [sourceMode])
-@@ -1126,7 +1388,7 @@ export default function App() {
+@@ -1126,7 +1407,7 @@ export default function App() {
          editor: {
            html: snap.html,
            pages: null,
@@ -1670,7 +1689,7 @@ index a202798..c7d4fe4 100644
            name: snap.title,
          },
          job: { deviceName: '', copies: 1, collate: true, duplex: 'simplex' },
-@@ -1148,7 +1410,7 @@ export default function App() {
+@@ -1148,7 +1429,7 @@ export default function App() {
      try {
        const res = await window.markdownApi.renderPrintPreview({
          html: snap.html,
@@ -1679,7 +1698,7 @@ index a202798..c7d4fe4 100644
        })
        if (!res.ok) return null
        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-@@ -1170,11 +1432,120 @@ export default function App() {
+@@ -1170,11 +1451,120 @@ export default function App() {
      }
    }, [runExport, printDoc])
  
@@ -1805,7 +1824,7 @@ index a202798..c7d4fe4 100644
  
    useEffect(() => {
      const offSave = window.markdownApi.onSaveRequest((mode) => {
-@@ -1276,7 +1647,7 @@ export default function App() {
+@@ -1276,7 +1666,7 @@ export default function App() {
        } else if (key === 'o' && event.shiftKey) {
          // VS Code's document-symbol shortcut: the heading outline
          event.preventDefault()
@@ -1814,7 +1833,7 @@ index a202798..c7d4fe4 100644
        } else if (key === '=' || key === '+') {
          event.preventDefault()
          zoomIn()
-@@ -1428,7 +1799,6 @@ export default function App() {
+@@ -1428,7 +1818,6 @@ export default function App() {
      getFrontmatter: () => frontmatterInner(envelopeRef.current.frontmatter),
      setFrontmatter: (inner) => {
        onFrontmatterChange(inner)
@@ -1822,7 +1841,7 @@ index a202798..c7d4fe4 100644
      },
      // snapshots carry body + the raw frontmatter block (structured, no
      // file-text round-trip) so a rollback also reverts set_frontmatter and
-@@ -1443,7 +1813,6 @@ export default function App() {
+@@ -1443,7 +1832,6 @@ export default function App() {
        envelopeRef.current.frontmatter = snapshot.frontmatter
        const inner = frontmatterInner(snapshot.frontmatter)
        setFmText(inner)
@@ -1830,7 +1849,7 @@ index a202798..c7d4fe4 100644
        current.commands.setContent(snapshot.body, { contentType: 'markdown' })
        sourceMapRef.current = buildSourceMap(current, current.state.doc, snapshot.body)
        markDirty()
-@@ -1457,6 +1826,114 @@ export default function App() {
+@@ -1457,6 +1845,114 @@ export default function App() {
    }
  
    const fileName = filePath ? filePath.replace(/^.*[/\\]/, '') : null
@@ -1945,7 +1964,7 @@ index a202798..c7d4fe4 100644
    /**
     * The document as a skill's template (spec 5.7): a .md, .markdown or .txt
     * file, or a new one, as a save would write it now. A redaction mark the
-@@ -1531,6 +2008,7 @@ export default function App() {
+@@ -1531,6 +2027,7 @@ export default function App() {
          onSave={() => void doSave('save')}
          onSaveAs={() => void doSave('saveAs')}
          onFind={() => openFind(false)}
@@ -1953,7 +1972,7 @@ index a202798..c7d4fe4 100644
          autoSave={autoSave}
          onToggleAutoSave={setAutoSave}
          imageEnabled={Boolean(filePath)}
-@@ -1539,18 +2017,42 @@ export default function App() {
+@@ -1539,18 +2036,42 @@ export default function App() {
          editorFont={editorFont}
          onEditorFont={pickEditorFont}
          onInsertImage={insertImage}
@@ -2006,7 +2025,7 @@ index a202798..c7d4fe4 100644
          onCopyBlockLink={() => editor?.commands.copyBlockLink()}
          spellcheck={spellcheck}
          onToggleSpellcheck={() => setSpellcheck((v) => !v)}
-@@ -1573,6 +2075,11 @@ export default function App() {
+@@ -1573,6 +2094,11 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -2018,7 +2037,7 @@ index a202798..c7d4fe4 100644
        />
        {status === 'loading' && <div className="center-note">{t('loading')}</div>}
        <div className="app-main" style={status === 'ready' ? undefined : { display: 'none' }}>
-@@ -1611,24 +2118,43 @@ export default function App() {
+@@ -1611,24 +2137,43 @@ export default function App() {
              )}
            </div>
          )}
@@ -2076,7 +2095,7 @@ index a202798..c7d4fe4 100644
            {showFind && findTarget && (
              <FindPanel
                target={findTarget}
-@@ -1658,24 +2184,125 @@ export default function App() {
+@@ -1658,24 +2203,125 @@ export default function App() {
                />
              </div>
            ) : (
@@ -2208,7 +2227,7 @@ index a202798..c7d4fe4 100644
            )}
            <footer className="status-bar">
              <div className="status-left">
-@@ -1696,6 +2323,16 @@ export default function App() {
+@@ -1696,6 +2342,16 @@ export default function App() {
                    {t('statusChars', {
                      n: docStats.chars,
                    })}
@@ -2225,7 +2244,7 @@ index a202798..c7d4fe4 100644
                  </span>
                )}
              </div>
-@@ -1735,6 +2372,30 @@ export default function App() {
+@@ -1735,6 +2391,30 @@ export default function App() {
              </div>
            </footer>
          </div>
@@ -2256,7 +2275,7 @@ index a202798..c7d4fe4 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1754,7 +2415,7 @@ export default function App() {
+@@ -1754,7 +2434,7 @@ export default function App() {
            onClose={() => setGraphOpen(false)}
            onOpen={(path) => {
              setGraphOpen(false)
@@ -2265,7 +2284,7 @@ index a202798..c7d4fe4 100644
            }}
          />
        )}
-@@ -1781,6 +2442,75 @@ export default function App() {
+@@ -1781,6 +2461,75 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -2341,7 +2360,7 @@ index a202798..c7d4fe4 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2528,7 @@ export default function App() {
+@@ -1798,6 +2547,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -13059,7 +13078,7 @@ index 0000000..c5cd499
 +  },
 +})
 diff --git a/apps/markdown/src/renderer/editor/extensions.ts b/apps/markdown/src/renderer/editor/extensions.ts
-index e4a691c..f5c5dd7 100644
+index e4a691c..1c157bc 100644
 --- a/apps/markdown/src/renderer/editor/extensions.ts
 +++ b/apps/markdown/src/renderer/editor/extensions.ts
 @@ -15,6 +15,13 @@ import { AiHighlight } from './aiHighlight'
@@ -13087,7 +13106,13 @@ index e4a691c..f5c5dd7 100644
  import { t } from '../i18n/locale'
  
  export interface BuildExtensionsOptions {
-@@ -68,6 +79,8 @@ export interface BuildExtensionsOptions {
+@@ -63,11 +74,14 @@ export interface BuildExtensionsOptions {
+    * reaching for the filesystem.
+    */
+   wikiLink?: Partial<WikiLinkOptions>
++  onOpenLocalLink?: (href: string) => void
+   /**
+    * Copy-link-to-block. Omitted in tests and headless paths: the command then
     * reports to no one and writes to whatever clipboard the environment has.
     */
    blockLink?: Partial<BlockLinkOptions>
@@ -13096,7 +13121,7 @@ index e4a691c..f5c5dd7 100644
  }
  
  export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[] {
-@@ -100,6 +113,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -100,6 +114,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
      CodeSpan,
      StyledHeading,
      StyledHorizontalRule,
@@ -13104,7 +13129,7 @@ index e4a691c..f5c5dd7 100644
      StyledHardBreak,
      StyledListItem,
      LooseBulletList,
-@@ -141,12 +155,28 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -141,12 +156,28 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
        resizable: false,
        renderWrapper: true,
      }),
@@ -13133,7 +13158,16 @@ index e4a691c..f5c5dd7 100644
      // text the reader withholds from the model: the words stay in the document
      // and in the file, and only the model-facing view replaces them
      Redaction,
-@@ -175,6 +205,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -154,7 +185,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+     // links open externally via the main-process window-open guard, on
+     // Cmd/Ctrl+click while editing and a plain click in the read-only show
+     ImageAwareLink.configure({ openOnClick: false }),
+-    MarkdownLinkOpen,
++    MarkdownLinkOpen.configure({ onOpenLocal: options.onOpenLocalLink }),
+     WikiLink,
+     WikiEmbed,
+     // GFM footnotes: `[^1]` references and `[^1]: text` definitions (see footnote.ts)
+@@ -175,6 +206,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
      }),
      BlockDragHandle,
      BlockKeymap,
@@ -13836,6 +13870,96 @@ index 48e2444..cadbf8b 100644
    }
  }
  
+diff --git a/apps/markdown/src/renderer/editor/linkOpen.ts b/apps/markdown/src/renderer/editor/linkOpen.ts
+index abd9133..fe831f5 100644
+--- a/apps/markdown/src/renderer/editor/linkOpen.ts
++++ b/apps/markdown/src/renderer/editor/linkOpen.ts
+@@ -24,21 +24,45 @@ export function externalLinkTarget(href: string | null | undefined): string | nu
+ }
+ 
+ /**
+- * Links open through `window.open`, which the main process turns into
+- * `shell.openExternal`. While the document is editable a plain click has to
+- * place the caret — that is how link text stays editable, and it is the rule
+- * the wiki links and the Word editor already follow — so only Cmd/Ctrl+click
+- * opens. A presentation (F5) is read-only, and there a plain click opens.
++ * Returns a decoded relative local file target (e.g. `note.md`, `./sub/a.md`)
++ * or null if the href is an external URL, unsafe scheme, or in-page anchor.
+  */
+-export const MarkdownLinkOpen = Extension.create({
++export function localLinkTarget(href: string | null | undefined): string | null {
++  const text = (href ?? '').trim()
++  if (!text || text.startsWith('#')) return null
++  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(text)) return null
++  try {
++    return decodeURIComponent(text)
++  } catch {
++    return text
++  }
++}
++
++export interface MarkdownLinkOpenOptions {
++  onOpenLocal?: (href: string) => void
++}
++
++/**
++ * External links open via `window.open` (Ctrl+Click while editing, plain click in F5).
++ * Local relative links (e.g. `[Note](other.md)`) open directly in a MangoMD tab on
++ * plain click (Alt+Click places the caret to edit the link text).
++ */
++export const MarkdownLinkOpen = Extension.create<MarkdownLinkOpenOptions>({
+   name: 'markdownLinkOpen',
+ 
++  addOptions() {
++    return {
++      onOpenLocal: undefined,
++    }
++  },
++
+   addProseMirrorPlugins() {
++    const onOpenLocal = this.options.onOpenLocal
+     return [
+       new Plugin({
+         props: {
+           handleDOMEvents: {
+-            click: (view, event) => openLinkOnClick(view, event as MouseEvent),
++            click: (view, event) => openLinkOnClick(view, event as MouseEvent, onOpenLocal),
+           },
+         },
+       }),
+@@ -49,17 +73,26 @@ export const MarkdownLinkOpen = Extension.create({
+ /** one hint per editor: the click that needed it is the moment to teach it */
+ const hintedViews = new WeakSet<EditorView>()
+ 
+-function openLinkOnClick(view: EditorView, event: MouseEvent): boolean {
++function openLinkOnClick(
++  view: EditorView,
++  event: MouseEvent,
++  onOpenLocal?: (href: string) => void,
++): boolean {
+   if (event.button !== 0) return false
+   const anchor = (event.target as Element | null)?.closest?.('a[href]')
+   if (!anchor || !view.dom.contains(anchor)) return false
+-  // the anchor must never navigate the renderer itself: a page outside the
+-  // document belongs in the browser, and an edit-time click belongs to the caret
+   event.preventDefault()
+-  const target = externalLinkTarget(anchor.getAttribute('href'))
++
++  const rawHref = anchor.getAttribute('href')
++  const local = localLinkTarget(rawHref)
++  if (local && onOpenLocal) {
++    if (event.altKey) return false
++    onOpenLocal(local)
++    return true
++  }
++
++  const target = externalLinkTarget(rawHref)
+   if (view.editable && !event.metaKey && !event.ctrlKey) {
+-    // A link looks clickable but a plain click only places the caret, so the
+-    // first time a reader falls into that gap, say how to leave the document.
+     if (target && !hintedViews.has(view)) {
+       hintedViews.add(view)
+       showToast(t('linkOpenHint'))
 diff --git a/apps/markdown/src/renderer/editor/localImage.ts b/apps/markdown/src/renderer/editor/localImage.ts
 index 04cecd6..1c11070 100644
 --- a/apps/markdown/src/renderer/editor/localImage.ts
@@ -16665,7 +16789,7 @@ index d4e3e6c..819dfd3 100644
    /** the target as the resolver keys it: `Note#Heading`, no brackets or bang */
    inner: string
 diff --git a/apps/markdown/src/renderer/editor/wikilink.ts b/apps/markdown/src/renderer/editor/wikilink.ts
-index 335309e..09271b6 100644
+index 335309e..d99eea5 100644
 --- a/apps/markdown/src/renderer/editor/wikilink.ts
 +++ b/apps/markdown/src/renderer/editor/wikilink.ts
 @@ -5,7 +5,23 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
@@ -16747,9 +16871,24 @@ index 335309e..09271b6 100644
 +          const width = embedWidth(rawLiteral)
            const target = span.inner
 +          const spanFrom = span.from
-+          embedDecorations.push(
-+            Decoration.widget(
-+              span.to,
+           embedDecorations.push(
+             Decoration.widget(
+               span.to,
+-              () => {
+-                const img = document.createElement('img')
+-                img.className = 'wiki-embed-img'
+-                img.src = resolveImageSrc(answer!.path)
+-                img.alt = span.inner
+-                if (width !== null) img.style.width = `${width}px`
+-                // the handler refused this file: drop the picture and let the
+-                // node render its card, rather than leave an empty box
+-                img.addEventListener('error', () => {
+-                  if (blockedPictures.has(target)) return
+-                  blockedPictures.add(target)
+-                  void resolveNow(view, true)
+-                })
+-                return img
+-              },
 +              () =>
 +                createImageEmbedWidget({
 +                  src: resolveImageSrc(answer!.path),
@@ -16813,24 +16952,9 @@ index 335309e..09271b6 100644
 +          const label = wikiTargetOf(span.inner)
 +          const spanFrom = span.from
 +          const previewable = canImage || canPdf || canText
-           embedDecorations.push(
-             Decoration.widget(
-               span.to,
--              () => {
--                const img = document.createElement('img')
--                img.className = 'wiki-embed-img'
--                img.src = resolveImageSrc(answer!.path)
--                img.alt = span.inner
--                if (width !== null) img.style.width = `${width}px`
--                // the handler refused this file: drop the picture and let the
--                // node render its card, rather than leave an empty box
--                img.addEventListener('error', () => {
--                  if (blockedPictures.has(target)) return
--                  blockedPictures.add(target)
--                  void resolveNow(view, true)
--                })
--                return img
--              },
++          embedDecorations.push(
++            Decoration.widget(
++              span.to,
 +              () =>
 +                createFileCardWidget({
 +                  filePath,
@@ -16843,6 +16967,35 @@ index 335309e..09271b6 100644
                { side: 10 },
              ),
            )
+@@ -377,11 +471,25 @@ export const WikiLinkResolve = Extension.create<WikiLinkOptions>({
+             // document (as with `openOnClick: false` elsewhere); an embed has no
+             // text to edit, so a plain click is what opens it
+             const embed = el.getAttribute('data-wiki-embed') === '1'
+-            if (!embed && !event.metaKey && !event.ctrlKey) return false
++            // Plain click opens the linked note in a tab (Alt+Click places the caret to edit link text)
++            if (!embed && event.altKey) return false
+             const raw = el.getAttribute('data-wiki-target') ?? ''
+             const answer = (key.getState(view.state) ?? EMPTY).answers[raw]
+-            if (answer?.found) options.onOpen(answer.path, answer.fragment)
+-            else options.onUnresolved(raw, embed)
++            if (answer?.found) {
++              options.onOpen(answer.path, answer.fragment)
++            } else if (raw) {
++              // On-demand resolve if the background resolution pass hasn't finished yet
++              const fromPath = options.getDocumentPath()
++              const target = wikiTargetOf(raw)
++              void options
++                .resolve(fromPath, [target])
++                .then((res) => {
++                  const hit = res[target]
++                  if (hit?.found) options.onOpen(hit.path, hit.fragment)
++                  else options.onUnresolved(raw, embed)
++                })
++                .catch(() => options.onUnresolved(raw, embed))
++            }
+             return true
+           },
+         },
 diff --git a/apps/markdown/src/renderer/editor/wordcraftFeatures.ts b/apps/markdown/src/renderer/editor/wordcraftFeatures.ts
 new file mode 100644
 index 0000000..f0054b7
