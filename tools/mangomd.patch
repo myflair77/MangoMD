@@ -220,7 +220,7 @@ index 0000000..2b4005f
 +  return { relocated, errors }
 +}
 diff --git a/apps/markdown/src/main/markdown-main.ts b/apps/markdown/src/main/markdown-main.ts
-index 8b07137..a7ec83f 100644
+index 8b07137..af10bca 100644
 --- a/apps/markdown/src/main/markdown-main.ts
 +++ b/apps/markdown/src/main/markdown-main.ts
 @@ -1,5 +1,6 @@
@@ -356,7 +356,7 @@ index 8b07137..a7ec83f 100644
    })
  
    ipcMain.handle(MARKDOWN_CHANNELS.recoveryOpen, (e) => recovery.resolveOpen(e.sender))
-@@ -1250,16 +1258,112 @@ function registerMarkdownIpc(): void {
+@@ -1250,16 +1258,256 @@ function registerMarkdownIpc(): void {
      recovery.writeCopy(e.sender, typeof text === 'string' ? text : null),
    )
  
@@ -395,6 +395,150 @@ index 8b07137..a7ec83f 100644
 +    }
 +    return ['/']
 +  })
++
++  ipcMain.handle(
++    MARKDOWN_CHANNELS.searchVault,
++    async (e, request: { query?: unknown; caseSensitive?: unknown }) => {
++      const rawQuery = typeof request?.query === 'string' ? request.query.trim() : ''
++      if (!rawQuery) return []
++      const caseSensitive = request?.caseSensitive === true
++      const needle = caseSensitive ? rawQuery : rawQuery.toLowerCase()
++      const qLen = rawQuery.length
++
++      const SKIP_DIR_NAMES = new Set([
++        'windows',
++        'program files',
++        'program files (x86)',
++        'programdata',
++        '$recycle.bin',
++        'system volume information',
++        'appdata',
++        'node_modules',
++        '.git',
++        '.obsidian',
++        '.build',
++        'release',
++        'dist',
++        'out',
++        'recovery',
++        'perflogs',
++        'msocache',
++      ])
++
++      const docPath = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id)
++      const rootCandidates: string[] = []
++      if (docPath) {
++        const vr = vaultRootForDoc(docPath)
++        rootCandidates.push(vr)
++        const parent = dirname(vr)
++        if (parent && parent !== vr && !/^[a-zA-Z]:\\?$/.test(parent)) {
++          rootCandidates.push(parent)
++        }
++      }
++      const defaultDir = configuredDefaultSaveDir(app)
++      if (defaultDir) rootCandidates.push(defaultDir)
++      for (const special of ['documents', 'desktop', 'downloads'] as const) {
++        try {
++          const p = app.getPath(special)
++          if (p) rootCandidates.push(p)
++        } catch {
++          /* ignore */
++        }
++      }
++      // Also scan non-C data drives (D:\, E:\, ...) for .md files
++      if (process.platform === 'win32') {
++        for (let code = 68; code <= 90; code++) {
++          const drv = `${String.fromCharCode(code)}:\\`
++          if (existsSync(drv)) rootCandidates.push(drv)
++        }
++      }
++
++      const visitedDirs = new Set<string>()
++      const visitedFiles = new Set<string>()
++      const hits: Array<{
++        path: string
++        fileName: string
++        folder: string
++        line: number
++        before: string
++        match: string
++        after: string
++      }> = []
++
++      const MAX_HITS = 120
++      const MAX_FILES = 3500
++      const DEADLINE = Date.now() + 3500
++      let scannedFiles = 0
++
++      const queue: Array<{ dir: string; depth: number }> = []
++      for (const r of rootCandidates) {
++        const resolved = resolve(r)
++        const key = resolved.replaceAll('\\', '/').toLowerCase()
++        if (!visitedDirs.has(key) && existsSync(resolved)) {
++          visitedDirs.add(key)
++          queue.push({ dir: resolved, depth: 0 })
++        }
++      }
++
++      while (queue.length > 0 && hits.length < MAX_HITS && scannedFiles < MAX_FILES && Date.now() < DEADLINE) {
++        const { dir, depth } = queue.shift()!
++        let entries
++        try {
++          entries = await readdir(dir, { withFileTypes: true })
++        } catch {
++          continue
++        }
++        for (const ent of entries) {
++          if (hits.length >= MAX_HITS || scannedFiles >= MAX_FILES || Date.now() >= DEADLINE) break
++          const lowerName = ent.name.toLowerCase()
++          if (ent.name.startsWith('.') || SKIP_DIR_NAMES.has(lowerName)) continue
++          const full = join(dir, ent.name)
++          if (ent.isDirectory()) {
++            if (depth < 6) {
++              const dKey = full.replaceAll('\\', '/').toLowerCase()
++              if (!visitedDirs.has(dKey)) {
++                visitedDirs.add(dKey)
++                queue.push({ dir: full, depth: depth + 1 })
++              }
++            }
++          } else if (ent.isFile() && /\.(md|markdown)$/i.test(ent.name)) {
++            const fKey = full.replaceAll('\\', '/').toLowerCase()
++            if (visitedFiles.has(fKey)) continue
++            visitedFiles.add(fKey)
++            scannedFiles++
++            try {
++              const info = await stat(full)
++              if (info.size > 2 * 1024 * 1024) continue
++              const content = await readFile(full, 'utf8')
++              const lines = content.split(/\r?\n/)
++              let fileHits = 0
++              for (let i = 0; i < lines.length && fileHits < 5 && hits.length < MAX_HITS; i++) {
++                const lineText = lines[i]
++                const hay = caseSensitive ? lineText : lineText.toLowerCase()
++                const idx = hay.indexOf(needle)
++                if (idx === -1) continue
++                const sStart = Math.max(0, idx - 18)
++                const sEnd = Math.min(lineText.length, idx + qLen + 26)
++                hits.push({
++                  path: full,
++                  fileName: basename(full, extname(full)),
++                  folder: dirname(full),
++                  line: i + 1,
++                  before: (sStart > 0 ? '…' : '') + lineText.slice(sStart, idx),
++                  match: lineText.slice(idx, idx + qLen),
++                  after: lineText.slice(idx + qLen, sEnd) + (sEnd < lineText.length ? '…' : ''),
++                })
++                fileHits++
++              }
++            } catch {
++              /* unreadable file */
++            }
++          }
++        }
++      }
++      return hits
++    },
++  )
 +
 +  ipcMain.handle(
 +    MARKDOWN_CHANNELS.listDir,
@@ -472,7 +616,7 @@ index 8b07137..a7ec83f 100644
          vaultFs,
        )
        // a Map is structured-cloneable but arrives as an empty object; ship the
-@@ -1277,16 +1381,21 @@ function registerMarkdownIpc(): void {
+@@ -1277,16 +1525,21 @@ function registerMarkdownIpc(): void {
      typeof path === 'string' ? takeWikiFragment(path) : '',
    )
  
@@ -500,7 +644,7 @@ index 8b07137..a7ec83f 100644
      },
    )
  
-@@ -1299,25 +1408,32 @@ function registerMarkdownIpc(): void {
+@@ -1299,25 +1552,32 @@ function registerMarkdownIpc(): void {
        // saved path wins (Save As moved it), the opened path is the fallback
        const fromPath = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id) ?? ''
        const made = await createWikiNote(target, {
@@ -544,7 +688,7 @@ index 8b07137..a7ec83f 100644
    )
  
    ipcMain.handle(
-@@ -1378,7 +1494,10 @@ function registerMarkdownIpc(): void {
+@@ -1378,7 +1638,10 @@ function registerMarkdownIpc(): void {
            // the export menu writes). The document keeps its path, unsaved edits
            // and assets; nothing below is a save.
            try {
@@ -556,7 +700,7 @@ index 8b07137..a7ec83f 100644
              await writeFile(target, pdf)
              openExportedPdf(target)
              return done({ ok: true, path: target, exported: 'pdf' })
-@@ -1454,6 +1573,7 @@ function registerMarkdownIpc(): void {
+@@ -1454,6 +1717,7 @@ function registerMarkdownIpc(): void {
            }
          }
          if (isNewPath) fileSavedHook?.(e.sender, target)
@@ -564,7 +708,7 @@ index 8b07137..a7ec83f 100644
          return done({
            ok: true,
            path: target,
-@@ -1479,9 +1599,153 @@ function registerMarkdownIpc(): void {
+@@ -1479,9 +1743,153 @@ function registerMarkdownIpc(): void {
      })
      const source = picked.filePaths[0]
      if (picked.canceled || !source) return null
@@ -572,8 +716,8 @@ index 8b07137..a7ec83f 100644
 +    const rel = await copyImageIntoOwnedAssets(docPath, source)
 +    if (rel) void recordAssetLocation(app.getPath('userData'), docPath, rel).catch(() => {})
 +    return rel
-   })
- 
++  })
++
 +  const copyAttachmentIntoAssets = async (
 +    docPath: string,
 +    sourcePath: string,
@@ -649,8 +793,8 @@ index 8b07137..a7ec83f 100644
 +    const source = picked.filePaths[0]
 +    if (picked.canceled || !source) return null
 +    return copyAttachmentIntoAssets(docPath, source)
-+  })
-+
+   })
+ 
 +  ipcMain.handle(
 +    MARKDOWN_CHANNELS.copyAttachment,
 +    async (e, sourcePath: unknown): Promise<string | null> => {
@@ -719,7 +863,7 @@ index 8b07137..a7ec83f 100644
    ipcMain.handle(
      MARKDOWN_CHANNELS.saveImage,
      async (e, data: { base64?: unknown; ext?: unknown }): Promise<string | null> => {
-@@ -1490,38 +1754,9 @@ function registerMarkdownIpc(): void {
+@@ -1490,38 +1898,9 @@ function registerMarkdownIpc(): void {
        if (!docPath || typeof data?.base64 !== 'string' || !data.base64) return null
        if (!EXPORT_IMAGE_EXTS.includes(ext)) return null
        if (data.base64.length > Math.ceil(MAX_PASTED_IMAGE_BYTES / 3) * 4) return null
@@ -761,7 +905,7 @@ index 8b07137..a7ec83f 100644
      },
    )
  
-@@ -1819,8 +2054,9 @@ function registerMarkdownIpc(): void {
+@@ -1819,8 +2198,9 @@ function registerMarkdownIpc(): void {
        const win =
          BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow() ?? undefined
        // Headless export has no dialog to authorize a path; the CLI already chose one.
@@ -772,7 +916,7 @@ index 8b07137..a7ec83f 100644
            ? { canceled: false, filePath: request.outPath }
            : await showSaveDialogWithMemory(
                dialog,
-@@ -1833,9 +2069,12 @@ function registerMarkdownIpc(): void {
+@@ -1833,9 +2213,12 @@ function registerMarkdownIpc(): void {
              )
        if (picked.canceled || !picked.filePath) return { ok: true, canceled: true }
        try {
@@ -787,7 +931,7 @@ index 8b07137..a7ec83f 100644
          return { ok: true, path: picked.filePath }
        } catch (err) {
          return { ok: false, error: err instanceof Error ? err.message : String(err) }
-@@ -1983,7 +2222,10 @@ function registerMarkdownIpc(): void {
+@@ -1983,7 +2366,10 @@ function registerMarkdownIpc(): void {
              String(request.suggestedName || tm('untitledFile')),
            )
          }
@@ -799,7 +943,7 @@ index 8b07137..a7ec83f 100644
          if (e.sender.isDestroyed()) throw new Error('Document closed during export')
          return { ok: true, id, pdfBase64: pdf.toString('base64') }
        } catch (err) {
-@@ -2052,7 +2294,7 @@ function registerMarkdownIpc(): void {
+@@ -2052,7 +2438,7 @@ function registerMarkdownIpc(): void {
    ipcMain.handle(MARKDOWN_CHANNELS.getLanguage, () => getUiLang())
  }
  
@@ -918,7 +1062,7 @@ index d24fae2..8d16daf 100644
  
  export async function listWikiNotes(
 diff --git a/apps/markdown/src/preload/index.ts b/apps/markdown/src/preload/index.ts
-index 9e79b3e..318a0cc 100644
+index 9e79b3e..22e11df 100644
 --- a/apps/markdown/src/preload/index.ts
 +++ b/apps/markdown/src/preload/index.ts
 @@ -1,26 +1,10 @@
@@ -1033,7 +1177,7 @@ index 9e79b3e..318a0cc 100644
    consumePending: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.consumePending),
    takeSeed: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.seedTake),
    takeNoteAppend: () =>
-@@ -115,6 +27,10 @@ const api: MarkdownApi = {
+@@ -115,6 +27,12 @@ const api: MarkdownApi = {
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.noteAppendReady, listener)
    },
    openSourcePath: (path: string) => ipcRenderer.invoke('home:open-path', path),
@@ -1041,10 +1185,12 @@ index 9e79b3e..318a0cc 100644
 +  switchFile: (path: string) => ipcRenderer.invoke(MARKDOWN_CHANNELS.switchFile, path),
 +  listDir: (dirPath?: string) => ipcRenderer.invoke(MARKDOWN_CHANNELS.listDir, dirPath),
 +  listRoots: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.listRoots),
++  searchVault: (request: { query: string; caseSensitive?: boolean }) =>
++    ipcRenderer.invoke(MARKDOWN_CHANNELS.searchVault, request),
    resolveWikiLinks: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.resolveWikiLinks, request),
    rememberWikiFragment: (path, fragment) =>
      ipcRenderer.invoke(MARKDOWN_CHANNELS.rememberWikiFragment, path, fragment),
-@@ -165,6 +81,11 @@ const api: MarkdownApi = {
+@@ -165,6 +83,11 @@ const api: MarkdownApi = {
    saveImage: (data) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImage, data),
    readImage: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.readImage, src),
    saveImageAs: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImageAs, src),
@@ -1056,7 +1202,7 @@ index 9e79b3e..318a0cc 100644
    getMarkdownTheme: async () => {
      const result: unknown = await ipcRenderer.invoke(MARKDOWN_CHANNELS.getMarkdownTheme)
      return normalizeMarkdownTheme(result)
-@@ -211,6 +132,7 @@ const api: MarkdownApi = {
+@@ -211,6 +134,7 @@ const api: MarkdownApi = {
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.languageChanged, listener)
    },
    getTheme: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.getTheme),
@@ -1064,7 +1210,7 @@ index 9e79b3e..318a0cc 100644
    onThemeChanged: (handler) => {
      const listener = (_e: Electron.IpcRendererEvent, theme: UiTheme) => handler(theme)
      ipcRenderer.on(MARKDOWN_CHANNELS.themeChanged, listener)
-@@ -231,73 +153,15 @@ const api: MarkdownApi = {
+@@ -231,73 +155,15 @@ const api: MarkdownApi = {
      ipcRenderer.on(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
    },
@@ -1140,7 +1286,7 @@ index 9e79b3e..318a0cc 100644
  // open documents dragged from the OS onto this tab as a new shell tab
  installDropOpenBridge()
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..b3d5ea6 100644
+index a202798..37b948b 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -55,7 +55,7 @@ import { readSourceText, writeSourceText, type SourceTextFormat } from '../share
@@ -1152,7 +1298,7 @@ index a202798..b3d5ea6 100644
  import { collectOutline, type OutlineItem } from './editor/outline'
  import { buildSlashItems } from './editor/slashCommand'
  import type { SlashController, SlashMenuState } from './editor/slashCommand'
-@@ -68,18 +68,23 @@ import type { MarkdownTheme } from '../shared/markdown-theme'
+@@ -68,18 +68,24 @@ import type { MarkdownTheme } from '../shared/markdown-theme'
  import { applyEditorFont, rememberEditorFont, storedEditorFont } from './editor-font'
  import { ImageHostDialog } from './components/ImageHostDialog'
  import { RedactMenu } from './components/RedactMenu'
@@ -1167,6 +1313,7 @@ index a202798..b3d5ea6 100644
 +import { DocTagsBar } from './components/DocTagsBar'
 +import { DocTabBar, type DocTabItem } from './components/DocTabBar'
 +import { RightInspectorPane, type RightInspectorTab } from './components/RightInspectorPane'
++import { findInDoc, selectAndCenterMatch } from './components/SearchPane'
  import { ToastHost } from './components/toast'
  import { showToast } from './components/toast-bus'
  import { TableMenu } from './components/TableMenu'
@@ -1180,7 +1327,7 @@ index a202798..b3d5ea6 100644
  import { AiAskPopover } from './components/AiAskPopover'
  import { useAiVisible } from './ai-visibility'
  import { AiPanel, type AiPreset, type MarkdownAiDeps } from './ai/AiPanel'
-@@ -95,7 +100,29 @@ import type { DiagramLanguage } from './editor/diagrams'
+@@ -95,7 +101,29 @@ import type { DiagramLanguage } from './editor/diagrams'
  import type { ExportFormat, SaveMode } from '../shared/ipc'
  import { uiOp } from './editor/ops'
  import { hasRedactionIn } from './editor/Redaction'
@@ -1210,7 +1357,7 @@ index a202798..b3d5ea6 100644
  
  type LoadStatus = 'loading' | 'ready' | 'error'
  type SaveState = 'idle' | 'saving' | 'saved' | 'failed'
-@@ -195,6 +222,10 @@ export default function App() {
+@@ -195,6 +223,10 @@ export default function App() {
    const [sourceRev, setSourceRev] = useState(0)
  
    const [dirty, setDirty] = useState(false)
@@ -1221,7 +1368,7 @@ index a202798..b3d5ea6 100644
    const [saveState, setSaveState] = useState<SaveState>('idle')
    const exportingImagesRef = useRef(false)
    /** Save As hands Word/ODT/page-image targets to the export code defined below it */
-@@ -207,8 +238,45 @@ export default function App() {
+@@ -207,8 +239,49 @@ export default function App() {
    } | null>(null)
    const [slashState, setSlashState] = useState<SlashMenuState | null>(null)
    const [wikiSuggestState, setWikiSuggestState] = useState<WikiSuggestState | null>(null)
@@ -1234,7 +1381,11 @@ index a202798..b3d5ea6 100644
 +  )
 +  const [rightPanelTab, setRightPanelTab] = useState<RightInspectorTab>(() => {
 +    const saved = localStorage.getItem('mdapp.rightPanelTab')
-+    return saved === 'properties' || saved === 'tags' || saved === 'backlinks' || saved === 'graph'
++    return saved === 'properties' ||
++      saved === 'tags' ||
++      saved === 'outline' ||
++      saved === 'backlinks' ||
++      saved === 'graph'
 +      ? saved
 +      : 'graph'
 +  })
@@ -1268,7 +1419,7 @@ index a202798..b3d5ea6 100644
    // Persisted so a closed AI panel stays closed on next launch (docs/slides parity)
    const [aiOpen, setAiOpen] = useState(() => aiPanelInitiallyOpen('mdapp.showAi'))
    // In a split, a secondary pane's panel is forced to the rail; the focus pane keeps its own state
-@@ -227,17 +295,128 @@ export default function App() {
+@@ -227,17 +300,120 @@ export default function App() {
    const [autoSave, setAutoSave] = useAutoSavePref('mdapp.autoSave', window.markdownApi)
    const [showFind, setShowFind] = useState(false)
    const [findFocus, setFindFocus] = useState<FindFocusRequest>({ field: 'find', nonce: 0 })
@@ -1276,17 +1427,13 @@ index a202798..b3d5ea6 100644
 -    () => localStorage.getItem('mdapp.showOutline') === '1',
 +  const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false)
 +  const [leftPanelOpen, setLeftPanelOpen] = useState(
-+    () =>
-+      localStorage.getItem('mdapp.showExplorer') === '1' ||
-+      localStorage.getItem('mdapp.showOutline') === '1',
-+  )
++    () => localStorage.getItem('mdapp.showExplorer') === '1',
+   )
+-  const [outlineWidth, setOutlineWidth] = useState(
+-    () => Number(localStorage.getItem('mdapp.outlineWidth')) || undefined,
 +  const [leftPanelTab, setLeftPanelTab] = useState<LeftSidebarTab>(() => {
 +    const saved = localStorage.getItem('mdapp.leftPanelTab')
-+    if (saved === 'explorer' || saved === 'outline' || saved === 'search') return saved
-+    return localStorage.getItem('mdapp.showOutline') === '1' &&
-+      localStorage.getItem('mdapp.showExplorer') !== '1'
-+      ? 'outline'
-+      : 'explorer'
++    return saved === 'explorer' || saved === 'search' ? saved : 'explorer'
 +  })
 +  const [searchFocusNonce, setSearchFocusNonce] = useState(0)
 +  const [searchShowReplace, setSearchShowReplace] = useState(false)
@@ -1294,13 +1441,11 @@ index a202798..b3d5ea6 100644
 +    setLeftPanelTab(tab)
 +    localStorage.setItem('mdapp.leftPanelTab', tab)
 +    setLeftPanelOpen(true)
-+    localStorage.setItem('mdapp.showExplorer', tab === 'explorer' ? '1' : '0')
-+    localStorage.setItem('mdapp.showOutline', tab === 'outline' ? '1' : '0')
++    localStorage.setItem('mdapp.showExplorer', '1')
 +  }, [])
 +  const closeLeftPanel = useCallback(() => {
 +    setLeftPanelOpen(false)
 +    localStorage.setItem('mdapp.showExplorer', '0')
-+    localStorage.setItem('mdapp.showOutline', '0')
 +  }, [])
 +  const toggleLeftPanel = useCallback(() => {
 +    if (leftPanelOpen) closeLeftPanel()
@@ -1312,9 +1457,7 @@ index a202798..b3d5ea6 100644
 +      else selectLeftTab(tab)
 +    },
 +    [leftPanelOpen, leftPanelTab, closeLeftPanel, selectLeftTab],
-   )
--  const [outlineWidth, setOutlineWidth] = useState(
--    () => Number(localStorage.getItem('mdapp.outlineWidth')) || undefined,
++  )
 +  const toggleExplorer = useCallback(() => toggleLeftTab('explorer'), [toggleLeftTab])
 +  const [quickOpenOpen, setQuickOpenOpen] = useState(false)
 +  const [historyOpen, setHistoryOpen] = useState(false)
@@ -1403,7 +1546,7 @@ index a202798..b3d5ea6 100644
    const sourceViewOpenRef = useRef(false)
    const pendingSourceRef = useRef<string | null>(null)
    const sourceApplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-@@ -332,6 +511,20 @@ export default function App() {
+@@ -332,6 +508,20 @@ export default function App() {
      })()
    }, [])
  
@@ -1424,7 +1567,7 @@ index a202798..b3d5ea6 100644
    /**
     * Land on the heading a wiki link pointed at. The fragment waited in main
     * for this path — the shell activates an open tab without waking anything —
-@@ -372,7 +565,7 @@ export default function App() {
+@@ -372,7 +562,7 @@ export default function App() {
            return
          }
          void window.markdownApi.rememberWikiFragment(result.path, result.fragment)
@@ -1433,7 +1576,7 @@ index a202798..b3d5ea6 100644
          // a link into the note already on screen opens no tab; jump here
          if (filePathRef.current === result.path) jumpToWikiFragment(result.path)
        })
-@@ -396,13 +589,35 @@ export default function App() {
+@@ -396,13 +586,35 @@ export default function App() {
      return buildExtensions({
        slashController: controller,
        slashItems: () =>
@@ -1471,7 +1614,7 @@ index a202798..b3d5ea6 100644
            // a link into the note already on screen opens no tab; jump here
            if (filePathRef.current === path) jumpToWikiFragment(path)
          },
-@@ -423,8 +638,28 @@ export default function App() {
+@@ -423,8 +635,28 @@ export default function App() {
          onCopied: (link) => showToast(translate('blockLinkCopied', { link })),
          onNothing: () => showToast(translate('blockLinkNone'), 'error'),
        },
@@ -1501,7 +1644,7 @@ index a202798..b3d5ea6 100644
  
    // status-bar text statistics: Word's CJK counting rule (asian chars count
    // one by one, non-asian words by whitespace) shared with the docs status bar
-@@ -457,20 +692,55 @@ export default function App() {
+@@ -457,20 +689,55 @@ export default function App() {
      })
    }, [editor, spellcheck])
  
@@ -1565,7 +1708,7 @@ index a202798..b3d5ea6 100644
    /**
     * Read `path` and put it on the surface its extension calls for. Shared by
     * the initial load and by a rename that crossed surfaces, so a file cannot
-@@ -495,7 +765,6 @@ export default function App() {
+@@ -495,7 +762,6 @@ export default function App() {
          setDocStats(statsOf(text))
          setFilePath(path)
          setFmText('')
@@ -1573,7 +1716,7 @@ index a202798..b3d5ea6 100644
          setOutlineItems([])
          return
        }
-@@ -523,7 +792,6 @@ export default function App() {
+@@ -523,7 +789,6 @@ export default function App() {
        setFilePath(path)
        const inner = frontmatterInner(envelope.frontmatter)
        setFmText(inner)
@@ -1581,7 +1724,7 @@ index a202798..b3d5ea6 100644
      },
      [editor, roundTripEnabled],
    )
-@@ -664,15 +932,11 @@ export default function App() {
+@@ -664,15 +929,11 @@ export default function App() {
      pendingSourceRef.current = null
      const current = editorRef.current
      if (!current || statusRef.current !== 'ready') return
@@ -1597,7 +1740,7 @@ index a202798..b3d5ea6 100644
    }, [])
  
    const closeSource = useCallback(() => {
-@@ -745,15 +1009,18 @@ export default function App() {
+@@ -745,15 +1006,18 @@ export default function App() {
    // re-parse is debounced; the pane itself updates immediately.
    const onSourceChange = useCallback(
      (text: string) => {
@@ -1616,7 +1759,7 @@ index a202798..b3d5ea6 100644
  
    const onSourceFocusChange = useCallback(() => {
      flushSource()
-@@ -827,9 +1094,14 @@ export default function App() {
+@@ -827,9 +1091,14 @@ export default function App() {
          const imageSources = imageSourcesFromEditor(current)
          // Save As can write the rendered document as a PDF instead; the HTML
          // comes from what is on screen (pending edits included)
@@ -1632,7 +1775,7 @@ index a202798..b3d5ea6 100644
              : undefined
          const result = await window.markdownApi.save({
            text,
-@@ -837,7 +1109,7 @@ export default function App() {
+@@ -837,7 +1106,7 @@ export default function App() {
            mode,
            suggestedName,
            auto,
@@ -1641,7 +1784,7 @@ index a202798..b3d5ea6 100644
          })
          if (result.ok && 'path' in result) {
            // A PDF target is an export of this document: its path, unsaved edits
-@@ -851,6 +1123,10 @@ export default function App() {
+@@ -851,6 +1120,10 @@ export default function App() {
            // keeps its path and unsaved edits like the PDF answer above
            if (result.exportAs) {
              setSaveState('idle')
@@ -1652,7 +1795,7 @@ index a202798..b3d5ea6 100644
              void runExportRef.current(result.exportAs, undefined, result.path)
              return true
            }
-@@ -950,11 +1226,13 @@ export default function App() {
+@@ -950,11 +1223,13 @@ export default function App() {
                ),
              ].map((image) => image.decode().catch(() => {})),
            )
@@ -1667,7 +1810,7 @@ index a202798..b3d5ea6 100644
            )
            if (!result.ok) throw new Error(result.error)
            if ('canceled' in result) {
-@@ -978,10 +1256,12 @@ export default function App() {
+@@ -978,10 +1253,12 @@ export default function App() {
        }
        try {
          if (format === 'pdf') {
@@ -1681,7 +1824,7 @@ index a202798..b3d5ea6 100644
              ...(outPath ? { outPath } : {}),
            })
            if (!result.ok) console.error('[markdown] pdf export failed:', result.error)
-@@ -1099,9 +1379,10 @@ export default function App() {
+@@ -1099,9 +1376,10 @@ export default function App() {
      } else {
        selectionRoot = selectionPrintRoot(current.view)
      }
@@ -1694,7 +1837,7 @@ index a202798..b3d5ea6 100644
        title,
      }
    }, [sourceMode])
-@@ -1126,7 +1407,7 @@ export default function App() {
+@@ -1126,7 +1404,7 @@ export default function App() {
          editor: {
            html: snap.html,
            pages: null,
@@ -1703,7 +1846,7 @@ index a202798..b3d5ea6 100644
            name: snap.title,
          },
          job: { deviceName: '', copies: 1, collate: true, duplex: 'simplex' },
-@@ -1148,7 +1429,7 @@ export default function App() {
+@@ -1148,7 +1426,7 @@ export default function App() {
      try {
        const res = await window.markdownApi.renderPrintPreview({
          html: snap.html,
@@ -1712,7 +1855,7 @@ index a202798..b3d5ea6 100644
        })
        if (!res.ok) return null
        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-@@ -1170,11 +1451,120 @@ export default function App() {
+@@ -1170,11 +1448,120 @@ export default function App() {
      }
    }, [runExport, printDoc])
  
@@ -1838,16 +1981,16 @@ index a202798..b3d5ea6 100644
  
    useEffect(() => {
      const offSave = window.markdownApi.onSaveRequest((mode) => {
-@@ -1276,7 +1666,7 @@ export default function App() {
+@@ -1276,7 +1663,7 @@ export default function App() {
        } else if (key === 'o' && event.shiftKey) {
          // VS Code's document-symbol shortcut: the heading outline
          event.preventDefault()
 -        if (!sourceMode) setOutlineOpen((open) => !open)
-+        if (!sourceMode) toggleLeftTab('outline')
++        if (!sourceMode) toggleRightTab('outline')
        } else if (key === '=' || key === '+') {
          event.preventDefault()
          zoomIn()
-@@ -1428,7 +1818,6 @@ export default function App() {
+@@ -1428,7 +1815,6 @@ export default function App() {
      getFrontmatter: () => frontmatterInner(envelopeRef.current.frontmatter),
      setFrontmatter: (inner) => {
        onFrontmatterChange(inner)
@@ -1855,7 +1998,7 @@ index a202798..b3d5ea6 100644
      },
      // snapshots carry body + the raw frontmatter block (structured, no
      // file-text round-trip) so a rollback also reverts set_frontmatter and
-@@ -1443,7 +1832,6 @@ export default function App() {
+@@ -1443,7 +1829,6 @@ export default function App() {
        envelopeRef.current.frontmatter = snapshot.frontmatter
        const inner = frontmatterInner(snapshot.frontmatter)
        setFmText(inner)
@@ -1863,7 +2006,7 @@ index a202798..b3d5ea6 100644
        current.commands.setContent(snapshot.body, { contentType: 'markdown' })
        sourceMapRef.current = buildSourceMap(current, current.state.doc, snapshot.body)
        markDirty()
-@@ -1457,6 +1845,116 @@ export default function App() {
+@@ -1457,6 +1842,138 @@ export default function App() {
    }
  
    const fileName = filePath ? filePath.replace(/^.*[/\\]/, '') : null
@@ -1887,7 +2030,10 @@ index a202798..b3d5ea6 100644
 +  }, [filePath, dirty])
 +
 +  const openNoteInTab = useCallback(
-+    (targetPath: string) => {
++    (
++      targetPath: string,
++      afterLoad?: () => void,
++    ) => {
 +      if (!targetPath) return
 +      if (!/\.(md|markdown|txt|json)$/i.test(targetPath)) {
 +        void window.markdownApi.openSourcePath(targetPath)
@@ -1896,7 +2042,8 @@ index a202798..b3d5ea6 100644
 +      const norm = (p: string) => p.replaceAll('\\', '/').toLowerCase()
 +      const curPath = filePathRef.current
 +      if (curPath && norm(curPath) === norm(targetPath)) {
-+        jumpToWikiFragment(targetPath)
++        if (afterLoad) afterLoad()
++        else jumpToWikiFragment(targetPath)
 +        return
 +      }
 +      void (async () => {
@@ -1929,12 +2076,30 @@ index a202798..b3d5ea6 100644
 +          if (prev.some((t) => norm(t.path) === key)) return prev
 +          return [...prev, { path: resolvedPath, title, dirty: isStillDirty }]
 +        })
-+        jumpToWikiFragment(resolvedPath)
++        if (afterLoad) {
++          window.setTimeout(afterLoad, 60)
++        } else {
++          jumpToWikiFragment(resolvedPath)
++        }
 +      })()
 +    },
 +    [jumpToWikiFragment, loadFromPath],
 +  )
 +  openNoteInTabRef.current = openNoteInTab
++
++  const openNoteAtSearchMatch = useCallback(
++    (targetPath: string, query: string, caseSensitive: boolean) => {
++      openNoteInTab(targetPath, () => {
++        const cur = editorRef.current
++        if (!cur || !query) return
++        const hits = findInDoc(cur, query, caseSensitive)
++        if (hits.length > 0) {
++          selectAndCenterMatch(cur, hits[0].from, hits[0].to)
++        }
++      })
++    },
++    [openNoteInTab],
++  )
 +
 +  const closeDocTab = useCallback(
 +    (targetPath: string) => {
@@ -1980,7 +2145,7 @@ index a202798..b3d5ea6 100644
    /**
     * The document as a skill's template (spec 5.7): a .md, .markdown or .txt
     * file, or a new one, as a save would write it now. A redaction mark the
-@@ -1531,6 +2029,7 @@ export default function App() {
+@@ -1531,6 +2048,7 @@ export default function App() {
          onSave={() => void doSave('save')}
          onSaveAs={() => void doSave('saveAs')}
          onFind={() => openFind(false)}
@@ -1988,7 +2153,7 @@ index a202798..b3d5ea6 100644
          autoSave={autoSave}
          onToggleAutoSave={setAutoSave}
          imageEnabled={Boolean(filePath)}
-@@ -1539,18 +2038,42 @@ export default function App() {
+@@ -1539,18 +2057,42 @@ export default function App() {
          editorFont={editorFont}
          onEditorFont={pickEditorFont}
          onInsertImage={insertImage}
@@ -2028,8 +2193,8 @@ index a202798..b3d5ea6 100644
 +        onToggleTypewriterMode={toggleTypewriterMode}
 +        formatPainterArmed={formatSnap !== null}
 +        onFormatPainter={handleFormatPainter}
-+        outlineOpen={leftPanelOpen && leftPanelTab === 'outline'}
-+        onToggleOutline={() => toggleLeftTab('outline')}
++        outlineOpen={rightPanelOpen && rightPanelTab === 'outline'}
++        onToggleOutline={() => toggleRightTab('outline')}
 +        backlinksOpen={rightPanelOpen && rightPanelTab === 'backlinks'}
 +        tagsOpen={docTagsOpen}
 +        graphOpen={rightPanelOpen && rightPanelTab === 'graph'}
@@ -2041,7 +2206,7 @@ index a202798..b3d5ea6 100644
          onCopyBlockLink={() => editor?.commands.copyBlockLink()}
          spellcheck={spellcheck}
          onToggleSpellcheck={() => setSpellcheck((v) => !v)}
-@@ -1573,6 +2096,11 @@ export default function App() {
+@@ -1573,6 +2115,11 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -2053,7 +2218,7 @@ index a202798..b3d5ea6 100644
        />
        {status === 'loading' && <div className="center-note">{t('loading')}</div>}
        <div className="app-main" style={status === 'ready' ? undefined : { display: 'none' }}>
-@@ -1611,24 +2139,43 @@ export default function App() {
+@@ -1611,24 +2158,42 @@ export default function App() {
              )}
            </div>
          )}
@@ -2068,7 +2233,7 @@ index a202798..b3d5ea6 100644
 +          <button
 +            type="button"
 +            className="md-edge-toggle md-edge-toggle-left"
-+            title="좌측 사이드패널 열기 (탐색기 · 개요 · 검색, Ctrl+\)"
++            title="좌측 사이드패널 열기 (파일 탐색 · 검색, Ctrl+\)"
 +            aria-label="좌측 사이드패널 열기"
 +            onClick={toggleLeftPanel}
 +          >
@@ -2087,9 +2252,8 @@ index a202798..b3d5ea6 100644
 +            editor={editor}
 +            currentPath={filePath}
 +            onOpenNote={openNoteInTab}
++            onOpenNoteAtMatch={openNoteAtSearchMatch}
 +            onQuickOpen={() => setQuickOpenOpen(true)}
-+            outlineItems={outlineItems}
-+            onJumpOutline={jumpToOutline}
 +            searchFocusNonce={searchFocusNonce}
 +            searchShowReplace={searchShowReplace}
            />
@@ -2111,7 +2275,7 @@ index a202798..b3d5ea6 100644
            {showFind && findTarget && (
              <FindPanel
                target={findTarget}
-@@ -1658,24 +2205,125 @@ export default function App() {
+@@ -1658,24 +2223,125 @@ export default function App() {
                />
              </div>
            ) : (
@@ -2243,7 +2407,7 @@ index a202798..b3d5ea6 100644
            )}
            <footer className="status-bar">
              <div className="status-left">
-@@ -1696,6 +2344,16 @@ export default function App() {
+@@ -1696,6 +2362,16 @@ export default function App() {
                    {t('statusChars', {
                      n: docStats.chars,
                    })}
@@ -2260,7 +2424,7 @@ index a202798..b3d5ea6 100644
                  </span>
                )}
              </div>
-@@ -1735,6 +2393,30 @@ export default function App() {
+@@ -1735,6 +2411,32 @@ export default function App() {
              </div>
            </footer>
          </div>
@@ -2268,7 +2432,7 @@ index a202798..b3d5ea6 100644
 +          <button
 +            type="button"
 +            className="md-edge-toggle md-edge-toggle-right"
-+            title="우측 사이드패널 열기 (속성 · 태그 · 링크 · 그래프)"
++            title="우측 사이드패널 열기 (속성 · 태그 · 개요 · 링크 · 그래프)"
 +            aria-label="우측 사이드패널 열기"
 +            onClick={toggleRightPanel}
 +          >
@@ -2284,6 +2448,8 @@ index a202798..b3d5ea6 100644
 +            filePath={filePath}
 +            fmText={fmText}
 +            onFrontmatterChange={onFrontmatterChange}
++            outlineItems={outlineItems}
++            onJumpOutline={jumpToOutline}
 +            onOpenNote={openNoteInTab}
 +            onOpenFullGraph={() => setGraphOpen(true)}
 +          />
@@ -2291,7 +2457,7 @@ index a202798..b3d5ea6 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1754,7 +2436,7 @@ export default function App() {
+@@ -1754,7 +2456,7 @@ export default function App() {
            onClose={() => setGraphOpen(false)}
            onOpen={(path) => {
              setGraphOpen(false)
@@ -2300,7 +2466,7 @@ index a202798..b3d5ea6 100644
            }}
          />
        )}
-@@ -1781,6 +2463,75 @@ export default function App() {
+@@ -1781,6 +2483,75 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -2360,7 +2526,7 @@ index a202798..b3d5ea6 100644
 +          onQuickOpen: () => setQuickOpenOpen(true),
 +          onOpenVersionHistory: () => setHistoryOpen(true),
 +          onFormatPainter: handleFormatPainter,
-+          onToggleOutline: () => toggleLeftTab('outline'),
++          onToggleOutline: () => toggleRightTab('outline'),
 +          onToggleFrontmatter: () => setDocFmOpen((v) => !v),
 +          onToggleBacklinks: () => toggleRightTab('backlinks'),
 +          onToggleTags: () => setDocTagsOpen((v) => !v),
@@ -2376,7 +2542,7 @@ index a202798..b3d5ea6 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2549,7 @@ export default function App() {
+@@ -1798,6 +2569,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -4774,18 +4940,16 @@ index 0000000..1e9e152
 +}
 diff --git a/apps/markdown/src/renderer/components/LeftSidebarPane.tsx b/apps/markdown/src/renderer/components/LeftSidebarPane.tsx
 new file mode 100644
-index 0000000..5dbaf1d
+index 0000000..92b484e
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/LeftSidebarPane.tsx
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,145 @@
 +import { useState } from 'react'
 +import type { Editor } from '@tiptap/core'
-+import type { OutlineItem } from '../editor/outline'
 +import { FileExplorerPane } from './FileExplorerPane'
-+import { OutlinePane } from './OutlinePane'
 +import { SearchPane } from './SearchPane'
 +
-+export type LeftSidebarTab = 'explorer' | 'outline' | 'search'
++export type LeftSidebarTab = 'explorer' | 'search'
 +
 +const DEFAULT_WIDTH = 264
 +const MIN_WIDTH = 180
@@ -4798,22 +4962,20 @@ index 0000000..5dbaf1d
 +  editor: Editor | null
 +  currentPath: string | null
 +  onOpenNote: (path: string) => void
++  onOpenNoteAtMatch: (path: string, query: string, caseSensitive: boolean) => void
 +  onQuickOpen: () => void
-+  outlineItems: OutlineItem[]
-+  onJumpOutline: (pos: number) => void
 +  searchFocusNonce?: number
 +  searchShowReplace?: boolean
 +}
 +
 +const TABS: ReadonlyArray<{ id: LeftSidebarTab; label: string }> = [
 +  { id: 'explorer', label: '파일 탐색' },
-+  { id: 'outline', label: '개요' },
 +  { id: 'search', label: '검색' },
 +]
 +
 +/**
 + * Obsidian-style collapsible, resizable, and tabbed Left Sidebar Panel
-+ * hosting File Explorer, Document Outline, and In-Document Search & Replace.
++ * hosting File Explorer and In-Document / All-Documents Search.
 + */
 +export function LeftSidebarPane({
 +  activeTab,
@@ -4822,9 +4984,8 @@ index 0000000..5dbaf1d
 +  editor,
 +  currentPath,
 +  onOpenNote,
++  onOpenNoteAtMatch,
 +  onQuickOpen,
-+  outlineItems,
-+  onJumpOutline,
 +  searchFocusNonce = 0,
 +  searchShowReplace = false,
 +}: Props) {
@@ -4916,14 +5077,12 @@ index 0000000..5dbaf1d
 +            embedded
 +          />
 +        )}
-+        {activeTab === 'outline' && (
-+          <OutlinePane items={outlineItems} onJump={onJumpOutline} onResize={() => {}} embedded />
-+        )}
 +        {activeTab === 'search' && (
 +          <SearchPane
 +            editor={editor}
 +            focusNonce={searchFocusNonce}
 +            showReplaceInitially={searchShowReplace}
++            onOpenNoteAtMatch={onOpenNoteAtMatch}
 +          />
 +        )}
 +      </div>
@@ -8063,22 +8222,93 @@ index 6a83202..31b741a 100644
        <RibbonCollapseButton state={collapse} label={t('ribbonCollapse')} />
 diff --git a/apps/markdown/src/renderer/components/RightInspectorPane.tsx b/apps/markdown/src/renderer/components/RightInspectorPane.tsx
 new file mode 100644
-index 0000000..b45ae9f
+index 0000000..8306232
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/RightInspectorPane.tsx
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,268 @@
 +import { useState } from 'react'
 +import type { Editor } from '@tiptap/core'
++import type { OutlineItem } from '../editor/outline'
 +import { FrontmatterPanel } from './FrontmatterPanel'
 +import { TagsPane } from './TagsPane'
++import { OutlinePane } from './OutlinePane'
 +import { BacklinksPane } from './BacklinksPane'
 +import { LocalGraphView } from './LocalGraphView'
 +
-+export type RightInspectorTab = 'properties' | 'tags' | 'backlinks' | 'graph'
++export type RightInspectorTab = 'properties' | 'tags' | 'outline' | 'backlinks' | 'graph'
 +
++const DEFAULT_ORDER: RightInspectorTab[] = ['properties', 'tags', 'outline', 'backlinks', 'graph']
 +const DEFAULT_WIDTH = 320
 +const MIN_WIDTH = 240
 +const MAX_WIDTH = 640
++
++const TAB_META: Record<RightInspectorTab, { label: string }> = {
++  properties: { label: '속성' },
++  tags: { label: '태그' },
++  outline: { label: '개요' },
++  backlinks: { label: '링크' },
++  graph: { label: '그래프' },
++}
++
++function TabIcon({ id }: { id: RightInspectorTab }) {
++  switch (id) {
++    case 'properties':
++      return (
++        <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden>
++          <path d="M4 6h16M4 12h16M4 18h10" />
++          <circle cx="9" cy="6" r="2" fill="currentColor" stroke="none" />
++          <circle cx="15" cy="12" r="2" fill="currentColor" stroke="none" />
++        </svg>
++      )
++    case 'tags':
++      return (
++        <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden>
++          <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
++          <circle cx="7" cy="7" r="1.4" fill="currentColor" stroke="none" />
++        </svg>
++      )
++    case 'outline':
++      return (
++        <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden>
++          <path d="M4 6h16M8 12h12M12 18h8" />
++          <circle cx="4.5" cy="12" r="1.2" fill="currentColor" stroke="none" />
++          <circle cx="8.5" cy="18" r="1.2" fill="currentColor" stroke="none" />
++        </svg>
++      )
++    case 'backlinks':
++      return (
++        <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden>
++          <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
++          <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
++        </svg>
++      )
++    case 'graph':
++      return (
++        <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" aria-hidden>
++          <circle cx="12" cy="12" r="2.6" />
++          <circle cx="5" cy="6" r="2" />
++          <circle cx="19" cy="6" r="2" />
++          <circle cx="6" cy="19" r="2" />
++          <circle cx="18" cy="18" r="2" />
++          <path d="M9.9 10.3L6.6 7.4M14.1 10.3L17.4 7.4M10.2 14L7.4 17.4M13.9 13.9L16.6 16.6" />
++        </svg>
++      )
++  }
++}
++
++function loadTabOrder(): RightInspectorTab[] {
++  try {
++    const raw = JSON.parse(localStorage.getItem('mdapp.rightTabOrder') ?? 'null')
++    if (Array.isArray(raw)) {
++      const valid = raw.filter((id): id is RightInspectorTab => DEFAULT_ORDER.includes(id))
++      const missing = DEFAULT_ORDER.filter((id) => !valid.includes(id))
++      return [...valid, ...missing]
++    }
++  } catch {
++    /* ignore */
++  }
++  return DEFAULT_ORDER
++}
 +
 +interface Props {
 +  activeTab: RightInspectorTab
@@ -8088,20 +8318,15 @@ index 0000000..b45ae9f
 +  filePath: string | null
 +  fmText: string
 +  onFrontmatterChange: (text: string) => void
++  outlineItems: OutlineItem[]
++  onJumpOutline: (pos: number) => void
 +  onOpenNote: (path: string) => void
 +  onOpenFullGraph: () => void
 +}
 +
-+const TABS: ReadonlyArray<{ id: RightInspectorTab; label: string }> = [
-+  { id: 'properties', label: '속성' },
-+  { id: 'tags', label: '태그' },
-+  { id: 'backlinks', label: '링크' },
-+  { id: 'graph', label: '그래프' },
-+]
-+
 +/**
-+ * Obsidian-style collapsible & resizable Right Inspector Panel unifying
-+ * Document Properties, Tags, Backlinks/Outgoing Links, and Local Graph.
++ * Obsidian-style collapsible & resizable Right Inspector Panel with 5 draggable
++ * icon tabs: Properties, Tags, Outline, Links (Backlinks/Outgoing), and Local Graph.
 + */
 +export function RightInspectorPane({
 +  activeTab,
@@ -8111,9 +8336,14 @@ index 0000000..b45ae9f
 +  filePath,
 +  fmText,
 +  onFrontmatterChange,
++  outlineItems,
++  onJumpOutline,
 +  onOpenNote,
 +  onOpenFullGraph,
 +}: Props) {
++  const [tabOrder, setTabOrder] = useState<RightInspectorTab[]>(loadTabOrder)
++  const [draggedTab, setDraggedTab] = useState<RightInspectorTab | null>(null)
++  const [dragOverTab, setDragOverTab] = useState<RightInspectorTab | null>(null)
 +  const [width, setWidth] = useState<number>(() => {
 +    const saved = Number(localStorage.getItem('mdapp.rightPanelWidth'))
 +    return Number.isFinite(saved) && saved >= MIN_WIDTH && saved <= MAX_WIDTH
@@ -8133,7 +8363,6 @@ index 0000000..b45ae9f
 +
 +    const onMove = (ev: PointerEvent) => {
 +      ev.preventDefault()
-+      // Left edge handle: dragging left increases width, dragging right decreases width
 +      latest = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.round(startWidth + (startX - ev.clientX))))
 +      setWidth(latest)
 +    }
@@ -8148,6 +8377,23 @@ index 0000000..b45ae9f
 +    window.addEventListener('pointermove', onMove, true)
 +    window.addEventListener('pointerup', onUp, true)
 +    window.addEventListener('pointercancel', onUp, true)
++  }
++
++  const handleDropTab = (targetTab: RightInspectorTab) => {
++    if (!draggedTab || draggedTab === targetTab) {
++      setDraggedTab(null)
++      setDragOverTab(null)
++      return
++    }
++    setTabOrder((prev) => {
++      const next = prev.filter((id) => id !== draggedTab)
++      const targetIdx = next.indexOf(targetTab)
++      next.splice(targetIdx >= 0 ? targetIdx : next.length, 0, draggedTab)
++      localStorage.setItem('mdapp.rightTabOrder', JSON.stringify(next))
++      return next
++    })
++    setDraggedTab(null)
++    setDragOverTab(null)
 +  }
 +
 +  return (
@@ -8168,22 +8414,53 @@ index 0000000..b45ae9f
 +          localStorage.setItem('mdapp.rightPanelWidth', String(DEFAULT_WIDTH))
 +        }}
 +      />
-+      <div className="md-ri-tabs" role="tablist">
-+        {TABS.map((tab) => (
-+          <button
-+            key={tab.id}
-+            type="button"
-+            role="tab"
-+            aria-selected={activeTab === tab.id}
-+            className={`md-ri-tab${activeTab === tab.id ? ' active' : ''}`}
-+            onClick={() => onSelectTab(tab.id)}
-+          >
-+            {tab.label}
-+          </button>
-+        ))}
++      <div className="md-ri-tabs md-ri-icon-tabs" role="tablist">
++        {tabOrder.map((tabId) => {
++          const { label } = TAB_META[tabId]
++          const isActive = activeTab === tabId
++          const isOver = dragOverTab === tabId && draggedTab !== tabId
++          return (
++            <button
++              key={tabId}
++              type="button"
++              role="tab"
++              draggable
++              aria-selected={isActive}
++              aria-label={label}
++              data-tip={label}
++              title={`${label} (드래그하여 순서 변경)`}
++              className={`md-ri-tab md-ri-icon-tab${isActive ? ' active' : ''}${isOver ? ' drag-over' : ''}${draggedTab === tabId ? ' dragging' : ''}`}
++              onClick={() => onSelectTab(tabId)}
++              onDragStart={(e) => {
++                setDraggedTab(tabId)
++                e.dataTransfer.effectAllowed = 'move'
++                e.dataTransfer.setData('text/plain', tabId)
++              }}
++              onDragOver={(e) => {
++                e.preventDefault()
++                e.dataTransfer.dropEffect = 'move'
++                if (dragOverTab !== tabId) setDragOverTab(tabId)
++              }}
++              onDragLeave={() => {
++                if (dragOverTab === tabId) setDragOverTab(null)
++              }}
++              onDrop={(e) => {
++                e.preventDefault()
++                handleDropTab(tabId)
++              }}
++              onDragEnd={() => {
++                setDraggedTab(null)
++                setDragOverTab(null)
++              }}
++            >
++              <TabIcon id={tabId} />
++            </button>
++          )
++        })}
 +        <button
 +          type="button"
 +          className="md-ri-close"
++          data-tip="오른쪽 패널 닫기"
 +          title="오른쪽 패널 닫기"
 +          aria-label="오른쪽 패널 닫기"
 +          onClick={onClose}
@@ -8199,6 +8476,9 @@ index 0000000..b45ae9f
 +          </div>
 +        )}
 +        {activeTab === 'tags' && <TagsPane onOpen={onOpenNote} />}
++        {activeTab === 'outline' && (
++          <OutlinePane items={outlineItems} onJump={onJumpOutline} onResize={() => {}} embedded />
++        )}
 +        {activeTab === 'backlinks' && (
 +          <BacklinksPane path={filePath} editor={editor} onOpen={onOpenNote} />
 +        )}
@@ -8216,13 +8496,14 @@ index 0000000..b45ae9f
 +}
 diff --git a/apps/markdown/src/renderer/components/SearchPane.tsx b/apps/markdown/src/renderer/components/SearchPane.tsx
 new file mode 100644
-index 0000000..00178e0
+index 0000000..861e1b5
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/SearchPane.tsx
-@@ -0,0 +1,272 @@
+@@ -0,0 +1,403 @@
 +import { useEffect, useMemo, useRef, useState } from 'react'
 +import type { Editor } from '@tiptap/core'
 +import { TextSelection } from '@tiptap/pm/state'
++import type { VaultSearchHit } from '../../shared/ipc'
 +
 +export interface DocSearchMatch {
 +  from: number
@@ -8230,6 +8511,35 @@ index 0000000..00178e0
 +  before: string
 +  match: string
 +  after: string
++}
++
++export type SearchScope = 'current' | 'all'
++
++/** Select `[from, to]` in TipTap and scroll the `.editor-scroll` viewport so the hit is centered. */
++export function selectAndCenterMatch(editor: Editor, from: number, to: number): void {
++  const safeFrom = Math.max(1, Math.min(from, editor.state.doc.content.size))
++  const safeTo = Math.max(safeFrom, Math.min(to, editor.state.doc.content.size))
++  const tr = editor.state.tr.setSelection(TextSelection.create(editor.state.doc, safeFrom, safeTo))
++  editor.view.dispatch(tr)
++  editor.commands.focus()
++
++  window.requestAnimationFrame(() => {
++    try {
++      const coords = editor.view.coordsAtPos(safeFrom)
++      const scroller = editor.view.dom.closest<HTMLElement>('.editor-scroll')
++      if (scroller) {
++        const rect = scroller.getBoundingClientRect()
++        const delta = coords.top - rect.top - rect.height / 2
++        scroller.scrollTo({ top: Math.max(0, scroller.scrollTop + delta), behavior: 'smooth' })
++      } else {
++        const domAt = editor.view.domAtPos(safeFrom).node
++        const el = domAt instanceof HTMLElement ? domAt : domAt.parentElement
++        el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
++      }
++    } catch {
++      /* ignore coords lookup edge case */
++    }
++  })
 +}
 +
 +/** Find all occurrences of `query` inside the open TipTap document. */
@@ -8252,7 +8562,6 @@ index 0000000..00178e0
 +    while (idx <= haystack.length - len) {
 +      const hit = haystack.indexOf(needle, idx)
 +      if (hit === -1) break
-+      // Map block text offset to ProseMirror document position
 +      let seen = 0
 +      let pmFrom = -1
 +      let pmTo = -1
@@ -8290,22 +8599,35 @@ index 0000000..00178e0
 +  editor: Editor | null
 +  focusNonce?: number
 +  showReplaceInitially?: boolean
++  onOpenNoteAtMatch?: (path: string, query: string, caseSensitive: boolean) => void
 +}
 +
 +/**
-+ * In-document Search & Replace sidebar tab (searches only the currently open document).
++ * Search & Replace left sidebar tab supporting both Current Document (default)
++ * and All Markdown Documents across the computer, centering clicked matches in view.
 + */
-+export function SearchPane({ editor, focusNonce = 0, showReplaceInitially = false }: Props) {
++export function SearchPane({
++  editor,
++  focusNonce = 0,
++  showReplaceInitially = false,
++  onOpenNoteAtMatch,
++}: Props) {
++  const [scope, setScope] = useState<SearchScope>('current')
 +  const [query, setQuery] = useState('')
 +  const [replacement, setReplacement] = useState('')
 +  const [caseSensitive, setCaseSensitive] = useState(false)
 +  const [showReplace, setShowReplace] = useState(showReplaceInitially)
 +  const [activeIndex, setActiveIndex] = useState(0)
 +  const [rev, setRev] = useState(0)
++  const [vaultHits, setVaultHits] = useState<VaultSearchHit[]>([])
++  const [searchingAll, setSearchingAll] = useState(false)
 +  const inputRef = useRef<HTMLInputElement | null>(null)
 +
 +  useEffect(() => {
-+    if (showReplaceInitially) setShowReplace(true)
++    if (showReplaceInitially) {
++      setScope('current')
++      setShowReplace(true)
++    }
 +  }, [showReplaceInitially, focusNonce])
 +
 +  useEffect(() => {
@@ -8313,7 +8635,6 @@ index 0000000..00178e0
 +    inputRef.current?.select()
 +  }, [focusNonce])
 +
-+  // Re-run search when document changes
 +  useEffect(() => {
 +    if (!editor) return
 +    const bump = () => setRev((n) => n + 1)
@@ -8324,9 +8645,39 @@ index 0000000..00178e0
 +  }, [editor])
 +
 +  const matches = useMemo(
-+    () => findInDoc(editor, query, caseSensitive),
-+    [editor, query, caseSensitive, rev],
++    () => (scope === 'current' ? findInDoc(editor, query, caseSensitive) : []),
++    [scope, editor, query, caseSensitive, rev],
 +  )
++
++  // All-document full-text search (debounced)
++  useEffect(() => {
++    if (scope !== 'all') return
++    const q = query.trim()
++    if (!q) {
++      setVaultHits([])
++      setSearchingAll(false)
++      return
++    }
++    let cancelled = false
++    setSearchingAll(true)
++    const timer = window.setTimeout(() => {
++      void window.markdownApi
++        ?.searchVault?.({ query: q, caseSensitive })
++        .then((res) => {
++          if (!cancelled) setVaultHits(Array.isArray(res) ? res : [])
++        })
++        .catch(() => {
++          if (!cancelled) setVaultHits([])
++        })
++        .finally(() => {
++          if (!cancelled) setSearchingAll(false)
++        })
++    }, 240)
++    return () => {
++      cancelled = true
++      window.clearTimeout(timer)
++    }
++  }, [scope, query, caseSensitive])
 +
 +  useEffect(() => {
 +    if (matches.length === 0) setActiveIndex(0)
@@ -8338,11 +8689,7 @@ index 0000000..00178e0
 +    const safeIdx = ((index % matches.length) + matches.length) % matches.length
 +    setActiveIndex(safeIdx)
 +    const m = matches[safeIdx]
-+    const tr = editor.state.tr
-+      .setSelection(TextSelection.create(editor.state.doc, m.from, m.to))
-+      .scrollIntoView()
-+    editor.view.dispatch(tr)
-+    editor.commands.focus()
++    selectAndCenterMatch(editor, m.from, m.to)
 +  }
 +
 +  const replaceCurrent = () => {
@@ -8356,7 +8703,6 @@ index 0000000..00178e0
 +  const replaceAll = () => {
 +    if (!editor || matches.length === 0) return
 +    let tr = editor.state.tr
-+    // Apply from end to start so earlier positions stay valid
 +    for (let i = matches.length - 1; i >= 0; i--) {
 +      const m = matches[i]
 +      tr = tr.insertText(replacement, m.from, m.to)
@@ -8366,21 +8712,40 @@ index 0000000..00178e0
 +  }
 +
 +  return (
-+    <div className="md-search-pane" aria-label="현재 문서 검색 및 바꾸기">
++    <div className="md-search-pane" aria-label="문서 검색 및 바꾸기">
 +      <div className="md-search-box">
++        <div className="md-search-scope-row" role="group" aria-label="검색 범위">
++          <div className="md-lg-seg md-search-scope-seg">
++            <button
++              type="button"
++              className={`md-lg-seg-btn${scope === 'current' ? ' active' : ''}`}
++              onClick={() => setScope('current')}
++            >
++              현재 문서
++            </button>
++            <button
++              type="button"
++              className={`md-lg-seg-btn${scope === 'all' ? ' active' : ''}`}
++              onClick={() => setScope('all')}
++            >
++              모든 문서
++            </button>
++          </div>
++        </div>
++
 +        <div className="md-search-row">
 +          <input
 +            ref={inputRef}
 +            type="text"
 +            className="md-search-input"
-+            placeholder="현재 문서에서 검색..."
++            placeholder={scope === 'current' ? '현재 문서에서 검색...' : 'PC 전체 .md 본문 검색...'}
 +            value={query}
 +            onChange={(e) => {
 +              setQuery(e.target.value)
 +              setActiveIndex(0)
 +            }}
 +            onKeyDown={(e) => {
-+              if (e.key === 'Enter') {
++              if (e.key === 'Enter' && scope === 'current') {
 +                e.preventDefault()
 +                jumpTo(e.shiftKey ? activeIndex - 1 : activeIndex + 1)
 +              }
@@ -8396,95 +8761,141 @@ index 0000000..00178e0
 +          </button>
 +        </div>
 +
-+        <div className="md-search-nav-row">
-+          <span className="md-search-count">
-+            {query ? `${matches.length > 0 ? activeIndex + 1 : 0} / ${matches.length}` : '현재 문서 검색'}
-+          </span>
-+          <div className="md-search-nav-btns">
-+            <button
-+              type="button"
-+              className="md-search-mini-btn"
-+              title="이전 일치 (Shift+Enter)"
-+              disabled={matches.length === 0}
-+              onClick={() => jumpTo(activeIndex - 1)}
-+            >
-+              ↑
-+            </button>
-+            <button
-+              type="button"
-+              className="md-search-mini-btn"
-+              title="다음 일치 (Enter)"
-+              disabled={matches.length === 0}
-+              onClick={() => jumpTo(activeIndex + 1)}
-+            >
-+              ↓
-+            </button>
-+            <button
-+              type="button"
-+              className={`md-search-mini-btn${showReplace ? ' active' : ''}`}
-+              title="바꾸기 열기/접기"
-+              onClick={() => setShowReplace((v) => !v)}
-+            >
-+              바꾸기
-+            </button>
-+          </div>
-+        </div>
-+
-+        {showReplace && (
-+          <div className="md-search-replace-wrap">
-+            <input
-+              type="text"
-+              className="md-search-input"
-+              placeholder="바꿀 내용..."
-+              value={replacement}
-+              onChange={(e) => setReplacement(e.target.value)}
-+              onKeyDown={(e) => {
-+                if (e.key === 'Enter') {
-+                  e.preventDefault()
-+                  replaceCurrent()
-+                }
-+              }}
-+            />
-+            <div className="md-search-replace-actions">
-+              <button
-+                type="button"
-+                className="md-search-action-btn"
-+                disabled={matches.length === 0}
-+                onClick={replaceCurrent}
-+              >
-+                바꾸기
-+              </button>
-+              <button
-+                type="button"
-+                className="md-search-action-btn"
-+                disabled={matches.length === 0}
-+                onClick={replaceAll}
-+              >
-+                모두 바꾸기 ({matches.length})
-+              </button>
++        {scope === 'current' ? (
++          <>
++            <div className="md-search-nav-row">
++              <span className="md-search-count">
++                {query
++                  ? `${matches.length > 0 ? activeIndex + 1 : 0} / ${matches.length}`
++                  : '현재 문서 검색'}
++              </span>
++              <div className="md-search-nav-btns">
++                <button
++                  type="button"
++                  className="md-search-mini-btn"
++                  title="이전 일치 (Shift+Enter)"
++                  disabled={matches.length === 0}
++                  onClick={() => jumpTo(activeIndex - 1)}
++                >
++                  ↑
++                </button>
++                <button
++                  type="button"
++                  className="md-search-mini-btn"
++                  title="다음 일치 (Enter)"
++                  disabled={matches.length === 0}
++                  onClick={() => jumpTo(activeIndex + 1)}
++                >
++                  ↓
++                </button>
++                <button
++                  type="button"
++                  className={`md-search-mini-btn${showReplace ? ' active' : ''}`}
++                  title="바꾸기 열기/접기"
++                  onClick={() => setShowReplace((v) => !v)}
++                >
++                  바꾸기
++                </button>
++              </div>
 +            </div>
++
++            {showReplace && (
++              <div className="md-search-replace-wrap">
++                <input
++                  type="text"
++                  className="md-search-input"
++                  placeholder="바꿀 내용..."
++                  value={replacement}
++                  onChange={(e) => setReplacement(e.target.value)}
++                  onKeyDown={(e) => {
++                    if (e.key === 'Enter') {
++                      e.preventDefault()
++                      replaceCurrent()
++                    }
++                  }}
++                />
++                <div className="md-search-replace-actions">
++                  <button
++                    type="button"
++                    className="md-search-action-btn"
++                    disabled={matches.length === 0}
++                    onClick={replaceCurrent}
++                  >
++                    바꾸기
++                  </button>
++                  <button
++                    type="button"
++                    className="md-search-action-btn"
++                    disabled={matches.length === 0}
++                    onClick={replaceAll}
++                  >
++                    모두 바꾸기 ({matches.length})
++                  </button>
++                </div>
++              </div>
++            )}
++          </>
++        ) : (
++          <div className="md-search-nav-row">
++            <span className="md-search-count">
++              {searchingAll
++                ? '전체 문서 검색 중…'
++                : query.trim()
++                  ? `일치 결과 ${vaultHits.length}건`
++                  : 'PC 전체 Markdown 본문 검색'}
++            </span>
 +          </div>
 +        )}
 +      </div>
 +
 +      <div className="md-search-results">
-+        {!query ? (
-+          <div className="md-search-empty">검색어를 입력하면 현재 문서 내 일치 위치를 보여줍니다.</div>
-+        ) : matches.length === 0 ? (
-+          <div className="md-search-empty">일치하는 결과가 없습니다.</div>
++        {scope === 'current' ? (
++          !query ? (
++            <div className="md-search-empty">검색어를 입력하면 현재 문서 내 일치 위치를 보여줍니다.</div>
++          ) : matches.length === 0 ? (
++            <div className="md-search-empty">일치하는 결과가 없습니다.</div>
++          ) : (
++            matches.map((m, idx) => (
++              <button
++                key={`${m.from}-${m.to}-${idx}`}
++                type="button"
++                className={`md-search-hit${idx === activeIndex ? ' active' : ''}`}
++                onClick={() => jumpTo(idx)}
++              >
++                <span className="md-search-hit-text">
++                  {m.before}
++                  <mark>{m.match}</mark>
++                  {m.after}
++                </span>
++              </button>
++            ))
++          )
++        ) : !query.trim() ? (
++          <div className="md-search-empty">
++            검색어를 입력하면 컴퓨터의 Markdown(.md) 문서 전체 본문을 검색합니다.
++          </div>
++        ) : searchingAll ? (
++          <div className="md-search-empty">문서를 검색하는 중입니다…</div>
++        ) : vaultHits.length === 0 ? (
++          <div className="md-search-empty">일치하는 문서가 없습니다.</div>
 +        ) : (
-+          matches.map((m, idx) => (
++          vaultHits.map((hit, idx) => (
 +            <button
-+              key={`${m.from}-${m.to}-${idx}`}
++              key={`${hit.path}:${hit.line}:${idx}`}
 +              type="button"
-+              className={`md-search-hit${idx === activeIndex ? ' active' : ''}`}
-+              onClick={() => jumpTo(idx)}
++              className="md-search-hit md-search-vault-hit"
++              title={`${hit.path} (${hit.line}번째 줄)`}
++              onClick={() => onOpenNoteAtMatch?.(hit.path, query.trim(), caseSensitive)}
 +            >
-+              <span className="md-search-hit-text">
-+                {m.before}
-+                <mark>{m.match}</mark>
-+                {m.after}
-+              </span>
++              <div className="md-search-hit-file">
++                <span className="md-search-hit-fname">📄 {hit.fileName}</span>
++                <span className="md-search-hit-line">L{hit.line}</span>
++              </div>
++              <div className="md-search-hit-text">
++                {hit.before}
++                <mark>{hit.match}</mark>
++                {hit.after}
++              </div>
 +            </button>
 +          ))
 +        )}
@@ -17898,7 +18309,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..0a3c414 100644
+index 3226442..cdcd979 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -18255,7 +18666,7 @@ index 3226442..0a3c414 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,3660 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,3730 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -21417,7 +21828,8 @@ index 3226442..0a3c414 100644
 +}
 +
 +.md-ls-body > .outline-pane,
-+.md-ls-body > .md-outline {
++.md-ls-body > .md-outline,
++.md-ri-body > .md-outline {
 +  width: 100% !important;
 +  height: 100%;
 +  flex: 1 1 0;
@@ -21916,21 +22328,91 @@ index 3226442..0a3c414 100644
 +  font-size: 11px;
 +  color: var(--text-dim);
 +}
++
++/* ---- Right Inspector Draggable Icon Tabs & All-Doc Search ---- */
++
++.md-ri-icon-tabs {
++  gap: 2px;
++}
++
++.md-ri-icon-tab {
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  padding: 8px 4px;
++  cursor: grab;
++}
++
++.md-ri-icon-tab:active {
++  cursor: grabbing;
++}
++
++.md-ri-icon-tab.dragging {
++  opacity: 0.4;
++}
++
++.md-ri-icon-tab.drag-over {
++  box-shadow: inset 2px 0 0 var(--accent);
++  background: var(--accent-soft, rgba(37, 99, 235, 0.08));
++}
++
++.md-search-scope-row {
++  display: flex;
++}
++
++.md-search-scope-seg {
++  width: 100%;
++}
++
++.md-search-scope-seg .md-lg-seg-btn {
++  flex: 1;
++  padding: 4px 6px;
++  font-size: 11.5px;
++}
++
++.md-search-vault-hit {
++  display: flex;
++  flex-direction: column;
++  gap: 3px;
++}
++
++.md-search-hit-file {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 6px;
++}
++
++.md-search-hit-fname {
++  font-size: 11.5px;
++  font-weight: 700;
++  color: var(--accent);
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++.md-search-hit-line {
++  font-size: 10px;
++  color: var(--text-dim);
++  flex-shrink: 0;
++}
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
-index 672ab54..ff8699e 100644
+index 672ab54..833f2e9 100644
 --- a/apps/markdown/src/shared/ipc.ts
 +++ b/apps/markdown/src/shared/ipc.ts
-@@ -17,6 +17,9 @@ export const MARKDOWN_CHANNELS = {
+@@ -17,6 +17,10 @@ export const MARKDOWN_CHANNELS = {
    /** main → renderer: texts are waiting for this note tab */
    noteAppendReady: 'markdown:note-append-ready',
    readFile: 'markdown:read-file',
 +  switchFile: 'markdown:switch-file',
 +  listDir: 'markdown:list-dir',
 +  listRoots: 'markdown:list-roots',
++  searchVault: 'markdown:search-vault',
    resolveWikiLinks: 'markdown:resolve-wiki-links',
    /** remember the `#fragment` of a wiki link, so the note opens on its heading */
    rememberWikiFragment: 'markdown:remember-wiki-fragment',
-@@ -52,6 +55,9 @@ export const MARKDOWN_CHANNELS = {
+@@ -52,6 +56,9 @@ export const MARKDOWN_CHANNELS = {
    saveImage: 'markdown:save-image',
    readImage: 'markdown:read-image',
    saveImageAs: 'markdown:save-image-as',
@@ -21940,7 +22422,7 @@ index 672ab54..ff8699e 100644
    getImageHost: 'markdown:get-image-host',
    setImageHost: 'markdown:set-image-host',
    getMarkdownTheme: 'markdown:get-theme',
-@@ -75,6 +81,7 @@ export const MARKDOWN_CHANNELS = {
+@@ -75,6 +82,7 @@ export const MARKDOWN_CHANNELS = {
    getLanguage: 'app:get-language',
    languageChanged: 'app:language-changed',
    getTheme: 'app:get-theme',
@@ -21948,7 +22430,7 @@ index 672ab54..ff8699e 100644
    themeChanged: 'app:theme-changed',
    getDocumentTheme: 'app:get-document-theme',
    documentThemeChanged: 'app:document-theme-changed',
-@@ -281,6 +288,8 @@ export interface SaveMarkdownRequest {
+@@ -281,6 +289,8 @@ export interface SaveMarkdownRequest {
     * Its presence also offers Word, ODT and page images in the dialog (`exportAs`).
     */
    pdfHtml?: string
@@ -21957,7 +22439,7 @@ index 672ab54..ff8699e 100644
  }
  
  /**
-@@ -404,6 +413,8 @@ export interface ExportPdfRequest {
+@@ -404,6 +414,8 @@ export interface ExportPdfRequest {
    suggestedName: string
    /** headless export mode only: write here instead of opening the save dialog */
    outPath?: string
@@ -21966,7 +22448,7 @@ index 672ab54..ff8699e 100644
  }
  
  /** The print preview asks for the very PDF the PDF export writes. */
-@@ -462,6 +473,13 @@ export interface ImageData {
+@@ -462,6 +474,23 @@ export interface ImageData {
  /** API exposed by preload to the renderer (window.markdownApi) */
  import type { MarkdownTheme } from './markdown-theme'
  import type { MarkdownPageRange, MarkdownPrintOptions } from './print-options'
@@ -21977,10 +22459,20 @@ index 672ab54..ff8699e 100644
 +  files: Array<{ name: string; file: string; path: string; ext: string; isMarkdown: boolean }>
 +}
 +
++export interface VaultSearchHit {
++  path: string
++  fileName: string
++  folder: string
++  line: number
++  before: string
++  match: string
++  after: string
++}
++
  export interface MarkdownApi {
    /** Take the md path pending for this view (queued at tab creation); null = new untitled document */
    consumePending(): Promise<string | null>
-@@ -473,6 +491,14 @@ export interface MarkdownApi {
+@@ -473,6 +502,16 @@ export interface MarkdownApi {
    onNoteAppendReady?(handler: () => void): () => void
    /** open any shell-routed document path (an AI answer's filenav citation) */
    openSourcePath(path: string): Promise<void>
@@ -21992,10 +22484,12 @@ index 672ab54..ff8699e 100644
 +  listDir?(dirPath?: string): Promise<ExplorerDirListing | null>
 +  /** List filesystem root drives (e.g. C:\, D:\) for full-PC tree explorer */
 +  listRoots?(): Promise<string[]>
++  /** Full-text search across Markdown files on the computer */
++  searchVault?(request: { query: string; caseSensitive?: boolean }): Promise<VaultSearchHit[]>
    /**
     * Resolve every `[[target]]` in this document to a file. One walk for the
     * whole batch: a fifty-link document would otherwise pay fifty root
-@@ -600,6 +626,17 @@ export interface MarkdownApi {
+@@ -600,6 +639,17 @@ export interface MarkdownApi {
    readImage(src: string): Promise<ImageData | null>
    /** Save a displayed image (md-asset://, data: or remote URL) through a Save dialog */
    saveImageAs(src: string): Promise<{ ok: boolean; path?: string; error?: string }>
@@ -22013,7 +22507,7 @@ index 672ab54..ff8699e 100644
    /** Native context menu "View Image" → renderer opens the viewer */
    onViewImage(handler: (src: string) => void): () => void
    /** Shell menu export → renderer serializes and calls exportDocx/exportPdf */
-@@ -631,6 +668,7 @@ export interface MarkdownApi {
+@@ -631,6 +681,7 @@ export interface MarkdownApi {
    getLanguage(): Promise<Lang>
    onLanguageChanged(handler: (lang: Lang) => void): () => void
    getTheme(): Promise<UiTheme>
