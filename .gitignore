@@ -3,3 +3,5 @@ release/
 upstream/
 node_modules/
 vercel/public/
+
+.vercel
