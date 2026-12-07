@@ -2787,10 +2787,10 @@ index 0000000..6155f3f
 +}
 diff --git a/apps/markdown/src/renderer/components/DocTabBar.tsx b/apps/markdown/src/renderer/components/DocTabBar.tsx
 new file mode 100644
-index 0000000..3a31a14
+index 0000000..d4f8308
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/DocTabBar.tsx
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,213 @@
 +import { useEffect, useState } from 'react'
 +
 +export interface DocTabItem {
@@ -2815,10 +2815,17 @@ index 0000000..3a31a14
 +  y: number
 +}
 +
++interface HoverTipState {
++  title: string
++  path: string
++  x: number
++  y: number
++}
++
 +/**
-+ * In-window document tab strip placed directly above the editor canvas.
-+ * Supports clicking to switch tabs, closing tabs, and right-clicking a tab
-+ * to open it in an independent MangoMD window.
++ * Chrome/Obsidian-style in-window document tab strip placed above the editor canvas.
++ * Tabs shrink proportionally as more documents are opened so all tabs stay visible,
++ * with an instant floating title tooltip on hover and right-click context menu.
 + */
 +export function DocTabBar({
 +  tabs,
@@ -2829,6 +2836,7 @@ index 0000000..3a31a14
 +  onOpenInNewWindow,
 +}: Props) {
 +  const [menu, setMenu] = useState<ContextMenuState | null>(null)
++  const [hoverTip, setHoverTip] = useState<HoverTipState | null>(null)
 +
 +  useEffect(() => {
 +    if (!menu) return
@@ -2851,6 +2859,18 @@ index 0000000..3a31a14
 +  const norm = (p: string | null) => (p ?? '').replaceAll('\\', '/').toLowerCase()
 +  const activeNorm = norm(activePath)
 +
++  const showHoverTip = (tab: DocTabItem, el: HTMLElement) => {
++    if (menu) return
++    const rect = el.getBoundingClientRect()
++    const clampedX = Math.max(12, Math.min(window.innerWidth - 300, rect.left))
++    setHoverTip({
++      title: tab.title,
++      path: tab.path,
++      x: clampedX,
++      y: rect.bottom + 6,
++    })
++  }
++
 +  return (
 +    <div className="md-doc-tabbar" role="tablist" aria-label="열린 문서 탭">
 +      <div className="md-doc-tabbar-scroll">
@@ -2862,17 +2882,23 @@ index 0000000..3a31a14
 +              role="tab"
 +              aria-selected={isActive}
 +              className={`md-doc-tab${isActive ? ' active' : ''}`}
-+              title={`${tab.path}\n(우클릭: 독립 창으로 열기)`}
-+              onClick={() => onSelect(tab.path)}
++              onClick={() => {
++                setHoverTip(null)
++                onSelect(tab.path)
++              }}
++              onMouseEnter={(e) => showHoverTip(tab, e.currentTarget)}
++              onMouseLeave={() => setHoverTip(null)}
 +              onAuxClick={(e) => {
 +                if (e.button === 1 && tabs.length > 1) {
 +                  e.preventDefault()
++                  setHoverTip(null)
 +                  onClose(tab.path)
 +                }
 +              }}
 +              onContextMenu={(e) => {
 +                e.preventDefault()
 +                e.stopPropagation()
++                setHoverTip(null)
 +                setMenu({ path: tab.path, x: e.clientX, y: e.clientY })
 +              }}
 +            >
@@ -2890,6 +2916,7 @@ index 0000000..3a31a14
 +                  aria-label={`${tab.title} 탭 닫기`}
 +                  onClick={(e) => {
 +                    e.stopPropagation()
++                    setHoverTip(null)
 +                    onClose(tab.path)
 +                  }}
 +                >
@@ -2900,6 +2927,17 @@ index 0000000..3a31a14
 +          )
 +        })}
 +      </div>
++
++      {hoverTip && !menu && (
++        <div
++          className="md-doc-tab-tooltip"
++          role="tooltip"
++          style={{ left: `${hoverTip.x}px`, top: `${hoverTip.y}px` }}
++        >
++          <div className="md-doc-tab-tooltip-title">{hoverTip.title}</div>
++          <div className="md-doc-tab-tooltip-path">{hoverTip.path}</div>
++        </div>
++      )}
 +
 +      {menu && (
 +        <div
@@ -17721,7 +17759,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..a3a5cf2 100644
+index 3226442..07d3e1a 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -18078,7 +18116,7 @@ index 3226442..a3a5cf2 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,3567 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,3598 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -21545,10 +21583,12 @@ index 3226442..a3a5cf2 100644
 +.md-doc-tab {
 +  display: inline-flex;
 +  align-items: center;
-+  gap: 6px;
++  gap: 5px;
 +  height: 28px;
++  flex: 1 1 0;
++  min-width: 48px;
 +  max-width: 220px;
-+  padding: 0 10px;
++  padding: 0 8px;
 +  border: 1px solid transparent;
 +  border-bottom: none;
 +  border-radius: 7px 7px 0 0;
@@ -21556,7 +21596,7 @@ index 3226442..a3a5cf2 100644
 +  color: var(--text-muted);
 +  font-size: 12px;
 +  cursor: pointer;
-+  flex-shrink: 0;
++  overflow: hidden;
 +  transition: background 0.12s ease, color 0.12s ease;
 +}
 +
@@ -21574,6 +21614,8 @@ index 3226442..a3a5cf2 100644
 +}
 +
 +.md-doc-tab-title {
++  flex: 1;
++  min-width: 0;
 +  overflow: hidden;
 +  text-overflow: ellipsis;
 +  white-space: nowrap;
@@ -21645,6 +21687,33 @@ index 3226442..a3a5cf2 100644
 +  height: 1px;
 +  margin: 4px 6px;
 +  background: var(--border);
++}
++
++.md-doc-tab-tooltip {
++  position: fixed;
++  z-index: 130;
++  max-width: 340px;
++  padding: 7px 10px;
++  border: 1px solid var(--border);
++  border-radius: 8px;
++  background: var(--surface);
++  color: var(--text);
++  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.14);
++  pointer-events: none;
++}
++
++.md-doc-tab-tooltip-title {
++  font-size: 12.5px;
++  font-weight: 700;
++  line-height: 1.35;
++  word-break: break-word;
++}
++
++.md-doc-tab-tooltip-path {
++  margin-top: 2px;
++  font-size: 10.5px;
++  color: var(--text-muted);
++  word-break: break-all;
 +}
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..d942cfc 100644
