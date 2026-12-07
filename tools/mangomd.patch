@@ -220,7 +220,7 @@ index 0000000..2b4005f
 +  return { relocated, errors }
 +}
 diff --git a/apps/markdown/src/main/markdown-main.ts b/apps/markdown/src/main/markdown-main.ts
-index 8b07137..a8a735e 100644
+index 8b07137..7cecca4 100644
 --- a/apps/markdown/src/main/markdown-main.ts
 +++ b/apps/markdown/src/main/markdown-main.ts
 @@ -1,5 +1,6 @@
@@ -356,7 +356,46 @@ index 8b07137..a8a735e 100644
    })
  
    ipcMain.handle(MARKDOWN_CHANNELS.recoveryOpen, (e) => recovery.resolveOpen(e.sender))
-@@ -1277,9 +1285,24 @@ function registerMarkdownIpc(): void {
+@@ -1250,16 +1258,35 @@ function registerMarkdownIpc(): void {
+     recovery.writeCopy(e.sender, typeof text === 'string' ? text : null),
+   )
+ 
++  const vaultRootForDoc = (docPath?: string | null): string => {
++    if (!docPath) return configuredDefaultSaveDir(app)
++    let cur = dirname(resolve(docPath))
++    const startDir = cur
++    for (let depth = 0; depth < 6; depth++) {
++      if (existsSync(join(cur, '.obsidian')) || existsSync(join(cur, '.git'))) {
++        return cur
++      }
++      const parent = dirname(cur)
++      if (parent === cur) break
++      cur = parent
++    }
++    return startDir
++  }
++
+   ipcMain.handle(
+     MARKDOWN_CHANNELS.resolveWikiLinks,
+-    async (_e, request: WikiLinkResolveRequest): Promise<Record<string, WikiLinkResolved>> => {
+-      const fromPath = typeof request?.fromPath === 'string' ? request.fromPath : ''
++    async (e, request: WikiLinkResolveRequest): Promise<Record<string, WikiLinkResolved>> => {
++      const fromPath =
++        (typeof request?.fromPath === 'string' && request.fromPath) ||
++        savePathByWc.get(e.sender.id) ||
++        openPathByWc.get(e.sender.id) ||
++        ''
+       const targets = Array.isArray(request?.targets)
+         ? request.targets.filter((t): t is string => typeof t === 'string')
+         : []
+       const resolved = await resolveWikiLinks(
+         targets,
+-        { fromPath, root: configuredDefaultSaveDir(app) },
++        { fromPath, root: vaultRootForDoc(fromPath) },
+         vaultFs,
+       )
+       // a Map is structured-cloneable but arrives as an empty object; ship the
+@@ -1277,16 +1304,21 @@ function registerMarkdownIpc(): void {
      typeof path === 'string' ? takeWikiFragment(path) : '',
    )
  
@@ -365,26 +404,70 @@ index 8b07137..a8a735e 100644
 -  )
 +  ipcMain.handle(MARKDOWN_CHANNELS.listWikiNotes, async (e): Promise<WikiNoteEntry[]> => {
 +    const docPath = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id)
-+    let walkRoot = configuredDefaultSaveDir(app)
-+    if (docPath) {
-+      let cur = dirname(resolve(docPath))
-+      walkRoot = cur
-+      for (let depth = 0; depth < 6; depth++) {
-+        if (existsSync(join(cur, '.obsidian')) || existsSync(join(cur, '.git'))) {
-+          walkRoot = cur
-+          break
-+        }
-+        const parent = dirname(cur)
-+        if (parent === cur) break
-+        cur = parent
-+      }
-+    }
-+    return listWikiNotes(walkRoot, nodeFs())
++    return listWikiNotes(vaultRootForDoc(docPath), nodeFs())
 +  })
  
    ipcMain.handle(
      MARKDOWN_CHANNELS.wikiHeads,
-@@ -1378,7 +1401,10 @@ function registerMarkdownIpc(): void {
+-    async (_e, request: WikiHeadsRequest): Promise<WikiHeadEntry[]> => {
++    async (e, request: WikiHeadsRequest): Promise<WikiHeadEntry[]> => {
+       const target = typeof request?.target === 'string' ? request.target : ''
+-      const fromPath = typeof request?.fromPath === 'string' ? request.fromPath : ''
+-      return wikiHeads(target, fromPath, configuredDefaultSaveDir(app))
++      const fromPath =
++        (typeof request?.fromPath === 'string' && request.fromPath) ||
++        savePathByWc.get(e.sender.id) ||
++        openPathByWc.get(e.sender.id) ||
++        ''
++      return wikiHeads(target, fromPath, vaultRootForDoc(fromPath))
+     },
+   )
+ 
+@@ -1299,25 +1331,32 @@ function registerMarkdownIpc(): void {
+       // saved path wins (Save As moved it), the opened path is the fallback
+       const fromPath = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id) ?? ''
+       const made = await createWikiNote(target, {
+-        root: configuredDefaultSaveDir(app),
++        root: vaultRootForDoc(fromPath),
+         fromDir: fromPath ? dirname(fromPath) : '',
+       }).catch(() => null)
+       return made ? { ok: true, ...made } : { ok: false }
+     },
+   )
+ 
+-  ipcMain.handle(MARKDOWN_CHANNELS.wikiBacklinks, (_e, path: unknown): Promise<WikiBacklink[]> =>
+-    typeof path === 'string'
+-      ? wikiBacklinks(configuredDefaultSaveDir(app), path, nodeVaultFs())
+-      : Promise.resolve([]),
+-  )
++  ipcMain.handle(MARKDOWN_CHANNELS.wikiBacklinks, (e, path: unknown): Promise<WikiBacklink[]> => {
++    const target =
++      typeof path === 'string' && path
++        ? path
++        : (savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id) ?? '')
++    return target ? wikiBacklinks(vaultRootForDoc(target), target, nodeVaultFs()) : Promise.resolve([])
++  })
+ 
+-  ipcMain.handle(MARKDOWN_CHANNELS.wikiGraph, (): Promise<WikiGraph> =>
+-    wikiGraph(configuredDefaultSaveDir(app), nodeVaultFs()),
+-  )
++  ipcMain.handle(MARKDOWN_CHANNELS.wikiGraph, (e): Promise<WikiGraph> => {
++    const docPath = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id)
++    return wikiGraph(vaultRootForDoc(docPath), nodeVaultFs())
++  })
+ 
+-  ipcMain.handle(MARKDOWN_CHANNELS.wikiTags, (): Promise<{ tag: string; files: string[] }[]> =>
+-    wikiTags(configuredDefaultSaveDir(app), nodeVaultFs()),
++  ipcMain.handle(
++    MARKDOWN_CHANNELS.wikiTags,
++    (e): Promise<{ tag: string; files: string[] }[]> => {
++      const docPath = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id)
++      return wikiTags(vaultRootForDoc(docPath), nodeVaultFs())
++    },
+   )
+ 
+   ipcMain.handle(
+@@ -1378,7 +1417,10 @@ function registerMarkdownIpc(): void {
            // the export menu writes). The document keeps its path, unsaved edits
            // and assets; nothing below is a save.
            try {
@@ -396,7 +479,7 @@ index 8b07137..a8a735e 100644
              await writeFile(target, pdf)
              openExportedPdf(target)
              return done({ ok: true, path: target, exported: 'pdf' })
-@@ -1454,6 +1480,7 @@ function registerMarkdownIpc(): void {
+@@ -1454,6 +1496,7 @@ function registerMarkdownIpc(): void {
            }
          }
          if (isNewPath) fileSavedHook?.(e.sender, target)
@@ -404,7 +487,7 @@ index 8b07137..a8a735e 100644
          return done({
            ok: true,
            path: target,
-@@ -1479,9 +1506,153 @@ function registerMarkdownIpc(): void {
+@@ -1479,9 +1522,153 @@ function registerMarkdownIpc(): void {
      })
      const source = picked.filePaths[0]
      if (picked.canceled || !source) return null
@@ -412,8 +495,8 @@ index 8b07137..a8a735e 100644
 +    const rel = await copyImageIntoOwnedAssets(docPath, source)
 +    if (rel) void recordAssetLocation(app.getPath('userData'), docPath, rel).catch(() => {})
 +    return rel
-   })
- 
++  })
++
 +  const copyAttachmentIntoAssets = async (
 +    docPath: string,
 +    sourcePath: string,
@@ -489,8 +572,8 @@ index 8b07137..a8a735e 100644
 +    const source = picked.filePaths[0]
 +    if (picked.canceled || !source) return null
 +    return copyAttachmentIntoAssets(docPath, source)
-+  })
-+
+   })
+ 
 +  ipcMain.handle(
 +    MARKDOWN_CHANNELS.copyAttachment,
 +    async (e, sourcePath: unknown): Promise<string | null> => {
@@ -559,7 +642,7 @@ index 8b07137..a8a735e 100644
    ipcMain.handle(
      MARKDOWN_CHANNELS.saveImage,
      async (e, data: { base64?: unknown; ext?: unknown }): Promise<string | null> => {
-@@ -1490,38 +1661,9 @@ function registerMarkdownIpc(): void {
+@@ -1490,38 +1677,9 @@ function registerMarkdownIpc(): void {
        if (!docPath || typeof data?.base64 !== 'string' || !data.base64) return null
        if (!EXPORT_IMAGE_EXTS.includes(ext)) return null
        if (data.base64.length > Math.ceil(MAX_PASTED_IMAGE_BYTES / 3) * 4) return null
@@ -601,7 +684,7 @@ index 8b07137..a8a735e 100644
      },
    )
  
-@@ -1819,8 +1961,9 @@ function registerMarkdownIpc(): void {
+@@ -1819,8 +1977,9 @@ function registerMarkdownIpc(): void {
        const win =
          BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow() ?? undefined
        // Headless export has no dialog to authorize a path; the CLI already chose one.
@@ -612,7 +695,7 @@ index 8b07137..a8a735e 100644
            ? { canceled: false, filePath: request.outPath }
            : await showSaveDialogWithMemory(
                dialog,
-@@ -1833,9 +1976,12 @@ function registerMarkdownIpc(): void {
+@@ -1833,9 +1992,12 @@ function registerMarkdownIpc(): void {
              )
        if (picked.canceled || !picked.filePath) return { ok: true, canceled: true }
        try {
@@ -627,7 +710,7 @@ index 8b07137..a8a735e 100644
          return { ok: true, path: picked.filePath }
        } catch (err) {
          return { ok: false, error: err instanceof Error ? err.message : String(err) }
-@@ -1983,7 +2129,10 @@ function registerMarkdownIpc(): void {
+@@ -1983,7 +2145,10 @@ function registerMarkdownIpc(): void {
              String(request.suggestedName || tm('untitledFile')),
            )
          }
@@ -639,7 +722,7 @@ index 8b07137..a8a735e 100644
          if (e.sender.isDestroyed()) throw new Error('Document closed during export')
          return { ok: true, id, pdfBase64: pdf.toString('base64') }
        } catch (err) {
-@@ -2052,7 +2201,7 @@ function registerMarkdownIpc(): void {
+@@ -2052,7 +2217,7 @@ function registerMarkdownIpc(): void {
    ipcMain.handle(MARKDOWN_CHANNELS.getLanguage, () => getUiLang())
  }
  
@@ -715,6 +798,22 @@ index ff7e567..544915b 100644
        ...(pages ? { pageRanges: `${pages.from}-${pages.to}` } : {}),
      })
    } finally {
+diff --git a/apps/markdown/src/main/wiki-index.ts b/apps/markdown/src/main/wiki-index.ts
+index 93b86ad..3608870 100644
+--- a/apps/markdown/src/main/wiki-index.ts
++++ b/apps/markdown/src/main/wiki-index.ts
+@@ -304,9 +304,10 @@ export async function wikiBacklinks(
+   const edges = await refreshEdges(root, fs)
+   const out: WikiBacklink[] = []
+   const seen = new Set<string>()
++  const normTarget = path.replaceAll('\\', '/').toLowerCase()
+   for (const [source, list] of edges) {
+     for (const edge of list) {
+-      if (edge.path !== path) continue
++      if (edge.path.replaceAll('\\', '/').toLowerCase() !== normTarget) continue
+       const key = `${source}\u0000${edge.target}`
+       if (seen.has(key)) continue
+       seen.add(key)
 diff --git a/apps/markdown/src/main/wiki-notes.ts b/apps/markdown/src/main/wiki-notes.ts
 index d24fae2..8d16daf 100644
 --- a/apps/markdown/src/main/wiki-notes.ts
@@ -2079,10 +2178,10 @@ index 4630959..c42c843 100644
 +  return <>{children}</>
  }
 diff --git a/apps/markdown/src/renderer/components/BacklinksPane.tsx b/apps/markdown/src/renderer/components/BacklinksPane.tsx
-index 5f0a9cc..7b98ea4 100644
+index 5f0a9cc..e65736b 100644
 --- a/apps/markdown/src/renderer/components/BacklinksPane.tsx
 +++ b/apps/markdown/src/renderer/components/BacklinksPane.tsx
-@@ -1,32 +1,81 @@
+@@ -1,32 +1,91 @@
 -import { useEffect, useState } from 'react'
 +import { useEffect, useMemo, useState } from 'react'
  import type { ReactElement } from 'react'
@@ -2129,6 +2228,16 @@ index 5f0a9cc..7b98ea4 100644
 +      while ((m = re.exec(node.text)) !== null) {
 +        pushTarget(m[2], m[1] === '!' ? 'embed' : 'wiki')
 +      }
++      // Also capture standard Markdown relative links to local notes/files (excluding URLs/anchors)
++      for (const mark of node.marks) {
++        if (mark.type.name === 'link' && typeof mark.attrs?.href === 'string') {
++          const href = decodeURIComponent(mark.attrs.href).trim()
++          if (href && !/^(https?:|mailto:|tel:|#)/i.test(href)) {
++            const clean = href.replace(/^\.\//, '').replace(/#.*$/, '')
++            if (clean) pushTarget(`${clean}|${node.text}`, 'wiki')
++          }
++        }
++      }
 +    }
 +  })
 +
@@ -2172,7 +2281,7 @@ index 5f0a9cc..7b98ea4 100644
      if (!path || typeof window.markdownApi?.wikiBacklinks !== 'function') {
        setLinks([])
        return
-@@ -44,6 +93,41 @@ export function BacklinksPane({
+@@ -44,6 +103,41 @@ export function BacklinksPane({
      }
    }, [path, reload])
  
@@ -2214,7 +2323,7 @@ index 5f0a9cc..7b98ea4 100644
    const name = (source: string): string => {
      const file = source.replaceAll('\\', '/').split('/').pop() ?? source
      const dot = file.lastIndexOf('.')
-@@ -53,7 +137,9 @@ export function BacklinksPane({
+@@ -53,7 +147,9 @@ export function BacklinksPane({
    return (
      <aside className="md-backlinks" aria-label={t('backlinks')}>
        <div className="md-backlinks-head">
@@ -2225,7 +2334,7 @@ index 5f0a9cc..7b98ea4 100644
          <button
            type="button"
            className="md-backlinks-refresh"
-@@ -76,12 +162,43 @@ export function BacklinksPane({
+@@ -76,12 +172,43 @@ export function BacklinksPane({
                title={link.source}
                onClick={() => onOpen(link.source)}
              >
