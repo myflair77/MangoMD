@@ -1,6 +1,6 @@
 {
   "name": "mangomd",
-  "version": "0.3.10",
+  "version": "0.3.11",
   "private": true,
   "description": "MangoMD 독립형 Markdown 뷰어 및 편집기",
   "author": "MangoMD",
