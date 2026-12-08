@@ -44,8 +44,13 @@ internal static class ShellIcons
     }
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--list-drives")
+        {
+            foreach (string drive in Environment.GetLogicalDrives()) Console.WriteLine(drive);
+            return;
+        }
         string line;
         while ((line = Console.ReadLine()) != null)
         {

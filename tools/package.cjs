@@ -39,6 +39,10 @@ execFileSync(compiler, [
 ], { windowsHide: true })
 
 const extras = [
+  { from: path.join(upstream, 'node_modules/@embedpdf/pdfium/dist/pdfium.wasm'), to: 'wasm/pdfium.wasm' },
+  { from: path.join(upstream, 'packages/print-layout/wasm/pkg/print_layout_wasm_bg.wasm'), to: 'wasm/print_layout_bg.wasm' },
+  { from: path.join(upstream, 'node_modules/@embedpdf/pdfium/LICENSE.pdfium'), to: 'wasm/LICENSE.pdfium' },
+  { from: path.join(upstream, 'node_modules/@embedpdf/pdfium/LICENSE'), to: 'wasm/LICENSE.embedpdf' },
   { from: shellIcons, to: 'ShellIcons.exe' },
   { from: path.join(root, 'assets/MangoMD.ico'), to: `MangoMD-${pkg.version}.ico` },
   { from: path.join(root, 'assets/MangoMD.png'), to: 'MangoMD.png' },

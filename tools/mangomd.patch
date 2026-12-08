@@ -1,3 +1,16 @@
+diff --git a/apps/markdown/package.json b/apps/markdown/package.json
+index c312050..0a391d7 100644
+--- a/apps/markdown/package.json
++++ b/apps/markdown/package.json
+@@ -52,6 +52,8 @@
+     "@types/react": "^19.2.14",
+     "@types/react-dom": "^19.2.3",
+     "@vitejs/plugin-react": "^5.0.4",
++    "@types/d3-force": "^3.0.10",
++    "d3-force": "^3.0.0",
+     "electron": "^43.8.10",
+     "electron-vite": "^5.0.0",
+     "jsdom": "^28.0.0",
 diff --git a/apps/markdown/src/main/asset-relocate.ts b/apps/markdown/src/main/asset-relocate.ts
 new file mode 100644
 index 0000000..2b4005f
@@ -221,26 +234,31 @@ index 0000000..2b4005f
 +}
 diff --git a/apps/markdown/src/main/explorer.ts b/apps/markdown/src/main/explorer.ts
 new file mode 100644
-index 0000000..3bffb2d
+index 0000000..76f98d9
 --- /dev/null
 +++ b/apps/markdown/src/main/explorer.ts
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,367 @@
 +import { extractWikiTargets } from './wiki-index'
 +import { nodeFs, resolveWikiLinks, type WikiFs } from './wiki-resolve'
 +import { extractMarkdownImageSources } from './asset-lifecycle'
 +import { app, ipcMain, shell, type WebContents } from 'electron'
 +import { execFile } from 'node:child_process'
-+import { existsSync } from 'node:fs'
-+import { opendir, readFile, stat } from 'node:fs/promises'
++import { opendir, readdir, readFile, stat } from 'node:fs/promises'
 +import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 +import { MARKDOWN_CHANNELS as channels, type FileSearchRequest } from '../shared/ipc'
 +import { compileSearch } from '../shared/search-expression'
 +
-+function drives() {
++async function drives(): Promise<string[]> {
 +  if (process.platform !== 'win32') return ['/']
-+  return Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i) + ':\\').filter(
-+    existsSync,
-+  )
++  // Enumerate the Windows drive mask without opening removable or offline drives.
++  const roots = await new Promise<string[]>((done) => {
++    execFile(join(process.resourcesPath, 'ShellIcons.exe'), ['--list-drives'],
++      { windowsHide:true, timeout:2000, encoding:'utf8' },
++      (error, output) => done(error ? [] : output.trim().split(/\r?\n/).filter(p => /^[A-Z]:\\$/i.test(p))))
++  })
++  if (roots.length) return roots
++  const letters = Array.from({length:26}, (_,i) => String.fromCharCode(65+i)+':\\')
++  return (await Promise.all(letters.map(async path => (await stat(path).catch(()=>null)) ? path : ''))).filter(Boolean)
 +}
 +
 +function shortcuts() {
@@ -392,6 +410,104 @@ index 0000000..3bffb2d
 +  })
 +}
 +
++// A tree session keeps its discovery queues while the user expands folders. Directory
++// names and Markdown witnesses never wait for reading or resolving note contents.
++class TreeIndex {
++  private directories: string[] = []
++  private priority: string[] = []
++  private notes: string[] = []
++  private seen = new Set<string>()
++  private fs = nodeFs()
++  private output = new Set<string>()
++  private wake?: () => void
++  private readingDirs = false
++  private readingNotes = false
++  private stopped = false
++
++  constructor(private vaultFor: (path: string) => string) {}
++
++  prioritize(dirs: string[]) {
++    this.priority.unshift(...dirs.filter((dir) => isAbsolute(dir)))
++    // Newest folders (and their immediate children) get the next disk reads.
++    const order = dirs.map((d) => resolve(d).toLowerCase())
++    const near = (p: string) => order.includes(dirname(resolve(p)).toLowerCase())
++    this.directories = [
++      ...this.directories.filter(near),
++      ...this.directories.filter((p) => !near(p)),
++    ]
++    this.notes = [...this.notes.filter(near), ...this.notes.filter((p) => !near(p))]
++    this.start()
++  }
++  stop() {
++    this.stopped = true
++    this.wake?.()
++  }
++  private start() {
++    if (!this.readingDirs && (this.priority.length || this.directories.length))
++      void this.readDirectories()
++    if (!this.readingNotes && this.notes.length) void this.readNotes()
++  }
++  private async readDirectories() {
++    this.readingDirs = true
++    const batch = this.priority.splice(0, 8)
++    batch.push(...this.directories.splice(0, 8 - batch.length))
++    await Promise.all(
++      batch.map(async (dir) => {
++        const key = resolve(dir).toLowerCase()
++        if (this.seen.has(key)) return
++        this.seen.add(key)
++        const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
++        if (this.stopped) return
++        let witnessed = false
++        for (const entry of entries) {
++          const path = join(dir, entry.name)
++          if (entry.isDirectory()) this.directories.push(path)
++          else if (entry.isFile() && markdown.test(entry.name)) {
++            this.notes.push(path)
++            // One witness makes the entire ancestor chain visible. listDir already has its files.
++            if (!witnessed) {
++              this.output.add(path)
++              witnessed = true
++            }
++          }
++        }
++        if (witnessed) this.wake?.()
++      }),
++    )
++    this.readingDirs = false
++    if (!this.stopped) this.start()
++    this.wake?.()
++  }
++  private async readNotes() {
++    this.readingNotes = true
++    const roots = new Map<string, string>()
++    await Promise.all(
++      this.notes.splice(0, 4).map(async (note) => {
++        const dir = dirname(note)
++        const vault = roots.get(dir) ?? this.vaultFor(note)
++        roots.set(dir, vault)
++        const found = await attachmentsOf(note, vault, this.fs).catch(() => [])
++        if (!this.stopped) for (const path of found) this.output.add(path)
++        if (found.length) this.wake?.()
++      }),
++    )
++    this.readingNotes = false
++    if (!this.stopped) this.start()
++    this.wake?.()
++  }
++  async next() {
++    while (!this.stopped && !this.output.size && (this.readingDirs || this.readingNotes)) {
++      await new Promise<void>((resolve) => {
++        this.wake = resolve
++      })
++      this.wake = undefined
++    }
++    const paths = [...this.output]
++    this.output.clear()
++    return { paths, done: this.stopped || (!this.readingDirs && !this.readingNotes) }
++  }
++}
++
 +type Scan = { id: string; iterator: ReturnType<typeof scanNames>; controller: AbortController }
 +
 +export function registerExplorer(
@@ -430,6 +546,27 @@ index 0000000..3bffb2d
 +    const message = await shell.openPath(path)
 +    if (message) throw Error(message)
 +  })
++  const trees = new WeakMap<WebContents, { id: string; index: TreeIndex }>()
++  ipcMain.handle(channels.explorerTree, async (event, request: FileSearchRequest) => {
++    const wc = event.sender
++    let session = trees.get(wc)
++    if (request.cancel) {
++      if (session?.id === request.id) session.index.stop()
++      return { paths: [], done: true }
++    }
++    if (session?.id !== request.id) {
++      if (!request.directories) return { paths: [], done: true }
++      session?.index.stop()
++      session = { id: request.id, index: new TreeIndex(vaultFor) }
++      if (!trees.has(wc)) wc.once('destroyed', () => trees.get(wc)?.index.stop())
++      trees.set(wc, session)
++    }
++    if (request.directories) {
++      session.index.prioritize(request.directories)
++      return { paths: [], done: false }
++    }
++    return session.index.next()
++  })
 +  ipcMain.handle(channels.searchFileNames, async (event, request: FileSearchRequest) => {
 +    const wc = event.sender
 +    let scan = scans.get(wc)
@@ -446,7 +583,7 @@ index 0000000..3bffb2d
 +      const doc = getDocument(wc.id)
 +      const roots = request.directories?.filter(
 +        (path) => typeof path === 'string' && isAbsolute(path),
-+      ) ?? [...(doc ? [dirname(doc)] : []), ...shortcuts().map((s) => s.path), ...drives()]
++      ) ?? [...(doc ? [dirname(doc)] : []), ...shortcuts().map((s) => s.path), ...(await drives())]
 +      const controller = new AbortController()
 +      scan = {
 +        id: request.id,
@@ -469,7 +606,7 @@ index 0000000..3bffb2d
 +  })
 +}
 diff --git a/apps/markdown/src/main/markdown-main.ts b/apps/markdown/src/main/markdown-main.ts
-index 8b07137..7220633 100644
+index 8b07137..3e61ffe 100644
 --- a/apps/markdown/src/main/markdown-main.ts
 +++ b/apps/markdown/src/main/markdown-main.ts
 @@ -1,5 +1,8 @@
@@ -633,7 +770,7 @@ index 8b07137..7220633 100644
    })
  
    ipcMain.handle(MARKDOWN_CHANNELS.recoveryOpen, (e) => recovery.resolveOpen(e.sender))
-@@ -1250,16 +1261,276 @@ function registerMarkdownIpc(): void {
+@@ -1250,16 +1261,277 @@ function registerMarkdownIpc(): void {
      recovery.writeCopy(e.sender, typeof text === 'string' ? text : null),
    )
  
@@ -835,6 +972,7 @@ index 8b07137..7220633 100644
 +    },
 +  )
 +
++  const explorerCollator = new Intl.Collator('ko', { numeric: true })
 +  ipcMain.handle(
 +    MARKDOWN_CHANNELS.listDir,
 +    async (e, dirPath?: unknown) => {
@@ -861,8 +999,8 @@ index 8b07137..7220633 100644
 +            files.push({ name, file: ent.name, path: full, ext, isMarkdown })
 +          }
 +        }
-+        folders.sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }))
-+        files.sort((a, b) => a.file.localeCompare(b.file, 'ko', { numeric: true }))
++        folders.sort((a, b) => explorerCollator.compare(a.name, b.name))
++        files.sort((a, b) => explorerCollator.compare(a.file, b.file))
 +        const parent = dirname(targetDir)
 +        return {
 +          currentDir: targetDir,
@@ -913,7 +1051,7 @@ index 8b07137..7220633 100644
          vaultFs,
        )
        // a Map is structured-cloneable but arrives as an empty object; ship the
-@@ -1277,16 +1548,21 @@ function registerMarkdownIpc(): void {
+@@ -1277,16 +1549,21 @@ function registerMarkdownIpc(): void {
      typeof path === 'string' ? takeWikiFragment(path) : '',
    )
  
@@ -941,7 +1079,7 @@ index 8b07137..7220633 100644
      },
    )
  
-@@ -1299,25 +1575,32 @@ function registerMarkdownIpc(): void {
+@@ -1299,25 +1576,32 @@ function registerMarkdownIpc(): void {
        // saved path wins (Save As moved it), the opened path is the fallback
        const fromPath = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id) ?? ''
        const made = await createWikiNote(target, {
@@ -985,7 +1123,7 @@ index 8b07137..7220633 100644
    )
  
    ipcMain.handle(
-@@ -1378,7 +1661,10 @@ function registerMarkdownIpc(): void {
+@@ -1378,7 +1662,10 @@ function registerMarkdownIpc(): void {
            // the export menu writes). The document keeps its path, unsaved edits
            // and assets; nothing below is a save.
            try {
@@ -997,7 +1135,7 @@ index 8b07137..7220633 100644
              await writeFile(target, pdf)
              openExportedPdf(target)
              return done({ ok: true, path: target, exported: 'pdf' })
-@@ -1454,6 +1740,7 @@ function registerMarkdownIpc(): void {
+@@ -1454,6 +1741,7 @@ function registerMarkdownIpc(): void {
            }
          }
          if (isNewPath) fileSavedHook?.(e.sender, target)
@@ -1005,7 +1143,7 @@ index 8b07137..7220633 100644
          return done({
            ok: true,
            path: target,
-@@ -1479,9 +1766,153 @@ function registerMarkdownIpc(): void {
+@@ -1479,9 +1767,153 @@ function registerMarkdownIpc(): void {
      })
      const source = picked.filePaths[0]
      if (picked.canceled || !source) return null
@@ -1160,7 +1298,7 @@ index 8b07137..7220633 100644
    ipcMain.handle(
      MARKDOWN_CHANNELS.saveImage,
      async (e, data: { base64?: unknown; ext?: unknown }): Promise<string | null> => {
-@@ -1490,38 +1921,9 @@ function registerMarkdownIpc(): void {
+@@ -1490,38 +1922,9 @@ function registerMarkdownIpc(): void {
        if (!docPath || typeof data?.base64 !== 'string' || !data.base64) return null
        if (!EXPORT_IMAGE_EXTS.includes(ext)) return null
        if (data.base64.length > Math.ceil(MAX_PASTED_IMAGE_BYTES / 3) * 4) return null
@@ -1202,7 +1340,7 @@ index 8b07137..7220633 100644
      },
    )
  
-@@ -1819,8 +2221,9 @@ function registerMarkdownIpc(): void {
+@@ -1819,8 +2222,9 @@ function registerMarkdownIpc(): void {
        const win =
          BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow() ?? undefined
        // Headless export has no dialog to authorize a path; the CLI already chose one.
@@ -1213,7 +1351,7 @@ index 8b07137..7220633 100644
            ? { canceled: false, filePath: request.outPath }
            : await showSaveDialogWithMemory(
                dialog,
-@@ -1833,9 +2236,12 @@ function registerMarkdownIpc(): void {
+@@ -1833,9 +2237,12 @@ function registerMarkdownIpc(): void {
              )
        if (picked.canceled || !picked.filePath) return { ok: true, canceled: true }
        try {
@@ -1228,7 +1366,7 @@ index 8b07137..7220633 100644
          return { ok: true, path: picked.filePath }
        } catch (err) {
          return { ok: false, error: err instanceof Error ? err.message : String(err) }
-@@ -1983,7 +2389,10 @@ function registerMarkdownIpc(): void {
+@@ -1983,7 +2390,10 @@ function registerMarkdownIpc(): void {
              String(request.suggestedName || tm('untitledFile')),
            )
          }
@@ -1240,7 +1378,7 @@ index 8b07137..7220633 100644
          if (e.sender.isDestroyed()) throw new Error('Document closed during export')
          return { ok: true, id, pdfBase64: pdf.toString('base64') }
        } catch (err) {
-@@ -2052,7 +2461,7 @@ function registerMarkdownIpc(): void {
+@@ -2052,7 +2462,7 @@ function registerMarkdownIpc(): void {
    ipcMain.handle(MARKDOWN_CHANNELS.getLanguage, () => getUiLang())
  }
  
@@ -1432,7 +1570,7 @@ index d24fae2..8d16daf 100644
  
  export async function listWikiNotes(
 diff --git a/apps/markdown/src/preload/index.ts b/apps/markdown/src/preload/index.ts
-index 9e79b3e..3336dde 100644
+index 9e79b3e..cc6e066 100644
 --- a/apps/markdown/src/preload/index.ts
 +++ b/apps/markdown/src/preload/index.ts
 @@ -1,28 +1,13 @@
@@ -1550,7 +1688,7 @@ index 9e79b3e..3336dde 100644
    consumePending: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.consumePending),
    takeSeed: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.seedTake),
    takeNoteAppend: () =>
-@@ -115,6 +28,23 @@ const api: MarkdownApi = {
+@@ -115,6 +28,24 @@ const api: MarkdownApi = {
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.noteAppendReady, listener)
    },
    openSourcePath: (path: string) => ipcRenderer.invoke('home:open-path', path),
@@ -1567,6 +1705,7 @@ index 9e79b3e..3336dde 100644
 +  listDir: (dirPath?: string) => ipcRenderer.invoke(MARKDOWN_CHANNELS.listDir, dirPath),
 +  explorerShortcuts: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.explorerShortcuts),
 +  fileIcon: (path: string) => ipcRenderer.invoke(MARKDOWN_CHANNELS.fileIcon, path),
++  explorerTree: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.explorerTree, request),
 +  searchFileNames: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.searchFileNames, request),
 +  listRoots: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.listRoots),
 +  searchVault: (request: { query: string; caseSensitive?: boolean }) =>
@@ -1574,7 +1713,7 @@ index 9e79b3e..3336dde 100644
    resolveWikiLinks: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.resolveWikiLinks, request),
    rememberWikiFragment: (path, fragment) =>
      ipcRenderer.invoke(MARKDOWN_CHANNELS.rememberWikiFragment, path, fragment),
-@@ -165,6 +95,11 @@ const api: MarkdownApi = {
+@@ -165,6 +96,11 @@ const api: MarkdownApi = {
    saveImage: (data) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImage, data),
    readImage: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.readImage, src),
    saveImageAs: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImageAs, src),
@@ -1586,7 +1725,7 @@ index 9e79b3e..3336dde 100644
    getMarkdownTheme: async () => {
      const result: unknown = await ipcRenderer.invoke(MARKDOWN_CHANNELS.getMarkdownTheme)
      return normalizeMarkdownTheme(result)
-@@ -211,6 +146,7 @@ const api: MarkdownApi = {
+@@ -211,6 +147,7 @@ const api: MarkdownApi = {
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.languageChanged, listener)
    },
    getTheme: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.getTheme),
@@ -1594,7 +1733,7 @@ index 9e79b3e..3336dde 100644
    onThemeChanged: (handler) => {
      const listener = (_e: Electron.IpcRendererEvent, theme: UiTheme) => handler(theme)
      ipcRenderer.on(MARKDOWN_CHANNELS.themeChanged, listener)
-@@ -231,73 +167,25 @@ const api: MarkdownApi = {
+@@ -231,73 +168,25 @@ const api: MarkdownApi = {
      ipcRenderer.on(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
    },
@@ -5083,10 +5222,10 @@ index 0000000..4dfdcc1
 +}
 diff --git a/apps/markdown/src/renderer/components/FileExplorerPane.tsx b/apps/markdown/src/renderer/components/FileExplorerPane.tsx
 new file mode 100644
-index 0000000..c94b14d
+index 0000000..e00ac66
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/FileExplorerPane.tsx
-@@ -0,0 +1,522 @@
+@@ -0,0 +1,544 @@
 +import { SEARCH_HINT, compileSearch } from '../../shared/search-expression'
 +import { ExplorerFile, FileNameResults } from './ExplorerFiles'
 +import { SystemFileIcon } from './SystemFileIcon'
@@ -5232,39 +5371,52 @@ index 0000000..c94b14d
 +  const [caseSensitive, setCaseSensitive] = useState(false)
 +  const [showAll, setShowAll] = useState(false)
 +  const [refresh, setRefresh] = useState(0)
-+  const [visiblePaths, setVisiblePaths] = useState<Set<string>>(new Set())
-+  const directories = useMemo(() => [...expanded].reverse(), [expanded])
++  const visiblePaths = useRef(new Set<string>())
++  const [, repaintTree] = useState(0)
++  const indexed = useRef(new Set<string>())
++  const tree = useRef<{ id:string; reading:boolean; generation:number } | null>(null)
++  const indexing = visible && !showAll && !query.trim()
 +  useEffect(() => {
-+    if (!visible || showAll || query.trim() || !directories.length) return
-+    const id = crypto.randomUUID()
-+    let cancelled = false
-+    const found = new Set<string>()
-+    const openDirs = new Set(directories)
-+    async function scan() {
-+      let first = true
-+      while (!cancelled) {
-+        const batch = await window.markdownApi.searchFileNames({
-+          id, query: first ? '' : undefined, directories: first ? directories : undefined, markdownOnly: true,
-+        })
-+        first = false
-+        if (cancelled) return
-+        const previousSize = found.size
-+        for (const path of batch.paths) {
-+          const chain = [...ancestorDirsOf(path), path].map(normKey)
-+          for (let i = 1; i < chain.length; i++) {
-+            if (openDirs.has(chain[i - 1]!)) found.add(chain[i]!)
-+          }
-+        }
-+        if (found.size !== previousSize || batch.done) setVisiblePaths(new Set(found))
-+        if (batch.done) break
-+      }
-+    }
-+    void scan().catch(() => {})
++    if (!indexing) return
++    const session = { id:crypto.randomUUID(), reading:false, generation:0 }
++    tree.current = session
++    indexed.current.clear()
++    if (refresh) visiblePaths.current.clear()
 +    return () => {
-+      cancelled = true
-+      void window.markdownApi.searchFileNames({ id, cancel: true }).catch(() => {})
++      tree.current=null
++      void window.markdownApi.explorerTree({id:session.id,cancel:true}).catch(() => {})
 +    }
-+  }, [visible, showAll, query, directories, refresh])
++  }, [indexing,refresh])
++  useEffect(() => {
++    const session=tree.current
++    if (!session) return
++    const directories=[...expanded].reverse().filter(path => !indexed.current.has(path))
++    if (!directories.length) return
++    for (const path of directories) indexed.current.add(path)
++    const api=window.markdownApi
++    async function extend(current: NonNullable<typeof session>) {
++      await api.explorerTree({id:current.id,directories})
++      current.generation++
++      if (tree.current!==current || current.reading) return
++      current.reading=true
++      try {
++        while (tree.current===current) {
++          const generation=current.generation
++          const batch=await api.explorerTree({id:current.id})
++          if (tree.current!==current) return
++          const paths=visiblePaths.current
++          const before=paths.size
++          for (const file of batch.paths) {
++            if (!/\.(md|markdown)$/i.test(file)) paths.add(normKey(file))
++            for (const parent of ancestorDirsOf(file)) paths.add(normKey(parent))
++          }
++          if (paths.size!==before) repaintTree(n=>n+1)
++          if (batch.done && current.generation===generation) break
++        }
++      } finally { current.reading=false }
++    }
++    void extend(session).catch(() => {})
++  }, [expanded,indexing,refresh])
 +  const [shortcuts, setShortcuts] = useState<Array<{ path: string; label: string }>>([])
 +  const [savedExpansion, setSavedExpansion] = useState<Set<string> | null>(null)
 +  const revealVersion = useRef(0)
@@ -5326,15 +5478,14 @@ index 0000000..c94b14d
 +      const version = ++revealVersion.current
 +      const ancestors = ancestorDirsOf(filePath)
 +      if (ancestors.length === 0) return
-+      await Promise.all(ancestors.map((d) => loadDirectory(d)))
-+      if (version !== revealVersion.current) return
 +      setSavedExpansion(null)
 +      setExpanded((prev) => {
 +        const next = new Set(prev)
 +        for (const d of ancestors) next.add(normKey(d))
 +        return next
 +      })
-+      scrollActiveIntoView()
++      await Promise.all(ancestors.map((d) => loadDirectory(d)))
++      if (version === revealVersion.current) scrollActiveIntoView()
 +    },
 +    [loadDirectory, scrollActiveIntoView],
 +  )
@@ -5442,6 +5593,10 @@ index 0000000..c94b14d
 +  }
 +
 +  const normalizedCurrent = currentPath ? normKey(currentPath) : ''
++  const currentAncestors = useMemo(
++    () => autoReveal && currentPath ? ancestorDirsOf(currentPath) : [],
++    [autoReveal, currentPath],
++  )
 +  const q = query.trim()
 +
 +  const renderDirNode = (dirPath: string, label: string, depth: number, isRoot = false) => {
@@ -5449,6 +5604,8 @@ index 0000000..c94b14d
 +    const isOpen = expanded.has(key)
 +    const listing = dirCache[key]
 +    const isLoading = loadingDirs.has(key)
++    const knownIndex = !listing && isOpen ? currentAncestors.findIndex(dir => normKey(dir) === key) : -1
++    const knownChild = knownIndex >= 0 ? currentAncestors[knownIndex + 1] : undefined
 +
 +    return (
 +      <div key={key} className="md-explorer-folder-group">
@@ -5467,7 +5624,11 @@ index 0000000..c94b14d
 +
 +        {isOpen && (
 +          <div className="md-explorer-children">
-+            {isLoading && !listing ? (
++            {knownChild ? (
++              renderDirNode(knownChild, knownChild.split(/[\\/]/).pop() || knownChild, depth + 1)
++            ) : knownIndex >= 0 && currentPath ? (
++              <ExplorerFile path={currentPath} onOpen={onOpen} active indent={22 + depth * 14} />
++            ) : isLoading && !listing ? (
 +              <div
 +                className="md-explorer-loading-row"
 +                style={{ paddingLeft: `${26 + depth * 14}px` }}
@@ -5476,8 +5637,8 @@ index 0000000..c94b14d
 +              </div>
 +            ) : listing ? (
 +              <>
-+                {listing.folders.filter(f => showAll || expanded.has(normKey(f.path)) || visiblePaths.has(normKey(f.path))).map(f => renderDirNode(f.path, f.name, depth + 1))}
-+                {listing.files.filter(f => showAll || f.isMarkdown || visiblePaths.has(normKey(f.path))).map(file => (
++                {listing.folders.filter(f => showAll || expanded.has(normKey(f.path)) || visiblePaths.current.has(normKey(f.path))).map(f => renderDirNode(f.path, f.name, depth + 1))}
++                {listing.files.filter(f => showAll || f.isMarkdown || visiblePaths.current.has(normKey(f.path))).map(file => (
 +                  <ExplorerFile key={file.path} path={file.path} onOpen={onOpen}
 +                    active={normKey(file.path) === normalizedCurrent} indent={22 + depth * 14} />
 +                ))}
@@ -5594,7 +5755,7 @@ index 0000000..c94b14d
 +            currentPath={currentPath} onOpen={onOpen} />
 +        ) : <>
 +          {shortcuts.map(item => renderDirNode(item.path, item.label, 0, true))}
-+          {roots.map(root => renderDirNode(root, root.replace(/\\$/, ''), 0, true))}
++          {(roots.length ? roots : currentAncestors.slice(0, 1)).map(root => renderDirNode(root, root.replace(/\\$/, ''), 0, true))}
 +        </>}
 +      </div>
 +
@@ -5611,15 +5772,29 @@ index 0000000..c94b14d
 +}
 diff --git a/apps/markdown/src/renderer/components/GraphCanvas.tsx b/apps/markdown/src/renderer/components/GraphCanvas.tsx
 new file mode 100644
-index 0000000..1f752d9
+index 0000000..6e27b6c
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/GraphCanvas.tsx
-@@ -0,0 +1,270 @@
-+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+@@ -0,0 +1,360 @@
++import {
++  forceLink,
++  forceManyBody,
++  forceSimulation,
++  forceX,
++  forceY,
++  type Simulation,
++  type SimulationNodeDatum,
++} from 'd3-force'
++import { useCallback, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 +import type { PointerEvent as ReactPointerEvent } from 'react'
 +import type { LocalGraphEdgeItem, LocalGraphNodeItem } from './LocalGraphView'
 +
 +interface Point {
++  x: number
++  y: number
++}
++interface Particle extends SimulationNodeDatum {
++  id: string
 +  x: number
 +  y: number
 +}
@@ -5641,6 +5816,10 @@ index 0000000..1f752d9
 +    arrows: boolean
 +    thickness: number
 +    labels: number
++    center: number
++    spring: number
++    distance: number
++    repulsion: number
 +    size: number
 +  }
 +  onOpenNote: (path: string) => void
@@ -5652,13 +5831,71 @@ index 0000000..1f752d9
 +  const gesture = useRef<Gesture | null>(null)
 +  const autoFit = useRef(true)
 +  const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, scale: 1 })
-+  const [positions, setPositions] = useState<Map<string, Point>>(() => new Map())
++  const particles = useRef(new Map<string, Particle>())
++  const engine = useRef<Simulation<Particle, undefined> | null>(null)
++  const [, redraw] = useReducer((n) => n + 1, 0)
 +  const [hover, setHover] = useState('')
-+  const nodes = useMemo(
-+    () => new Map(layout.nodes.map((node) => [node.id, { ...node, ...positions.get(node.id) }])),
-+    [layout.nodes, positions],
++  const nodes = new Map(
++    layout.nodes.map((node) => {
++      const point = particles.current.get(node.id)
++      return [node.id, point ? { ...node, x: point.x, y: point.y } : node]
++    }),
 +  )
-+
++  const topology = useMemo(() => JSON.stringify([
++    layout.nodes.map((n) => n.id),
++    layout.edges.map((e) => [e.from, e.to]),
++  ]), [layout.nodes, layout.edges])
++  const lastTopology = useRef('')
++  const needsFit = useRef(false)
++  useLayoutEffect(() => {
++    const topologyChanged = lastTopology.current !== topology
++    lastTopology.current = topology
++    const next = new Map(
++      layout.nodes.map((n) => [n.id, particles.current.get(n.id) ?? { id: n.id, x: n.x, y: n.y }]),
++    )
++    particles.current = next
++    const sim = forceSimulation<Particle>([...next.values()])
++      .stop()
++      .force(
++        'links',
++        forceLink<Particle, { source: string | Particle; target: string | Particle }>(
++          layout.edges.map((e) => ({ source: e.from, target: e.to })),
++        )
++          .id((n) => n.id)
++          .distance(settings.distance * 0.52)
++          .strength(settings.spring * 0.28),
++      )
++      .force(
++        'repulsion',
++        forceManyBody<Particle>()
++          .strength(-settings.repulsion * 32)
++          .distanceMin(7),
++      )
++      .force('x', forceX<Particle>(140).strength(settings.center * 0.08))
++      .force('y', forceY<Particle>(155).strength(settings.center * 0.08))
++      .velocityDecay(0.32)
++      .alphaDecay(0.055)
++    engine.current = sim
++    if (topologyChanged) {
++      sim.tick(32)
++      needsFit.current = autoFit.current
++    } else {
++      // Keep the camera still when adjusting forces so changes of spacing are visible.
++      needsFit.current = false
++    }
++    redraw()
++    sim
++      .on('tick', redraw)
++      .on('end', () => {
++        if (needsFit.current && autoFit.current) fit()
++        needsFit.current = false
++      })
++      .restart()
++    return () => {
++      sim.stop()
++      engine.current = null
++    }
++  }, [topology, settings.center, settings.repulsion, settings.distance, settings.spring])
 +  const fit = useCallback(() => {
 +    if (!drawing.current || !svg.current) return
 +    const bounds = drawing.current.getBBox()
@@ -5687,7 +5924,7 @@ index 0000000..1f752d9
 +    })
 +    observer.observe(svg.current)
 +    return () => observer.disconnect()
-+  }, [layout, depth, settings.size, fit])
++  }, [topology, depth, settings.size, fit])
 +  useLayoutEffect(() => {
 +    const element = svg.current
 +    if (!element) return
@@ -5740,13 +5977,27 @@ index 0000000..1f752d9
 +    const node = drag.node
 +    if (node) {
 +      const point = { x: node.x + dx / drag.camera.scale, y: node.y + dy / drag.camera.scale }
-+      setPositions((prev) => new Map(prev).set(node.id, point))
++      const particle = particles.current.get(node.id)
++      if (particle) {
++        particle.x = particle.fx = point.x
++        particle.y = particle.fy = point.y
++        engine.current?.alphaTarget(0.38).alpha(0.55).restart()
++        redraw()
++      }
 +    } else setCamera({ ...drag.camera, x: drag.camera.x + dx, y: drag.camera.y + dy })
 +  }
 +  function finish(event: ReactPointerEvent<SVGSVGElement>) {
 +    const drag = gesture.current
 +    if (!drag || drag.pointerId !== event.pointerId) return
 +    gesture.current = null
++    if (drag.node && drag.moved) {
++      const particle = particles.current.get(drag.node.id)
++      if (particle) {
++        particle.fx = null
++        particle.fy = null
++      }
++      engine.current?.alphaTarget(0).alpha(0.55).restart()
++    }
 +    if (event.currentTarget.hasPointerCapture(event.pointerId))
 +      event.currentTarget.releasePointerCapture(event.pointerId)
 +    if (event.type === 'pointerup' && !drag.moved) open(drag.node)
@@ -6046,10 +6297,10 @@ index 0000000..0bd02f8
 +}
 diff --git a/apps/markdown/src/renderer/components/LocalGraphView.tsx b/apps/markdown/src/renderer/components/LocalGraphView.tsx
 new file mode 100644
-index 0000000..809d1b2
+index 0000000..bfaed6e
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/LocalGraphView.tsx
-@@ -0,0 +1,531 @@
+@@ -0,0 +1,520 @@
 +import { GraphCanvas } from './GraphCanvas'
 +import { useEffect, useMemo, useRef, useState } from 'react'
 +import type { Editor } from '@tiptap/core'
@@ -6057,7 +6308,6 @@ index 0000000..809d1b2
 +import { wikiEmbedSpans } from '../editor/wikiEmbed'
 +
 +import { extractOutgoingLinks } from './BacklinksPane'
-+import { layoutGraph } from './graph-layout'
 +import { collectDocTags } from './DocTagsBar'
 +
 +export type LocalGraphDepth = 1 | 2 | 3 | 4
@@ -6213,21 +6463,10 @@ index 0000000..809d1b2
 +    unique.add(key)
 +    return true
 +  })
-+  const positions = layoutGraph(
-+    [...depth.keys()].map((path) => ({ path })),
-+    edges,
-+    opts.width ?? 280,
-+    opts.height ?? 310,
-+    Math.min(70, Math.max(10, Math.floor(3500 / depth.size))),
-+    {
-+      fixed: root,
-+      center: settings.center * 0.08,
-+      repulsion: settings.repulsion * 130,
-+      spring: settings.spring * 0.11,
-+      distance: settings.distance * 0.37,
-+    },
-+  )
-+  const nodes = [...depth].map(([id, ring]) => {
++  // Seed the live simulation without a collinear or overlapping start.
++  const nodes = [...depth].map(([id, ring], i) => {
++    const angle = i * Math.PI * (3 - Math.sqrt(5))
++    const radius = 35 * Math.sqrt(i)
 +    const node = info.get(id)
 +    const path =
 +      ring === 0 ? currentPath : node?.kind || id.startsWith('att:') ? null : (node?.path ?? null)
@@ -6237,7 +6476,8 @@ index 0000000..809d1b2
 +      label: node?.name ?? stemOf(id),
 +      depth: ring,
 +      isAttachment: !node?.kind && !isMarkdownFile(id),
-+      ...positions.get(id)!,
++      x: (opts.width ?? 280) / 2 + Math.cos(angle) * radius,
++      y: (opts.height ?? 310) / 2 + Math.sin(angle) * radius,
 +    }
 +  })
 +  return { nodes, edges }
@@ -19591,10 +19831,18 @@ index 0000000..71a70eb
 +  }
 +}
 diff --git a/apps/markdown/src/renderer/print/PrintPreviewDialog.tsx b/apps/markdown/src/renderer/print/PrintPreviewDialog.tsx
-index 7a44d4a..a724424 100644
+index 7a44d4a..bfb205c 100644
 --- a/apps/markdown/src/renderer/print/PrintPreviewDialog.tsx
 +++ b/apps/markdown/src/renderer/print/PrintPreviewDialog.tsx
-@@ -34,10 +34,15 @@ import {
+@@ -14,6 +14,7 @@ import {
+ import {
+   buildOverlayBundle,
+   LivePrintPreview,
++  PreviewPageStrip,
+   PrintJobFields,
+   PrintLayoutPanel,
+   PrintLayoutSchematic,
+@@ -34,10 +35,15 @@ import {
  } from '@genoffice/ui'
  import { useI18n } from '../i18n/locale'
  import {
@@ -19610,7 +19858,7 @@ index 7a44d4a..a724424 100644
  } from '../../shared/print-options'
  import type { MarkdownPrintLayoutJob } from '../../shared/ipc'
  
-@@ -57,6 +62,7 @@ export interface PrintPreviewContent {
+@@ -57,9 +63,34 @@ export interface PrintPreviewContent {
  interface Props extends Omit<PrintPreviewContent, 'selectionHtml'> {
    selectionHtml?: string | null
    initialDestination?: string
@@ -19618,7 +19866,34 @@ index 7a44d4a..a724424 100644
    onClose: () => void
  }
  
-@@ -95,6 +101,7 @@ export function PrintPreviewDialog({
++function PreviewPage({doc, page, scale, onError}: {
++  doc:PDFDocumentProxy; page:number; scale:number; onError:(message:string)=>void
++}) {
++  const host=useRef<HTMLDivElement>(null)
++  useEffect(() => {
++    let active=true
++    let task: {cancel():void} | undefined
++    const canvas=document.createElement('canvas')
++    canvas.className='md-print-canvas'
++    host.current?.replaceChildren(canvas)
++    void doc.getPage(page).then(async pdfPage => {
++      if (!active) return
++      const viewport=pdfPage.getViewport({scale:scale*Math.min(2,window.devicePixelRatio || 1)})
++      canvas.width=Math.max(1,Math.ceil(viewport.width))
++      canvas.height=Math.max(1,Math.ceil(viewport.height))
++      const drawing=pdfPage.render({canvas,viewport})
++      task=drawing
++      await drawing.promise
++    }).catch(err=>{ if (active) onError(err instanceof Error ? err.message : String(err)) })
++    return () => { active=false; task?.cancel(); canvas.remove() }
++  },[doc,page,scale,onError])
++  return <div ref={host} style={{width:'100%',height:'100%'}} />
++}
++
+ /** Why the last arranged print or save failed, put in words when it is shown. */
+ interface LayoutFailure {
+   kind: 'print' | 'save' | 'save-images'
+@@ -95,6 +126,7 @@ export function PrintPreviewDialog({
    selectionHtml = null,
    title,
    initialDestination,
@@ -19626,7 +19901,7 @@ index 7a44d4a..a724424 100644
    onClose,
  }: Props): JSX.Element {
    const { t, lang } = useI18n()
-@@ -115,8 +122,18 @@ export function PrintPreviewDialog({
+@@ -115,8 +147,18 @@ export function PrintPreviewDialog({
    const [pageCount, setPageCount] = useState(0)
    const [page, setPage] = useState(1)
    const [fit, setFit] = useState(true)
@@ -19647,7 +19922,14 @@ index 7a44d4a..a724424 100644
    const [rangeMode, setRangeMode] = useState<RangeMode>('all')
    const [customRange, setCustomRange] = useState('')
    const [rendering, setRendering] = useState(true)
-@@ -132,7 +149,26 @@ export function PrintPreviewDialog({
+@@ -125,26 +167,40 @@ export function PrintPreviewDialog({
+   const [paneSize, setPaneSize] = useState({ width: 0, height: 0 })
+   const dialogRef = useRef<HTMLDivElement | null>(null)
+   const paneRef = useRef<HTMLDivElement | null>(null)
+-  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+-  const renderTask = useRef<{ cancel(): void } | null>(null)
+-  const renderId = useRef(0)
+   const printingRef = useRef(false)
    const layoutRunningRef = useRef(false)
    const mountedRef = useRef(true)
    // the "Selection" range prints the selection's own document, paginated from page 1
@@ -19675,7 +19957,11 @@ index 7a44d4a..a724424 100644
  
    useEffect(() => {
      let alive = true
-@@ -144,7 +180,7 @@ export function PrintPreviewDialog({
+-    renderTask.current?.cancel()
+-    renderId.current += 1
+     setRendering(true)
+     setError(null)
+     void (async () => {
        try {
          const result = await window.markdownApi.renderPrintPreview({
            html: printHtml,
@@ -19684,7 +19970,15 @@ index 7a44d4a..a724424 100644
          })
          if (!alive) return
          if (!result.ok) {
-@@ -179,7 +215,7 @@ export function PrintPreviewDialog({
+@@ -165,6 +221,7 @@ export function PrintPreviewDialog({
+         }
+         setJobPageSize(first ? { widthPt: first.width, heightPt: first.height } : null)
+         setDoc(pdf)
++        setRendering(false)
+         setPageCount(pdf.numPages)
+         setPage((current) => Math.min(Math.max(current, 1), Math.max(pdf.numPages, 1)))
+       } catch (cause) {
+@@ -179,11 +236,10 @@ export function PrintPreviewDialog({
      return () => {
        alive = false
      }
@@ -19693,7 +19987,61 @@ index 7a44d4a..a724424 100644
  
    useEffect(
      () => () => {
-@@ -282,10 +318,10 @@ export function PrintPreviewDialog({
+-      renderTask.current?.cancel()
+       if (doc) void doc.loadingTask.destroy()
+     },
+     [doc],
+@@ -203,46 +259,9 @@ export function PrintPreviewDialog({
+     dialogRef.current?.focus()
+   }, [])
+ 
+-  const renderPage = useCallback(async (): Promise<void> => {
+-    const target = canvasRef.current
+-    if (!doc || !target) return
+-    const id = ++renderId.current
+-    renderTask.current?.cancel()
+-    setRendering(true)
+-    try {
+-      const pdfPage = await doc.getPage(page)
+-      if (id !== renderId.current) return
+-      const base = pdfPage.getViewport({ scale: 1 })
+-      const fitScale =
+-        paneSize.width > 0 && paneSize.height > 0
+-          ? Math.min((paneSize.width - 32) / base.width, (paneSize.height - 32) / base.height)
+-          : 1
+-      const displayScale = fit ? Math.min(2, Math.max(0.1, fitScale)) : 1
+-      const ratio = Math.min(2, window.devicePixelRatio || 1)
+-      const viewport = pdfPage.getViewport({ scale: displayScale * ratio })
+-      target.width = Math.max(1, Math.floor(viewport.width))
+-      target.height = Math.max(1, Math.floor(viewport.height))
+-      target.style.width = `${base.width * displayScale}px`
+-      target.style.height = `${base.height * displayScale}px`
+-      const task = pdfPage.render({ canvas: target, viewport })
+-      renderTask.current = task
+-      await task.promise
+-      if (id === renderId.current) {
+-        setRendering(false)
+-        setError(null)
+-      }
+-    } catch (cause) {
+-      // a canceled render is what a page change does; it is not worth a message
+-      if (id === renderId.current && !/cancel/i.test(String(cause))) {
+-        setError(cause instanceof Error ? cause.message : String(cause))
+-        setRendering(false)
+-      }
+-    }
+-  }, [doc, fit, page, paneSize.height, paneSize.width])
+-
+-  useEffect(() => {
+-    if (doc) void renderPage()
+-  }, [doc, renderPage])
++  const previewSizes=useMemo(() => jobPageSize ? Array<PageSize>(pageCount).fill(jobPageSize) : [], [jobPageSize,pageCount])
++  const previewScale=fit && jobPageSize
++    ? Math.max(.1,Math.min(2,(paneSize.width-40)/jobPageSize.widthPt,(paneSize.height-32)/jobPageSize.heightPt)) : 1
+ 
+   const range = useMemo((): MarkdownPageRange | null | 'invalid' => {
+     if (rangeMode === 'all' || rangeMode === 'selection') return null
+@@ -282,10 +301,10 @@ export function PrintPreviewDialog({
      (): MarkdownPrintLayoutJob => ({
        html: printHtml,
        pages,
@@ -19706,7 +20054,7 @@ index 7a44d4a..a724424 100644
    )
  
    useEffect(() => {
-@@ -370,7 +406,7 @@ export function PrintPreviewDialog({
+@@ -370,7 +389,7 @@ export function PrintPreviewDialog({
      [job, lang, onClose, printLayout, t],
    )
  
@@ -19715,7 +20063,7 @@ index 7a44d4a..a724424 100644
    const previewCacheKey = `${editorKey}|${JSON.stringify(effectiveLayout)}`
    const fetchFaces = useCallback(
      async (
-@@ -441,7 +477,7 @@ export function PrintPreviewDialog({
+@@ -441,7 +460,7 @@ export function PrintPreviewDialog({
        const result = await window.markdownApi.printDocument({
          html: printHtml,
          pages,
@@ -19724,7 +20072,23 @@ index 7a44d4a..a724424 100644
        })
        if (result.ok) {
          onClose()
-@@ -646,8 +682,11 @@ export function PrintPreviewDialog({
+@@ -513,12 +532,13 @@ export function PrintPreviewDialog({
+         <header className="md-print-header">{t('appPrintPreviewTitle')}</header>
+         <div className="md-print-body">
+           <div className="md-print-preview" ref={paneRef}>
+-            <canvas ref={canvasRef} className="md-print-canvas" hidden={showSchematic} />
++            {doc && !showSchematic && <PreviewPageStrip sizes={previewSizes} scale={previewScale} index={page-1}
++              onIndex={i=>setPage(i+1)} renderPage={i=><PreviewPage doc={doc} page={i+1} scale={previewScale} onError={setError} />} />}
+             {showSchematic && (
+               // the faces are not the pages while the layout moves them: show where they go
+               <div className="md-print-schematic">
+                 {useLivePreview ? (
+-                  <LivePrintPreview
++                  <LivePrintPreview continuous
+                     lang={lang}
+                     pages={layoutPages}
+                     options={effectiveLayout}
+@@ -646,8 +666,11 @@ export function PrintPreviewDialog({
                  value={paper}
                  onChange={(event) => setPaper(event.target.value as MarkdownPaperSize)}
                >
@@ -19738,7 +20102,7 @@ index 7a44d4a..a724424 100644
                </select>
              </label>
              <label className="md-print-field">
-@@ -660,6 +699,25 @@ export function PrintPreviewDialog({
+@@ -660,6 +683,25 @@ export function PrintPreviewDialog({
                  <option value="landscape">{t('appPrintPreviewLandscape')}</option>
                </select>
              </label>
@@ -19765,7 +20129,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..fccdbfb 100644
+index 3226442..eb8ee8d 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -20185,7 +20549,7 @@ index 3226442..fccdbfb 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4523,3878 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4523,3881 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -24064,11 +24428,14 @@ index 3226442..fccdbfb 100644
 +  width: 26px; height: 26px; color: var(--text-muted); background: var(--surface);
 +  border: 1px solid var(--border); border-radius: 5px; cursor: pointer; }
 +.md-lg-fit:hover, .md-lg-fit:focus-visible { color: var(--accent); border-color: var(--accent); }
++
++.md-print-preview { overflow: hidden; padding:0; }
++.md-print-schematic:has(.gs-pl-live) { width:100%; height:100%; display:flex; }
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
-index 672ab54..e1f7691 100644
+index 672ab54..3ee94c7 100644
 --- a/apps/markdown/src/shared/ipc.ts
 +++ b/apps/markdown/src/shared/ipc.ts
-@@ -17,6 +17,18 @@ export const MARKDOWN_CHANNELS = {
+@@ -17,6 +17,19 @@ export const MARKDOWN_CHANNELS = {
    /** main → renderer: texts are waiting for this note tab */
    noteAppendReady: 'markdown:note-append-ready',
    readFile: 'markdown:read-file',
@@ -24082,12 +24449,13 @@ index 672ab54..e1f7691 100644
 +  explorerShortcuts: 'markdown:explorer-shortcuts',
 +  fileIcon: 'markdown:file-icon',
 +  openAssociatedFile: 'markdown:open-associated-file',
++  explorerTree: 'markdown:explorer-tree',
 +  searchFileNames: 'markdown:search-file-names',
 +  searchVault: 'markdown:search-vault',
    resolveWikiLinks: 'markdown:resolve-wiki-links',
    /** remember the `#fragment` of a wiki link, so the note opens on its heading */
    rememberWikiFragment: 'markdown:remember-wiki-fragment',
-@@ -52,6 +64,9 @@ export const MARKDOWN_CHANNELS = {
+@@ -52,6 +65,9 @@ export const MARKDOWN_CHANNELS = {
    saveImage: 'markdown:save-image',
    readImage: 'markdown:read-image',
    saveImageAs: 'markdown:save-image-as',
@@ -24097,7 +24465,7 @@ index 672ab54..e1f7691 100644
    getImageHost: 'markdown:get-image-host',
    setImageHost: 'markdown:set-image-host',
    getMarkdownTheme: 'markdown:get-theme',
-@@ -75,6 +90,7 @@ export const MARKDOWN_CHANNELS = {
+@@ -75,6 +91,7 @@ export const MARKDOWN_CHANNELS = {
    getLanguage: 'app:get-language',
    languageChanged: 'app:language-changed',
    getTheme: 'app:get-theme',
@@ -24105,7 +24473,7 @@ index 672ab54..e1f7691 100644
    themeChanged: 'app:theme-changed',
    getDocumentTheme: 'app:get-document-theme',
    documentThemeChanged: 'app:document-theme-changed',
-@@ -168,6 +184,7 @@ export interface WikiBacklink {
+@@ -168,6 +185,7 @@ export interface WikiBacklink {
  }
  
  export interface WikiGraphNode {
@@ -24113,7 +24481,7 @@ index 672ab54..e1f7691 100644
    /** absolute path */
    path: string
    /** stem, the label a node carries */
-@@ -177,6 +194,7 @@ export interface WikiGraphNode {
+@@ -177,6 +195,7 @@ export interface WikiGraphNode {
  }
  
  export interface WikiGraphEdge {
@@ -24121,7 +24489,7 @@ index 672ab54..e1f7691 100644
    /** absolute path of the linking note */
    from: string
    /** absolute path of the linked note */
-@@ -281,6 +299,8 @@ export interface SaveMarkdownRequest {
+@@ -281,6 +300,8 @@ export interface SaveMarkdownRequest {
     * Its presence also offers Word, ODT and page images in the dialog (`exportAs`).
     */
    pdfHtml?: string
@@ -24130,7 +24498,7 @@ index 672ab54..e1f7691 100644
  }
  
  /**
-@@ -404,6 +424,8 @@ export interface ExportPdfRequest {
+@@ -404,6 +425,8 @@ export interface ExportPdfRequest {
    suggestedName: string
    /** headless export mode only: write here instead of opening the save dialog */
    outPath?: string
@@ -24139,7 +24507,7 @@ index 672ab54..e1f7691 100644
  }
  
  /** The print preview asks for the very PDF the PDF export writes. */
-@@ -462,7 +484,44 @@ export interface ImageData {
+@@ -462,7 +485,44 @@ export interface ImageData {
  /** API exposed by preload to the renderer (window.markdownApi) */
  import type { MarkdownTheme } from './markdown-theme'
  import type { MarkdownPageRange, MarkdownPrintOptions } from './print-options'
@@ -24184,7 +24552,7 @@ index 672ab54..e1f7691 100644
    /** Take the md path pending for this view (queued at tab creation); null = new untitled document */
    consumePending(): Promise<string | null>
    /** A new untitled tab's starting text (a conversion's result), taken once; null otherwise */
-@@ -473,6 +532,19 @@ export interface MarkdownApi {
+@@ -473,6 +533,20 @@ export interface MarkdownApi {
    onNoteAppendReady?(handler: () => void): () => void
    /** open any shell-routed document path (an AI answer's filenav citation) */
    openSourcePath(path: string): Promise<void>
@@ -24198,13 +24566,14 @@ index 672ab54..e1f7691 100644
 +  listRoots?(): Promise<string[]>
 +  explorerShortcuts(): Promise<Array<{path: string; label: string}>>
 +  fileIcon(path: string): Promise<string>
++  explorerTree(request: FileSearchRequest): Promise<{paths: string[]; done: boolean}>
 +  searchFileNames(request: FileSearchRequest): Promise<{paths: string[]; done: boolean}>
 +  /** Full-text search across Markdown files on the computer */
 +  searchVault?(request: { query: string; caseSensitive?: boolean }): Promise<VaultSearchHit[]>
    /**
     * Resolve every `[[target]]` in this document to a file. One walk for the
     * whole batch: a fifty-link document would otherwise pay fifty root
-@@ -600,6 +672,17 @@ export interface MarkdownApi {
+@@ -600,6 +674,17 @@ export interface MarkdownApi {
    readImage(src: string): Promise<ImageData | null>
    /** Save a displayed image (md-asset://, data: or remote URL) through a Save dialog */
    saveImageAs(src: string): Promise<{ ok: boolean; path?: string; error?: string }>
@@ -24222,7 +24591,7 @@ index 672ab54..e1f7691 100644
    /** Native context menu "View Image" → renderer opens the viewer */
    onViewImage(handler: (src: string) => void): () => void
    /** Shell menu export → renderer serializes and calls exportDocx/exportPdf */
-@@ -631,6 +714,7 @@ export interface MarkdownApi {
+@@ -631,6 +716,7 @@ export interface MarkdownApi {
    getLanguage(): Promise<Lang>
    onLanguageChanged(handler: (lang: Lang) => void): () => void
    getTheme(): Promise<UiTheme>
@@ -25324,6 +25693,47 @@ index 0000000..5f1ec31
 +    expect(body.match(/class="md-pv-break-before"/g)?.length).toBe(1)
 +  })
 +})
+diff --git a/apps/markdown/tests/print-dialog-layout.test.ts b/apps/markdown/tests/print-dialog-layout.test.ts
+index e8628d8..c72e4b6 100644
+--- a/apps/markdown/tests/print-dialog-layout.test.ts
++++ b/apps/markdown/tests/print-dialog-layout.test.ts
+@@ -343,20 +343,19 @@ describe('the print dialog with a layout option on', () => {
+ 
+   it('swaps the page for the layout diagram while the faces differ from the pages', async () => {
+     await mount()
+-    const canvas = container.querySelector<HTMLCanvasElement>('.md-print-canvas')!
+     await click(pl('grayscale'))
+     // gray alone keeps the faces as the pages: the preview stays
+     expect(container.querySelector('.md-print-schematic')).toBeNull()
+-    expect(canvas.hidden).toBe(false)
++    expect(container.querySelector('.md-print-canvas')).not.toBeNull()
+     await click(mode('nup'))
+     const schematic = container.querySelector('.md-print-schematic')
+     expect(schematic).not.toBeNull()
+-    expect(canvas.hidden).toBe(true)
++    expect(container.querySelector('.md-print-canvas')).toBeNull()
+     // three pages two to a sheet: two faces
+     expect(schematic!.querySelectorAll('figure[data-pl-face]')).toHaveLength(2)
+     await click(mode('single'))
+     expect(container.querySelector('.md-print-schematic')).toBeNull()
+-    expect(canvas.hidden).toBe(false)
++    expect(container.querySelector('.md-print-canvas')).not.toBeNull()
+   })
+ 
+   it('counts the pages of the chosen range in the diagram, without drawing the preview again', async () => {
+diff --git a/apps/markdown/tests/print-html.test.ts b/apps/markdown/tests/print-html.test.ts
+index 19f6046..50206cb 100644
+--- a/apps/markdown/tests/print-html.test.ts
++++ b/apps/markdown/tests/print-html.test.ts
+@@ -50,7 +50,7 @@ describe('buildPrintHtml', () => {
+     // are given, so this rule decides where the text sits on paper.
+     const html = buildPrintHtml(editorRoot('<p>x</p>'), 'Notes')
+     const margins = [...html.matchAll(/@page\s*\{[^}]*?margin:\s*([^;]+);/g)].map((m) => m[1])
+-    expect(margins).toEqual([`${MARKDOWN_PRINT_OPTIONS.marginIn}in`])
++    expect(margins).toEqual([Array(4).fill(String(MARKDOWN_PRINT_OPTIONS.marginIn) + 'in').join(' ')])
+     expect(MARKDOWN_PRINT_OPTIONS.marginIn).toBeGreaterThan(0)
+   })
+ 
 diff --git a/apps/markdown/tests/print-layout-main.test.ts b/apps/markdown/tests/print-layout-main.test.ts
 index 6db7625..f57f300 100644
 --- a/apps/markdown/tests/print-layout-main.test.ts
@@ -25372,6 +25782,29 @@ index 6db7625..f57f300 100644
  })
  
  describe('the Markdown print job PDF', () => {
+diff --git a/apps/markdown/tests/print-options.test.ts b/apps/markdown/tests/print-options.test.ts
+index a4626c2..77f96ef 100644
+--- a/apps/markdown/tests/print-options.test.ts
++++ b/apps/markdown/tests/print-options.test.ts
+@@ -13,6 +13,7 @@ describe('the Markdown print options', () => {
+       marginIn: 0.6,
+       landscape: false,
+       printBackground: true,
++      showPageNumbers: true,
+     })
+   })
+ 
+@@ -22,8 +23,9 @@ describe('the Markdown print options', () => {
+       marginIn: 0.6,
+       landscape: true,
+       printBackground: true,
++      showPageNumbers: true,
+     })
+-    expect(normalizeMarkdownPrintOptions({ pageSize: 'B5', landscape: 'yes' })).toEqual(
++    expect(normalizeMarkdownPrintOptions({ pageSize: 'A0', landscape: 'yes' })).toEqual(
+       MARKDOWN_PRINT_OPTIONS,
+     )
+     expect(normalizeMarkdownPrintOptions(null)).toEqual(MARKDOWN_PRINT_OPTIONS)
 diff --git a/apps/markdown/tests/pro-features.test.ts b/apps/markdown/tests/pro-features.test.ts
 new file mode 100644
 index 0000000..77b24f1
@@ -26567,6 +27000,19 @@ index 0000000..826660f
 +for (const action of ['open', 'create', 'exportPdf']) {
 +  document.getElementById(action)?.addEventListener('click', () => void bridge[action]())
 +}
+diff --git a/package-lock.json b/package-lock.json
+index 206bfb8..29dd980 100644
+--- a/package-lock.json
++++ b/package-lock.json
+@@ -267,6 +267,8 @@
+         "@types/react": "^19.2.14",
+         "@types/react-dom": "^19.2.3",
+         "@vitejs/plugin-react": "^5.0.4",
++        "@types/d3-force": "^3.0.10",
++        "d3-force": "^3.0.0",
+         "electron": "^43.8.10",
+         "electron-vite": "^5.0.0",
+         "jsdom": "^28.0.0",
 diff --git a/packages/i18n/src/product.ts b/packages/i18n/src/product.ts
 index 107e3a2..7779521 100644
 --- a/packages/i18n/src/product.ts
@@ -26590,3 +27036,226 @@ index 107e3a2..7779521 100644
  }
  
  /** The product name as shown in a UI language (a Lang or a raw locale tag). */
+diff --git a/packages/ui/src/print-layout/LivePrintPreview.tsx b/packages/ui/src/print-layout/LivePrintPreview.tsx
+index e330ae4..8605dc1 100644
+--- a/packages/ui/src/print-layout/LivePrintPreview.tsx
++++ b/packages/ui/src/print-layout/LivePrintPreview.tsx
+@@ -1,3 +1,4 @@
++import { PreviewPageStrip } from './PreviewPageStrip'
+ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react'
+ import type { Lang } from '@genoffice/i18n'
+ import {
+@@ -31,6 +32,7 @@ export type LivePreviewFaceFetcher = (
+ ) => Promise<LivePreviewBatchResult>
+ 
+ export interface LivePrintPreviewProps {
++  continuous?: boolean
+   lang: Lang
+   /** Job page sizes before arrangement (for schematic fallback & immediate face count). */
+   pages: readonly PageSize[] | null
+@@ -77,19 +79,25 @@ export function LivePrintPreview(props: LivePrintPreviewProps): ReactElement {
+   const t = (key: PrintLayoutStringKey, params?: Record<string, string | number>) =>
+     printLayoutText(lang, key, params)
+ 
+-  const plannedTotal = useMemo(() => {
+-    if (!pages || pages.length === 0) return null
++  const plannedSizes = useMemo(() => {
++    if (!pages || pages.length === 0) return []
+     const checked = validateOptions(options, pages.length)
+-    if (!checked.ok) return null
++    if (!checked.ok) return []
+     try {
+-      return planSheets(pages, checked.options).output.length
++      return planSheets(pages, checked.options).output.map(face => ({widthPt:face.width,heightPt:face.height}))
+     } catch {
+-      return null
++      return []
+     }
+   }, [pages, options])
+ 
++  const plannedTotal=plannedSizes.length || null
++
+   const [totalFaces, setTotalFaces] = useState<number | null>(plannedTotal)
+   const [currentFace, setCurrentFace] = useState(0)
++  const [visibleRange, setVisibleRange] = useState({ first: 0, end: 0 })
++  const onVisibleRange = useCallback((first: number, end: number) => {
++    setVisibleRange(prev => prev.first === first && prev.end === end ? prev : { first, end })
++  }, [])
+   const [zoomMode, setZoomMode] = useState<'fit' | number>('fit')
+   const [showDiagram, setShowDiagram] = useState(false)
+   const [loading, setLoading] = useState(false)
+@@ -191,6 +199,9 @@ export function LivePrintPreview(props: LivePrintPreviewProps): ReactElement {
+     if (clampedFace > 0 && !cacheRef.current.has(clampedFace - 1)) {
+       neighbors.push(clampedFace - 1)
+     }
++    for (let i = visibleRange.first; i < visibleRange.end; i++) {
++      if (i !== clampedFace && !cacheRef.current.has(i) && !neighbors.includes(i)) neighbors.push(i)
++    }
+     if (!needCurrent && neighbors.length === 0) {
+       setLoading(false)
+       return
+@@ -224,13 +235,7 @@ export function LivePrintPreview(props: LivePrintPreviewProps): ReactElement {
+           setLoading(false)
+           setCacheVersion((v) => v + 1)
+           // Prefetch next/prev after showing current face
+-          const nextList: number[] = []
+-          if (clampedFace + 1 < res.totalFaces && !cacheRef.current.has(clampedFace + 1)) {
+-            nextList.push(clampedFace + 1)
+-          }
+-          if (clampedFace > 0 && !cacheRef.current.has(clampedFace - 1)) {
+-            nextList.push(clampedFace - 1)
+-          }
++          const nextList = neighbors.filter(i => i < res.totalFaces && !cacheRef.current.has(i))
+           if (nextList.length > 0 && !controller.signal.aborted) {
+             const pref = await fetcher(nextList, baseLongSidePx, controller.signal)
+             if (controller.signal.aborted || activeKeyRef.current !== requestKey) return
+@@ -261,6 +266,7 @@ export function LivePrintPreview(props: LivePrintPreviewProps): ReactElement {
+     cacheKey,
+     clampedFace,
+     effectiveTotal,
++    visibleRange,
+     showDiagram,
+     problemText,
+     baseLongSidePx,
+@@ -399,6 +405,12 @@ export function LivePrintPreview(props: LivePrintPreviewProps): ReactElement {
+           <div className="gs-pl-live-diagram-wrap">
+             <PrintLayoutSchematic lang={lang} pages={pages} options={options} />
+           </div>
++        ) : props.continuous && plannedSizes.length && !(failed && !currentEntry) ? (
++          <PreviewPageStrip sizes={plannedSizes} scale={effectiveScale*96/72} index={clampedFace}
++            onIndex={setCurrentFace} onVisibleRange={onVisibleRange} renderPage={index=>{
++              const face=cacheRef.current.get(index)
++              return face ? <img data-pl="live-img" src={face.url} alt={t('faceCaption',{face:index+1})} draggable={false} /> : null
++            }} />
+         ) : failed && !currentEntry ? (
+           <p className="gs-pl-issue gs-pl-live-msg" role="alert">
+             {t('previewFailed')}
+diff --git a/packages/ui/src/print-layout/PreviewPageStrip.tsx b/packages/ui/src/print-layout/PreviewPageStrip.tsx
+new file mode 100644
+index 0000000..5dba44b
+--- /dev/null
++++ b/packages/ui/src/print-layout/PreviewPageStrip.tsx
+@@ -0,0 +1,99 @@
++import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
++import type { PageSize } from '@genoffice/print-layout/plan'
++
++interface Props {
++  sizes: readonly PageSize[]
++  scale: number
++  index: number
++  onIndex: (index: number) => void
++  onVisibleRange?: (first: number, end: number) => void
++  renderPage: (index: number) => ReactNode
++}
++
++/** Keep continuous scrollbar geometry for the whole document, but allocate pixels only near the viewport. */
++export function PreviewPageStrip({ sizes, scale, index, onIndex, onVisibleRange, renderPage }: Props) {
++  const viewport = useRef<HTMLDivElement>(null)
++  const lastScrollIndex = useRef<number | null>(null)
++  const [scroll, setScroll] = useState({ top: 0, height: 0 })
++  const geometry = useMemo(() => {
++    let bottom = 12,
++      width = 0
++    const sheets = sizes.map((size) => {
++      const w = Math.max(1, size.widthPt * scale),
++        height = Math.max(1, size.heightPt * scale)
++      const top = bottom
++      bottom += height + 12
++      width = Math.max(width, w)
++      return { top, width: w, height }
++    })
++    return { sheets, height: bottom, width: width + 24 }
++  }, [sizes, scale])
++  const { sheets } = geometry
++  function sheetAt(y: number) {
++    let low = 0,
++      high = sheets.length
++    while (low < high) {
++      const middle = (low + high) >>> 1
++      if (sheets[middle]!.top + sheets[middle]!.height + 6 < y) low = middle + 1
++      else high = middle
++    }
++    return Math.min(low, sheets.length - 1)
++  }
++  const previousGeometry = useRef(geometry)
++  useLayoutEffect(() => {
++    const el = viewport.current,
++      sheet = sheets[index]
++    if (!el || !sheet) return
++    if (lastScrollIndex.current !== index || previousGeometry.current !== geometry)
++      el.scrollTop = sheet.top - 12
++    lastScrollIndex.current = index
++    previousGeometry.current = geometry
++    setScroll({ top: el.scrollTop, height: el.clientHeight })
++  }, [geometry, index, sheets])
++  useLayoutEffect(() => {
++    const el = viewport.current
++    if (!el) return
++    const observer = new ResizeObserver(() =>
++      setScroll({ top: el.scrollTop, height: el.clientHeight }),
++    )
++    observer.observe(el)
++    return () => observer.disconnect()
++  }, [])
++  const first = Math.max(0, sheetAt(scroll.top) - 1)
++  const last = Math.min(sheets.length, sheetAt(scroll.top + scroll.height) + 2)
++  useLayoutEffect(() => {
++    onVisibleRange?.(first, last)
++  }, [first, last, onVisibleRange])
++  return (
++    <div
++      className="gs-pl-page-strip"
++      ref={viewport}
++      tabIndex={0}
++      onScroll={(e) => {
++        const el = e.currentTarget
++        setScroll({ top: el.scrollTop, height: el.clientHeight })
++        const at = sheetAt(el.scrollTop + el.clientHeight / 2)
++        if (at >= 0 && at !== lastScrollIndex.current) {
++          lastScrollIndex.current = at
++          onIndex(at)
++        }
++      }}
++    >
++      <div
++        className="gs-pl-page-track"
++        style={{ height: geometry.height, minWidth: geometry.width }}
++      >
++        {sheets.slice(first, last).map((sheet, i) => (
++          <div
++            key={first + i}
++            data-preview-page={first + i + 1}
++            className="gs-pl-page-sheet"
++            style={sheet}
++          >
++            {renderPage(first + i)}
++          </div>
++        ))}
++      </div>
++    </div>
++  )
++}
+diff --git a/packages/ui/src/print-layout/index.ts b/packages/ui/src/print-layout/index.ts
+index fa1068f..efee65e 100644
+--- a/packages/ui/src/print-layout/index.ts
++++ b/packages/ui/src/print-layout/index.ts
+@@ -81,3 +81,5 @@ export {
+   type QuickPrintButtonProps,
+   type QuickPrintPrefStore,
+ } from './QuickPrintButton'
++
++export { PreviewPageStrip } from './PreviewPageStrip'
+diff --git a/packages/ui/src/print-layout/print-layout.css b/packages/ui/src/print-layout/print-layout.css
+index f03c12b..44e9ce6 100644
+--- a/packages/ui/src/print-layout/print-layout.css
++++ b/packages/ui/src/print-layout/print-layout.css
+@@ -855,3 +855,9 @@
+   font-size: 13px;
+   line-height: 1.5;
+ }
++
++.gs-pl-page-strip { width:100%; height:100%; min-width:0; min-height:0; overflow:auto; overscroll-behavior:contain; overflow-anchor:none; }
++.gs-pl-page-track { position:relative; width:100%; }
++.gs-pl-page-sheet { position:absolute; left:50%; transform:translateX(-50%); background:white; box-shadow:0 1px 5px #0003; }
++.gs-pl-page-sheet canvas, .gs-pl-page-sheet img { display:block; width:100%; height:100%; }
++.gs-pl-live-stage:has(.gs-pl-page-strip) { padding:0; overflow:hidden; min-height:0; }
