@@ -220,7 +220,7 @@ index 0000000..2b4005f
 +  return { relocated, errors }
 +}
 diff --git a/apps/markdown/src/main/markdown-main.ts b/apps/markdown/src/main/markdown-main.ts
-index 8b07137..af10bca 100644
+index 8b07137..b7dce54 100644
 --- a/apps/markdown/src/main/markdown-main.ts
 +++ b/apps/markdown/src/main/markdown-main.ts
 @@ -1,5 +1,6 @@
@@ -356,7 +356,7 @@ index 8b07137..af10bca 100644
    })
  
    ipcMain.handle(MARKDOWN_CHANNELS.recoveryOpen, (e) => recovery.resolveOpen(e.sender))
-@@ -1250,16 +1258,256 @@ function registerMarkdownIpc(): void {
+@@ -1250,16 +1258,254 @@ function registerMarkdownIpc(): void {
      recovery.writeCopy(e.sender, typeof text === 'string' ? text : null),
    )
  
@@ -511,24 +511,22 @@ index 8b07137..af10bca 100644
 +              if (info.size > 2 * 1024 * 1024) continue
 +              const content = await readFile(full, 'utf8')
 +              const lines = content.split(/\r?\n/)
-+              let fileHits = 0
-+              for (let i = 0; i < lines.length && fileHits < 5 && hits.length < MAX_HITS; i++) {
++              for (let i = 0; i < lines.length && hits.length < MAX_HITS; i++) {
 +                const lineText = lines[i]
 +                const hay = caseSensitive ? lineText : lineText.toLowerCase()
-+                const idx = hay.indexOf(needle)
-+                if (idx === -1) continue
-+                const sStart = Math.max(0, idx - 18)
-+                const sEnd = Math.min(lineText.length, idx + qLen + 26)
-+                hits.push({
-+                  path: full,
-+                  fileName: basename(full, extname(full)),
-+                  folder: dirname(full),
-+                  line: i + 1,
-+                  before: (sStart > 0 ? '…' : '') + lineText.slice(sStart, idx),
-+                  match: lineText.slice(idx, idx + qLen),
-+                  after: lineText.slice(idx + qLen, sEnd) + (sEnd < lineText.length ? '…' : ''),
-+                })
-+                fileHits++
++                for (let idx = hay.indexOf(needle); idx !== -1 && hits.length < MAX_HITS; idx = hay.indexOf(needle, idx + qLen)) {
++                  const sStart = Math.max(0, idx - 18)
++                  const sEnd = Math.min(lineText.length, idx + qLen + 26)
++                  hits.push({
++                    path: full,
++                    fileName: basename(full, extname(full)),
++                    folder: dirname(full),
++                    line: i + 1,
++                    before: (sStart > 0 ? '…' : '') + lineText.slice(sStart, idx),
++                    match: lineText.slice(idx, idx + qLen),
++                    after: lineText.slice(idx + qLen, sEnd) + (sEnd < lineText.length ? '…' : ''),
++                  })
++                }
 +              }
 +            } catch {
 +              /* unreadable file */
@@ -616,7 +614,7 @@ index 8b07137..af10bca 100644
          vaultFs,
        )
        // a Map is structured-cloneable but arrives as an empty object; ship the
-@@ -1277,16 +1525,21 @@ function registerMarkdownIpc(): void {
+@@ -1277,16 +1523,21 @@ function registerMarkdownIpc(): void {
      typeof path === 'string' ? takeWikiFragment(path) : '',
    )
  
@@ -644,7 +642,7 @@ index 8b07137..af10bca 100644
      },
    )
  
-@@ -1299,25 +1552,32 @@ function registerMarkdownIpc(): void {
+@@ -1299,25 +1550,32 @@ function registerMarkdownIpc(): void {
        // saved path wins (Save As moved it), the opened path is the fallback
        const fromPath = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id) ?? ''
        const made = await createWikiNote(target, {
@@ -688,7 +686,7 @@ index 8b07137..af10bca 100644
    )
  
    ipcMain.handle(
-@@ -1378,7 +1638,10 @@ function registerMarkdownIpc(): void {
+@@ -1378,7 +1636,10 @@ function registerMarkdownIpc(): void {
            // the export menu writes). The document keeps its path, unsaved edits
            // and assets; nothing below is a save.
            try {
@@ -700,7 +698,7 @@ index 8b07137..af10bca 100644
              await writeFile(target, pdf)
              openExportedPdf(target)
              return done({ ok: true, path: target, exported: 'pdf' })
-@@ -1454,6 +1717,7 @@ function registerMarkdownIpc(): void {
+@@ -1454,6 +1715,7 @@ function registerMarkdownIpc(): void {
            }
          }
          if (isNewPath) fileSavedHook?.(e.sender, target)
@@ -708,7 +706,7 @@ index 8b07137..af10bca 100644
          return done({
            ok: true,
            path: target,
-@@ -1479,9 +1743,153 @@ function registerMarkdownIpc(): void {
+@@ -1479,9 +1741,153 @@ function registerMarkdownIpc(): void {
      })
      const source = picked.filePaths[0]
      if (picked.canceled || !source) return null
@@ -863,7 +861,7 @@ index 8b07137..af10bca 100644
    ipcMain.handle(
      MARKDOWN_CHANNELS.saveImage,
      async (e, data: { base64?: unknown; ext?: unknown }): Promise<string | null> => {
-@@ -1490,38 +1898,9 @@ function registerMarkdownIpc(): void {
+@@ -1490,38 +1896,9 @@ function registerMarkdownIpc(): void {
        if (!docPath || typeof data?.base64 !== 'string' || !data.base64) return null
        if (!EXPORT_IMAGE_EXTS.includes(ext)) return null
        if (data.base64.length > Math.ceil(MAX_PASTED_IMAGE_BYTES / 3) * 4) return null
@@ -905,7 +903,7 @@ index 8b07137..af10bca 100644
      },
    )
  
-@@ -1819,8 +2198,9 @@ function registerMarkdownIpc(): void {
+@@ -1819,8 +2196,9 @@ function registerMarkdownIpc(): void {
        const win =
          BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow() ?? undefined
        // Headless export has no dialog to authorize a path; the CLI already chose one.
@@ -916,7 +914,7 @@ index 8b07137..af10bca 100644
            ? { canceled: false, filePath: request.outPath }
            : await showSaveDialogWithMemory(
                dialog,
-@@ -1833,9 +2213,12 @@ function registerMarkdownIpc(): void {
+@@ -1833,9 +2211,12 @@ function registerMarkdownIpc(): void {
              )
        if (picked.canceled || !picked.filePath) return { ok: true, canceled: true }
        try {
@@ -931,7 +929,7 @@ index 8b07137..af10bca 100644
          return { ok: true, path: picked.filePath }
        } catch (err) {
          return { ok: false, error: err instanceof Error ? err.message : String(err) }
-@@ -1983,7 +2366,10 @@ function registerMarkdownIpc(): void {
+@@ -1983,7 +2364,10 @@ function registerMarkdownIpc(): void {
              String(request.suggestedName || tm('untitledFile')),
            )
          }
@@ -943,7 +941,7 @@ index 8b07137..af10bca 100644
          if (e.sender.isDestroyed()) throw new Error('Document closed during export')
          return { ok: true, id, pdfBase64: pdf.toString('base64') }
        } catch (err) {
-@@ -2052,7 +2438,7 @@ function registerMarkdownIpc(): void {
+@@ -2052,7 +2436,7 @@ function registerMarkdownIpc(): void {
    ipcMain.handle(MARKDOWN_CHANNELS.getLanguage, () => getUiLang())
  }
  
@@ -1286,7 +1284,7 @@ index 9e79b3e..22e11df 100644
  // open documents dragged from the OS onto this tab as a new shell tab
  installDropOpenBridge()
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..37b948b 100644
+index a202798..76ec8cf 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -55,7 +55,7 @@ import { readSourceText, writeSourceText, type SourceTextFormat } from '../share
@@ -1428,9 +1426,7 @@ index a202798..37b948b 100644
 +  const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false)
 +  const [leftPanelOpen, setLeftPanelOpen] = useState(
 +    () => localStorage.getItem('mdapp.showExplorer') === '1',
-   )
--  const [outlineWidth, setOutlineWidth] = useState(
--    () => Number(localStorage.getItem('mdapp.outlineWidth')) || undefined,
++  )
 +  const [leftPanelTab, setLeftPanelTab] = useState<LeftSidebarTab>(() => {
 +    const saved = localStorage.getItem('mdapp.leftPanelTab')
 +    return saved === 'explorer' || saved === 'search' ? saved : 'explorer'
@@ -1464,11 +1460,13 @@ index a202798..37b948b 100644
 +  const [focusMode, setFocusMode] = useState(
 +    () => localStorage.getItem('mdapp.focusMode') === '1',
    )
--  const [backlinksOpen, setBacklinksOpen] = useState(false)
--  const [tagsOpen, setTagsOpen] = useState(false)
+-  const [outlineWidth, setOutlineWidth] = useState(
+-    () => Number(localStorage.getItem('mdapp.outlineWidth')) || undefined,
 +  const [typewriterMode, setTypewriterMode] = useState(
 +    () => localStorage.getItem('mdapp.typewriterMode') === '1',
-+  )
+   )
+-  const [backlinksOpen, setBacklinksOpen] = useState(false)
+-  const [tagsOpen, setTagsOpen] = useState(false)
 +  const [formatSnap, setFormatSnap] = useState<FormatSnapshot | null>(null)
 +  const toggleFocusMode = useCallback(() => {
 +    setFocusMode((prev) => {
@@ -2006,7 +2004,7 @@ index a202798..37b948b 100644
        current.commands.setContent(snapshot.body, { contentType: 'markdown' })
        sourceMapRef.current = buildSourceMap(current, current.state.doc, snapshot.body)
        markDirty()
-@@ -1457,6 +1842,138 @@ export default function App() {
+@@ -1457,6 +1842,137 @@ export default function App() {
    }
  
    const fileName = filePath ? filePath.replace(/^.*[/\\]/, '') : null
@@ -2088,14 +2086,13 @@ index a202798..37b948b 100644
 +  openNoteInTabRef.current = openNoteInTab
 +
 +  const openNoteAtSearchMatch = useCallback(
-+    (targetPath: string, query: string, caseSensitive: boolean) => {
++    (targetPath: string, query: string, caseSensitive: boolean, occurrence: number) => {
 +      openNoteInTab(targetPath, () => {
 +        const cur = editorRef.current
 +        if (!cur || !query) return
 +        const hits = findInDoc(cur, query, caseSensitive)
-+        if (hits.length > 0) {
-+          selectAndCenterMatch(cur, hits[0].from, hits[0].to)
-+        }
++        const hit = hits[occurrence]
++        if (hit) selectAndCenterMatch(cur, hit.from, hit.to)
 +      })
 +    },
 +    [openNoteInTab],
@@ -2145,7 +2142,7 @@ index a202798..37b948b 100644
    /**
     * The document as a skill's template (spec 5.7): a .md, .markdown or .txt
     * file, or a new one, as a save would write it now. A redaction mark the
-@@ -1531,6 +2048,7 @@ export default function App() {
+@@ -1531,6 +2047,7 @@ export default function App() {
          onSave={() => void doSave('save')}
          onSaveAs={() => void doSave('saveAs')}
          onFind={() => openFind(false)}
@@ -2153,7 +2150,7 @@ index a202798..37b948b 100644
          autoSave={autoSave}
          onToggleAutoSave={setAutoSave}
          imageEnabled={Boolean(filePath)}
-@@ -1539,18 +2057,42 @@ export default function App() {
+@@ -1539,18 +2056,42 @@ export default function App() {
          editorFont={editorFont}
          onEditorFont={pickEditorFont}
          onInsertImage={insertImage}
@@ -2206,7 +2203,7 @@ index a202798..37b948b 100644
          onCopyBlockLink={() => editor?.commands.copyBlockLink()}
          spellcheck={spellcheck}
          onToggleSpellcheck={() => setSpellcheck((v) => !v)}
-@@ -1573,6 +2115,11 @@ export default function App() {
+@@ -1573,6 +2114,11 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -2218,7 +2215,7 @@ index a202798..37b948b 100644
        />
        {status === 'loading' && <div className="center-note">{t('loading')}</div>}
        <div className="app-main" style={status === 'ready' ? undefined : { display: 'none' }}>
-@@ -1611,24 +2158,42 @@ export default function App() {
+@@ -1611,24 +2157,42 @@ export default function App() {
              )}
            </div>
          )}
@@ -2275,7 +2272,7 @@ index a202798..37b948b 100644
            {showFind && findTarget && (
              <FindPanel
                target={findTarget}
-@@ -1658,24 +2223,125 @@ export default function App() {
+@@ -1658,24 +2222,125 @@ export default function App() {
                />
              </div>
            ) : (
@@ -2407,7 +2404,7 @@ index a202798..37b948b 100644
            )}
            <footer className="status-bar">
              <div className="status-left">
-@@ -1696,6 +2362,16 @@ export default function App() {
+@@ -1696,6 +2361,16 @@ export default function App() {
                    {t('statusChars', {
                      n: docStats.chars,
                    })}
@@ -2424,7 +2421,7 @@ index a202798..37b948b 100644
                  </span>
                )}
              </div>
-@@ -1735,6 +2411,32 @@ export default function App() {
+@@ -1735,6 +2410,32 @@ export default function App() {
              </div>
            </footer>
          </div>
@@ -2457,7 +2454,7 @@ index a202798..37b948b 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1754,7 +2456,7 @@ export default function App() {
+@@ -1754,7 +2455,7 @@ export default function App() {
            onClose={() => setGraphOpen(false)}
            onOpen={(path) => {
              setGraphOpen(false)
@@ -2466,7 +2463,7 @@ index a202798..37b948b 100644
            }}
          />
        )}
-@@ -1781,6 +2483,75 @@ export default function App() {
+@@ -1781,6 +2482,75 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -2542,7 +2539,7 @@ index a202798..37b948b 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2569,7 @@ export default function App() {
+@@ -1798,6 +2568,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -4940,13 +4937,14 @@ index 0000000..1e9e152
 +}
 diff --git a/apps/markdown/src/renderer/components/LeftSidebarPane.tsx b/apps/markdown/src/renderer/components/LeftSidebarPane.tsx
 new file mode 100644
-index 0000000..92b484e
+index 0000000..60e6cd7
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/LeftSidebarPane.tsx
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,152 @@
 +import { useState } from 'react'
 +import type { Editor } from '@tiptap/core'
 +import { FileExplorerPane } from './FileExplorerPane'
++import { IconSearch } from './icons'
 +import { SearchPane } from './SearchPane'
 +
 +export type LeftSidebarTab = 'explorer' | 'search'
@@ -4962,7 +4960,7 @@ index 0000000..92b484e
 +  editor: Editor | null
 +  currentPath: string | null
 +  onOpenNote: (path: string) => void
-+  onOpenNoteAtMatch: (path: string, query: string, caseSensitive: boolean) => void
++  onOpenNoteAtMatch: (path: string, query: string, caseSensitive: boolean, occurrence: number) => void
 +  onQuickOpen: () => void
 +  searchFocusNonce?: number
 +  searchShowReplace?: boolean
@@ -5043,17 +5041,23 @@ index 0000000..92b484e
 +        }}
 +      />
 +
-+      <div className="md-ri-tabs" role="tablist">
++      <div className="md-ri-tabs md-ls-icon-tabs" role="tablist">
 +        {TABS.map((tab) => (
 +          <button
 +            key={tab.id}
 +            type="button"
 +            role="tab"
++            title={tab.label}
++            aria-label={tab.label}
 +            aria-selected={activeTab === tab.id}
 +            className={`md-ri-tab${activeTab === tab.id ? ' active' : ''}`}
 +            onClick={() => onSelectTab(tab.id)}
 +          >
-+            {tab.label}
++            {tab.id === 'search' ? <IconSearch size={17} /> : (
++              <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
++                <path d="M2 6V4.5A1.5 1.5 0 0 1 3.5 3H8l2 2h6.5A1.5 1.5 0 0 1 18 6.5V15a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 2 15V7h16" />
++              </svg>
++            )}
 +          </button>
 +        ))}
 +        <button
@@ -5752,8 +5756,115 @@ index 0000000..f5f8a70
 +    </div>
 +  )
 +}
+diff --git a/apps/markdown/src/renderer/components/ResponsiveRibbonGroup.tsx b/apps/markdown/src/renderer/components/ResponsiveRibbonGroup.tsx
+new file mode 100644
+index 0000000..efaa8b9
+--- /dev/null
++++ b/apps/markdown/src/renderer/components/ResponsiveRibbonGroup.tsx
+@@ -0,0 +1,101 @@
++import { useEffect, useLayoutEffect, useRef, useState } from 'react'
++import type { ReactNode, RefObject } from 'react'
++
++/** Measure real command widths. Preserve the leading groups while space permits. */
++export function useGroupFolding(
++  bodyRef: RefObject<HTMLDivElement | null>, tab: string, density: string, sourceMode: boolean,
++) {
++  useLayoutEffect(() => {
++    const body = bodyRef.current
++    if (!body) return
++    const fit = () => {
++      if (!body.clientWidth) return
++      const groups = Array.from(body.querySelectorAll<HTMLElement>(':scope > .ribbon-group'))
++      for (const group of groups) group.removeAttribute('data-folded')
++      for (const group of groups.reverse()) {
++        if (body.scrollWidth <= body.clientWidth + 1) break
++        group.setAttribute('data-folded', '')
++      }
++    }
++    fit()
++    const observer = new ResizeObserver(fit)
++    observer.observe(body)
++    document.fonts.addEventListener('loadingdone', fit)
++    return () => {
++      observer.disconnect()
++      document.fonts.removeEventListener('loadingdone', fit)
++    }
++  }, [bodyRef, tab, density, sourceMode])
++}
++
++export function ResponsiveRibbonGroup({ label, icon, children }: {
++  label: string
++  icon: ReactNode
++  children: ReactNode
++}) {
++  const group = useRef<HTMLDivElement>(null)
++  const trigger = useRef<HTMLButtonElement>(null)
++  const [open, setOpen] = useState(false)
++
++  useLayoutEffect(() => {
++    const root = group.current
++    const panel = root?.querySelector<HTMLElement>(':scope > .ribbon-group-items')
++    if (!open || !root || !panel) return
++    const place = () => {
++      if (!root.hasAttribute('data-folded')) {
++        setOpen(false)
++        return
++      }
++      const rect = root.getBoundingClientRect()
++      const left = Math.max(4, Math.min(rect.left, document.documentElement.clientWidth - panel.offsetWidth - 4))
++      panel.style.setProperty('--group-left', left + 'px')
++      panel.style.setProperty('--group-top', rect.bottom + 'px')
++    }
++    place()
++    window.addEventListener('resize', place)
++    const body = root.parentElement
++    body?.addEventListener('scroll', place)
++    return () => {
++      window.removeEventListener('resize', place)
++      body?.removeEventListener('scroll', place)
++    }
++  }, [open])
++
++  useEffect(() => {
++    if (!open) return
++    const outside = (event: PointerEvent) => {
++      if (!group.current?.contains(event.target as Node)) setOpen(false)
++    }
++    const escape = (event: KeyboardEvent) => {
++      if (event.key !== 'Escape' || event.defaultPrevented) return
++      setOpen(false)
++      trigger.current?.focus()
++    }
++    document.addEventListener('pointerdown', outside)
++    document.addEventListener('keydown', escape)
++    return () => {
++      document.removeEventListener('pointerdown', outside)
++      document.removeEventListener('keydown', escape)
++    }
++  }, [open])
++
++  return (
++    <div ref={group} className="ribbon-group" data-open={open || undefined}
++      onPointerLeave={(event) => {
++        if (event.pointerType === 'mouse' && !group.current?.contains(document.activeElement)) setOpen(false)
++      }}
++      onBlur={(event) => {
++        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false)
++      }}>
++      <button type="button" className="md-group-trigger" ref={trigger}
++        aria-label={label} aria-expanded={open} title={label}
++        onPointerEnter={(event) => { if (event.pointerType === 'mouse') setOpen(true) }}
++        onMouseDown={(event) => event.preventDefault()}
++        onClick={() => setOpen(true)}>
++        {icon}<span>{label}</span><span aria-hidden>▾</span>
++      </button>
++      {children}
++      <div className="ribbon-group-label">{label}</div>
++    </div>
++  )
++}
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..31b741a 100644
+index 6a83202..7d3b246 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -5761,7 +5872,12 @@ index 6a83202..31b741a 100644
  import { Fragment, useEffect, useRef, useState } from 'react'
  import type { ReactNode, RefObject } from 'react'
  import type { Editor } from '@tiptap/core'
-@@ -22,7 +23,40 @@ import { editorFontChoices, useSystemFonts } from '../editor-font'
+@@ -19,10 +20,45 @@ import {
+ import { useI18n } from '../i18n/locale'
+ import { SOURCE_VIEW_SHORTCUT } from '../source-view-key'
+ import { editorFontChoices, useSystemFonts } from '../editor-font'
++import { ResponsiveRibbonGroup, useGroupFolding } from './ResponsiveRibbonGroup'
++import { IconPaste, IconFontDialog, IconStylesPane, IconMargins, IconLineSpacing, IconHeader, IconPageSize, IconWholePage } from '../../../../docs/src/renderer/components/icons'
  import { useRibbonFold } from './ribbon-overflow'
  import { useAiVisible } from '../ai-visibility'
  import { MARKDOWN_THEME_IDS, type MarkdownTheme } from '../../shared/markdown-theme'
@@ -5802,7 +5918,7 @@ index 6a83202..31b741a 100644
  import {
    applyBlockStyle,
    BLOCK_STYLES,
-@@ -65,10 +99,13 @@ interface Props {
+@@ -65,10 +101,13 @@ interface Props {
    onSave: () => void
    onSaveAs: () => void
    onFind: () => void
@@ -5816,7 +5932,7 @@ index 6a83202..31b741a 100644
    /** open the image host configuration (genoffice#388) */
    onImageHost: () => void
    frontmatterOpen: boolean
-@@ -76,10 +113,29 @@ interface Props {
+@@ -76,10 +115,29 @@ interface Props {
    /** the markdown source view, distinct from the .txt/.json `sourceMode` */
    sourceViewOpen: boolean
    onToggleSource: () => void
@@ -5846,7 +5962,7 @@ index 6a83202..31b741a 100644
    onToggleTags: () => void
    onToggleBacklinks: () => void
    onOpenGraph: () => void
-@@ -112,6 +168,9 @@ interface Props {
+@@ -112,6 +170,9 @@ interface Props {
    quickPrintPrefStore?: QuickPrintPrefStore
    getPrintPageCount?: () => number | null | Promise<number | null>
    onQuickPrintNotice?: (message: string) => void
@@ -5856,7 +5972,7 @@ index 6a83202..31b741a 100644
  }
  
  /** doc + sparkle / pen + sparkle / lines + sparkle, same glyphs as the docs ribbon */
-@@ -164,6 +223,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
+@@ -164,6 +225,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
    )
  }
  
@@ -5882,7 +5998,7 @@ index 6a83202..31b741a 100644
  const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> = {
    'notion-light': 'Notion Light',
    'notion-dark': 'Notion Dark',
-@@ -173,6 +251,460 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
+@@ -173,6 +253,460 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
    newsprint: 'Newsprint',
  }
  
@@ -6343,7 +6459,7 @@ index 6a83202..31b741a 100644
  /** Paper theme picker: a ribbon button with a small theme list. Selecting a
   *  theme persists through the caller and re-scopes the paper via
   *  data-markdown-theme (see markdown-themes.css). */
-@@ -348,6 +880,124 @@ function IconBtn({
+@@ -348,6 +882,124 @@ function IconBtn({
    )
  }
  
@@ -6468,7 +6584,7 @@ index 6a83202..31b741a 100644
  export function Ribbon({
    editor,
    disabled,
-@@ -355,19 +1005,41 @@ export function Ribbon({
+@@ -355,19 +1007,41 @@ export function Ribbon({
    onSave,
    onSaveAs,
    onFind,
@@ -6510,7 +6626,7 @@ index 6a83202..31b741a 100644
    onToggleTags,
    onToggleBacklinks,
    onOpenGraph,
-@@ -391,6 +1063,9 @@ export function Ribbon({
+@@ -391,6 +1065,9 @@ export function Ribbon({
    quickPrintPrefStore,
    getPrintPageCount,
    onQuickPrintNotice,
@@ -6520,7 +6636,7 @@ index 6a83202..31b741a 100644
  }: Props) {
    const { t, lang } = useI18n()
    // Settings › Editors and AI: while AI is off the band has no AI entry at all
-@@ -401,6 +1076,86 @@ export function Ribbon({
+@@ -401,9 +1078,90 @@ export function Ribbon({
    })
    const [linkOpen, setLinkOpen] = useState(false)
    const [linkUrl, setLinkUrl] = useState('')
@@ -6607,7 +6723,11 @@ index 6a83202..31b741a 100644
    const linkInputRef = useRef<HTMLInputElement>(null)
    const linkAnchorRef = useRef<HTMLSpanElement>(null)
    const bodyRef = useRef<HTMLDivElement>(null)
-@@ -417,10 +1172,12 @@ export function Ribbon({
++  useGroupFolding(bodyRef, activeTab, ribbonDensity, sourceMode)
+   const viewRowRef = useRef<HTMLDivElement>(null)
+   const moreRef = useRef<HTMLSpanElement>(null)
+   const [moreOpen, setMoreOpen] = useState(false)
+@@ -417,10 +1175,12 @@ export function Ribbon({
          empty: e.isEmpty,
          bold: e.isActive('bold'),
          italic: e.isActive('italic'),
@@ -6620,7 +6740,7 @@ index 6a83202..31b741a 100644
          bullet: e.isActive('bulletList'),
          ordered: e.isActive('orderedList'),
          task: e.isActive('taskList'),
-@@ -444,9 +1201,9 @@ export function Ribbon({
+@@ -444,9 +1204,9 @@ export function Ribbon({
    useCloseOnEscape(moreOpen, () => setMoreOpen(false), moreRef)
  
    // editor-shaped commands stand down while the pane hides the selection;
@@ -6632,7 +6752,7 @@ index 6a83202..31b741a 100644
  
    const openLink = () => {
      if (!editor) return
-@@ -531,6 +1288,19 @@ export function Ribbon({
+@@ -531,6 +1291,19 @@ export function Ribbon({
        },
      )
    }
@@ -6652,7 +6772,7 @@ index 6a83202..31b741a 100644
    viewTools.push({
      key: 'theme',
      node: (
-@@ -577,7 +1347,7 @@ export function Ribbon({
+@@ -577,7 +1350,7 @@ export function Ribbon({
        {
          key: 'graph',
          node: (
@@ -6661,7 +6781,7 @@ index 6a83202..31b741a 100644
              <IconGraph size={ICON} />
            </IconBtn>
          ),
-@@ -644,9 +1414,74 @@ export function Ribbon({
+@@ -644,9 +1417,75 @@ export function Ribbon({
    }, [foldedCount])
  
    return (
@@ -6722,6 +6842,7 @@ index 6a83202..31b741a 100644
 +          <button
 +            type="button"
 +            className="md-cmd-trigger md-cmd-trigger-wide"
++            aria-label="명령 및 기능 검색"
 +            data-tip="모든 명령 및 기능 검색 (Ctrl+K)"
 +            disabled={disabled}
 +            onMouseDown={(e) => e.preventDefault()}
@@ -6738,7 +6859,7 @@ index 6a83202..31b741a 100644
          <button
            type="button"
            className="qa-btn"
-@@ -656,18 +1491,7 @@ export function Ribbon({
+@@ -656,18 +1495,7 @@ export function Ribbon({
            onMouseDown={(e) => e.preventDefault()}
            onClick={onSave}
          >
@@ -6758,7 +6879,7 @@ index 6a83202..31b741a 100644
          </button>
          <button
            type="button"
-@@ -680,7 +1504,7 @@ export function Ribbon({
+@@ -680,7 +1508,7 @@ export function Ribbon({
              sourceHistory ? sourceHistory.undo() : editor?.chain().focus().undo().run()
            }
          >
@@ -6767,7 +6888,7 @@ index 6a83202..31b741a 100644
          </button>
          <button
            type="button"
-@@ -693,18 +1517,7 @@ export function Ribbon({
+@@ -693,18 +1521,7 @@ export function Ribbon({
              sourceHistory ? sourceHistory.redo() : editor?.chain().focus().redo().run()
            }
          >
@@ -6787,7 +6908,7 @@ index 6a83202..31b741a 100644
          </button>
          <QuickPrintButton
            lang={lang}
-@@ -725,246 +1538,1209 @@ export function Ribbon({
+@@ -725,246 +1542,1190 @@ export function Ribbon({
              onChange={(e) => onToggleAutoSave(e.target.checked)}
            />
          </label>
@@ -6832,6 +6953,8 @@ index 6a83202..31b741a 100644
 -                  <span>{aiSubscriptionText(lang, 'aiAssistant')}</span>
 -                </button>
 -                {inlinePresets.map(presetButton)}
+-              </div>
+-            </div>
 +      <div className="md-ribbon-card-shell" data-ribbon-body="">
 +        <div
 +          className={`ribbon-body md-ribbon-multirow${ribbonDensity === 'compact' ? ' md-ribbon-compact' : ''}`}
@@ -6840,7 +6963,7 @@ index 6a83202..31b741a 100644
 +          {activeTab === 'home' && !sourceMode && (
 +            <>
 +              {/* 구획 1: 클립보드 (MS Word 홈 탭 방식) */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="클립보드" icon={<IconPaste size={19} />}>
 +                <div className="ribbon-group-items">
 +                  <button
 +                    type="button"
@@ -6925,9 +7048,7 @@ index 6a83202..31b741a 100644
 +                    </button>
 +                  </div>
 +                </div>
-+                <div className="ribbon-group-label">클립보드</div>
-               </div>
--            </div>
++              </ResponsiveRibbonGroup>
  
 -            <div className="rb-sep" />
 -          </>
@@ -6952,7 +7073,7 @@ index 6a83202..31b741a 100644
 -          </div>
 -        )}
 +              {/* 구획 2: 글꼴 (2행) */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="글꼴" icon={<IconFontDialog size={19} />}>
 +                <div className="ribbon-group-items">
 +                  <div className="rb-col">
 +                    <div className="rb-row">
@@ -7016,8 +7137,7 @@ index 6a83202..31b741a 100644
 +                    </div>
 +                  </div>
 +                </div>
-+                <div className="ribbon-group-label">글꼴</div>
-+              </div>
++              </ResponsiveRibbonGroup>
  
 -        {!sourceMode && <div className="rb-sep" />}
 +              <div className="rb-sep" />
@@ -7094,7 +7214,7 @@ index 6a83202..31b741a 100644
 -          </div>
 -        )}
 +              {/* 구획 3: 문단 (2행 + 편집 기호 토글) */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="단락" icon={<IconBullets size={19} />}>
 +                <div className="ribbon-group-items">
 +                  <div className="rb-col">
 +                    <div className="rb-row">
@@ -7199,8 +7319,7 @@ index 6a83202..31b741a 100644
 +                    </div>
 +                  </div>
 +                </div>
-+                <div className="ribbon-group-label">단락</div>
-+              </div>
++              </ResponsiveRibbonGroup>
  
 -        {!sourceMode && <div className="rb-sep" />}
 +              <div className="rb-sep" />
@@ -7236,7 +7355,7 @@ index 6a83202..31b741a 100644
 -          </div>
 -        )}
 +              {/* 구획 4: MS Word 스타일 넓은 라이브 스타일 갤러리 */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="스타일" icon={<IconStylesPane size={19} />}>
 +                <div className="ribbon-group-items">
 +                  <div className="md-style-gallery" role="group" aria-label="스타일 갤러리">
 +                    {(
@@ -7274,8 +7393,7 @@ index 6a83202..31b741a 100644
 +                    onPick={(s) => editor && applyBlockStyle(editor, s)}
 +                  />
 +                </div>
-+                <div className="ribbon-group-label">스타일</div>
-+              </div>
++              </ResponsiveRibbonGroup>
  
 -        {!sourceMode && <div className="rb-sep" />}
 +              <div className="rb-sep" />
@@ -7313,7 +7431,7 @@ index 6a83202..31b741a 100644
 -          </div>
 -        )}
 +              {/* 구획 5: 편집 (MS Word 스타일 찾기 · 바꾸기 · 모두 선택 3행 스택) */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="편집" icon={<IconSearch size={19} />}>
 +                <div className="ribbon-group-items">
 +                  <div className="rb-col rb-col-3">
 +                    <button
@@ -7355,16 +7473,14 @@ index 6a83202..31b741a 100644
 +                    </button>
 +                  </div>
 +                </div>
-+                <div className="ribbon-group-label">편집</div>
-+              </div>
++              </ResponsiveRibbonGroup>
 +            </>
 +          )}
- 
--        <div className="rb-spacer" />
++
 +          {activeTab === 'insert' && !sourceMode && (
 +            <>
 +              {/* 삽입 탭 구획 1: 표 · 미디어 */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="표 · 미디어" icon={<IconTable size={19} />}>
 +                <div className="ribbon-group-items">
 +                  <button
 +                    type="button"
@@ -7423,8 +7539,10 @@ index 6a83202..31b741a 100644
 +                    </button>
 +                  </div>
 +                </div>
-+                <div className="ribbon-group-label">표 · 미디어</div>
-+              </div>
++              </ResponsiveRibbonGroup>
+ 
+-        <div className="rb-spacer" />
++              <div className="rb-sep" />
  
 -        <div className="ribbon-group">
 -          <div className="ribbon-group-items" ref={viewRowRef}>
@@ -7451,10 +7569,8 @@ index 6a83202..31b741a 100644
 -                      const btn = (e.target as Element).closest('button')
 -                      if (btn && !btn.hasAttribute('aria-haspopup')) setMoreOpen(false)
 -                    }}
-+              <div className="rb-sep" />
-+
 +              {/* 삽입 탭 구획 2: 구조 블록 (/명령 1:1 매핑) */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="구조 블록" icon={<IconCalloutBtn size={19} />}>
 +                <div className="ribbon-group-items">
 +                  <button
 +                    type="button"
@@ -7476,7 +7592,11 @@ index 6a83202..31b741a 100644
 +                    disabled={off}
 +                    onMouseDown={(e) => e.preventDefault()}
 +                    onClick={() => editor && insertToggleBlock(editor)}
-+                  >
+                   >
+-                    {foldedPresets.map(presetButton)}
+-                    {foldedPresets.length > 0 && <div className="rb-sep" />}
+-                    {foldedTools.map(({ key, node }) => (
+-                      <Fragment key={key}>{node}</Fragment>
 +                    <span className="rb-big-icon">
 +                      <IconToggleBtn size={22} />
 +                    </span>
@@ -7528,13 +7648,12 @@ index 6a83202..31b741a 100644
 +                    </button>
 +                  </div>
 +                </div>
-+                <div className="ribbon-group-label">구조 블록</div>
-+              </div>
++              </ResponsiveRibbonGroup>
 +
 +              <div className="rb-sep" />
 +
 +              {/* 삽입 탭 구획 3: 목차 · 참조 · 구분 */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="참조 · 구분" icon={<IconBlockLink size={19} />}>
 +                <div className="ribbon-group-items">
 +                  <button
 +                    type="button"
@@ -7543,11 +7662,7 @@ index 6a83202..31b741a 100644
 +                    disabled={off}
 +                    onMouseDown={(e) => e.preventDefault()}
 +                    onClick={() => editor && insertTableOfContents(editor)}
-                   >
--                    {foldedPresets.map(presetButton)}
--                    {foldedPresets.length > 0 && <div className="rb-sep" />}
--                    {foldedTools.map(({ key, node }) => (
--                      <Fragment key={key}>{node}</Fragment>
++                  >
 +                    <span className="rb-big-icon">
 +                      <IconOutlineView size={22} />
 +                    </span>
@@ -7610,13 +7725,12 @@ index 6a83202..31b741a 100644
 +                    </button>
 +                  </div>
 +                </div>
-+                <div className="ribbon-group-label">참조 · 구분</div>
-+              </div>
++              </ResponsiveRibbonGroup>
 +
 +              <div className="rb-sep" />
 +
 +              {/* 삽입 탭 구획 4: 빠른 표식 갤러리 */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="빠른 표식" icon={<IconTag size={19} />}>
 +                <div className="ribbon-group-items">
 +                  <div className="md-tag-gallery" role="group" aria-label="빠른 표식">
 +                    {QUICK_NOTE_TAGS.map((tag) => (
@@ -7651,13 +7765,12 @@ index 6a83202..31b741a 100644
 -            )}
 -          </div>
 +                </div>
-+                <div className="ribbon-group-label">빠른 표식</div>
-+              </div>
++              </ResponsiveRibbonGroup>
 +
 +              <div className="rb-sep" />
 +
 +              {/* 삽입 탭 구획 5: 문서 템플릿 */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="템플릿" icon={<IconProperties size={19} />}>
 +                <div className="ribbon-group-items">
 +                  <div className="md-tag-gallery" role="group" aria-label="문서 템플릿">
 +                    {DOCUMENT_TEMPLATES.map((tpl) => (
@@ -7675,15 +7788,14 @@ index 6a83202..31b741a 100644
 +                    ))}
 +                  </div>
 +                </div>
-+                <div className="ribbon-group-label">템플릿</div>
-+              </div>
++              </ResponsiveRibbonGroup>
 +            </>
 +          )}
 +
 +          {activeTab === 'page' && !sourceMode && (
 +            <>
 +              {/* 쪽 탭 구획 1: 페이지 보기 토글 */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="쪽 설정" icon={<IconPageView size={19} />}>
 +                <div className="ribbon-group-items">
 +                  <button
 +                    type="button"
@@ -7714,13 +7826,12 @@ index 6a83202..31b741a 100644
 +                    <span>쪽 나누기</span>
 +                  </button>
 +                </div>
-+                <div className="ribbon-group-label">쪽 설정</div>
-+              </div>
++              </ResponsiveRibbonGroup>
 +
 +              <div className="rb-sep" />
 +
 +              {/* 쪽 탭 구획 2: 용지 크기 · 방향 (인라인 원클릭) */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="용지 · 방향" icon={<IconPageSize size={19} />}>
 +                <div className="ribbon-group-items">
 +                  <div className="rb-col">
 +                    <div className="rb-row md-page-seg-row">
@@ -7778,13 +7889,12 @@ index 6a83202..31b741a 100644
 +                    </div>
 +                  </div>
 +                </div>
-+                <div className="ribbon-group-label">용지 · 방향</div>
-+              </div>
++              </ResponsiveRibbonGroup>
 +
 +              <div className="rb-sep" />
 +
 +              {/* 쪽 탭 구획 3: 여백 · 한 쪽 줄이기 */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="여백 · 한 쪽 줄이기" icon={<IconMargins size={19} />}>
 +                <div className="ribbon-group-items">
 +                  <div className="rb-col">
 +                    <div className="rb-row md-page-seg-row">
@@ -7829,13 +7939,12 @@ index 6a83202..31b741a 100644
 +                    </div>
 +                  </div>
 +                </div>
-+                <div className="ribbon-group-label">여백 · 한 쪽 줄이기</div>
-+              </div>
++              </ResponsiveRibbonGroup>
 +
 +              <div className="rb-sep" />
 +
 +              {/* 쪽 탭 구획 4: 줄 간격 · 워터마크 */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="줄 간격 · 워터마크" icon={<IconLineSpacing size={19} />}>
 +                <div className="ribbon-group-items">
 +                  <div className="rb-col">
 +                    <div className="rb-row md-page-seg-row">
@@ -7872,13 +7981,12 @@ index 6a83202..31b741a 100644
 +                    </div>
 +                  </div>
 +                </div>
-+                <div className="ribbon-group-label">줄 간격 · 워터마크</div>
-+              </div>
++              </ResponsiveRibbonGroup>
 +
 +              <div className="rb-sep" />
 +
 +              {/* 쪽 탭 구획 5: 머리글 · 바닥글 */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="머리글 · 바닥글" icon={<IconHeader size={19} />}>
 +                <div className="ribbon-group-items">
 +                  <div className="rb-col">
 +                    <input
@@ -7903,13 +8011,12 @@ index 6a83202..31b741a 100644
 +                    />
 +                  </div>
 +                </div>
-+                <div className="ribbon-group-label">머리글 · 바닥글</div>
-+              </div>
++              </ResponsiveRibbonGroup>
 +
 +              <div className="rb-sep" />
 +
 +              {/* 쪽 탭 구획 5: 인쇄 / PDF */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="출력" icon={<IconSave size={19} />}>
 +                <div className="ribbon-group-items">
 +                  <button
 +                    type="button"
@@ -7925,15 +8032,14 @@ index 6a83202..31b741a 100644
 +                    <span>PDF 저장</span>
 +                  </button>
 +                </div>
-+                <div className="ribbon-group-label">출력</div>
-+              </div>
++              </ResponsiveRibbonGroup>
 +            </>
 +          )}
 +
 +          {activeTab === 'view' && (
 +            <>
 +              {/* 보기 탭 구획 1: 화면 모드 */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="화면 모드" icon={<IconWholePage size={19} />}>
 +                <div className="ribbon-group-items" ref={viewRowRef}>
 +                  {!sourceMode && (
 +                    <button
@@ -7987,15 +8093,14 @@ index 6a83202..31b741a 100644
 +                    </button>
 +                  )}
 +                </div>
-+                <div className="ribbon-group-label">화면 모드</div>
-+              </div>
++              </ResponsiveRibbonGroup>
 +
 +              {!sourceMode && (
 +                <>
 +                  <div className="rb-sep" />
 +
 +                  {/* 보기 탭 구획 2: 탐색 패널 */}
-+                  <div className="ribbon-group">
++                  <ResponsiveRibbonGroup label="탐색 · 기록" icon={<IconOutlineView size={19} />}>
 +                    <div className="ribbon-group-items">
 +                      {onToggleExplorer && (
 +                        <button
@@ -8106,15 +8211,14 @@ index 6a83202..31b741a 100644
 +                        </button>
 +                      </div>
 +                    </div>
-+                    <div className="ribbon-group-label">탐색 · 기록</div>
-+                  </div>
++                  </ResponsiveRibbonGroup>
 +                </>
 +              )}
 +
 +              <div className="rb-sep" />
 +
 +              {/* 보기 탭 구획 3: 표시 · 디자인 */}
-+              <div className="ribbon-group">
++              <ResponsiveRibbonGroup label="표시 · 디자인" icon={<IconPalette size={19} />}>
 +                <div className="ribbon-group-items">
 +                  <div className="rb-col">
 +                    <div className="rb-row">
@@ -8213,8 +8317,7 @@ index 6a83202..31b741a 100644
 +                    </div>
 +                  </div>
 +                </div>
-+                <div className="ribbon-group-label">표시 · 디자인</div>
-+              </div>
++              </ResponsiveRibbonGroup>
 +            </>
 +          )}
          </div>
@@ -8496,10 +8599,10 @@ index 0000000..8306232
 +}
 diff --git a/apps/markdown/src/renderer/components/SearchPane.tsx b/apps/markdown/src/renderer/components/SearchPane.tsx
 new file mode 100644
-index 0000000..861e1b5
+index 0000000..bc3be72
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/SearchPane.tsx
-@@ -0,0 +1,403 @@
+@@ -0,0 +1,416 @@
 +import { useEffect, useMemo, useRef, useState } from 'react'
 +import type { Editor } from '@tiptap/core'
 +import { TextSelection } from '@tiptap/pm/state'
@@ -8599,7 +8702,7 @@ index 0000000..861e1b5
 +  editor: Editor | null
 +  focusNonce?: number
 +  showReplaceInitially?: boolean
-+  onOpenNoteAtMatch?: (path: string, query: string, caseSensitive: boolean) => void
++  onOpenNoteAtMatch?: (path: string, query: string, caseSensitive: boolean, occurrence: number) => void
 +}
 +
 +/**
@@ -8648,6 +8751,18 @@ index 0000000..861e1b5
 +    () => (scope === 'current' ? findInDoc(editor, query, caseSensitive) : []),
 +    [scope, editor, query, caseSensitive, rev],
 +  )
++
++  const groups = useMemo(() => {
++    const files = new Map<string, VaultSearchHit[]>()
++    for (const hit of vaultHits) {
++      const existing = files.get(hit.path)
++      if (existing) existing.push(hit)
++      else files.set(hit.path, [hit])
++    }
++    return [...files.entries()].sort(([, a], [, b]) =>
++      a[0].fileName.localeCompare(b[0].fileName, 'ko', { numeric: true }) ||
++      a[0].folder.localeCompare(b[0].folder, 'ko'))
++  }, [vaultHits])
 +
 +  // All-document full-text search (debounced)
 +  useEffect(() => {
@@ -8841,7 +8956,7 @@ index 0000000..861e1b5
 +              {searchingAll
 +                ? '전체 문서 검색 중…'
 +                : query.trim()
-+                  ? `일치 결과 ${vaultHits.length}건`
++                  ? `${groups.length}개 파일 · 결과 ${vaultHits.length}건`
 +                  : 'PC 전체 Markdown 본문 검색'}
 +            </span>
 +          </div>
@@ -8879,24 +8994,25 @@ index 0000000..861e1b5
 +        ) : vaultHits.length === 0 ? (
 +          <div className="md-search-empty">일치하는 문서가 없습니다.</div>
 +        ) : (
-+          vaultHits.map((hit, idx) => (
-+            <button
-+              key={`${hit.path}:${hit.line}:${idx}`}
-+              type="button"
-+              className="md-search-hit md-search-vault-hit"
-+              title={`${hit.path} (${hit.line}번째 줄)`}
-+              onClick={() => onOpenNoteAtMatch?.(hit.path, query.trim(), caseSensitive)}
-+            >
-+              <div className="md-search-hit-file">
-+                <span className="md-search-hit-fname">📄 {hit.fileName}</span>
-+                <span className="md-search-hit-line">L{hit.line}</span>
-+              </div>
-+              <div className="md-search-hit-text">
-+                {hit.before}
-+                <mark>{hit.match}</mark>
-+                {hit.after}
-+              </div>
-+            </button>
++          groups.map(([path, hits]) => (
++            <details key={path} className="md-search-file-group" open>
++              <summary title={path}>
++                <span className="md-search-file-name">{hits[0].fileName}</span>
++                <span className="md-search-file-count">{hits.length}</span>
++              </summary>
++              {hits.map((hit, occurrence) => (
++                <button
++                  key={occurrence}
++                  type="button"
++                  className="md-search-hit"
++                  title={`${path} (${hit.line}번째 줄)`}
++                  onClick={() => onOpenNoteAtMatch?.(path, query.trim(), caseSensitive, occurrence)}
++                >
++                  <span className="md-search-hit-line">{hit.line}행 </span>
++                  {hit.before}<mark>{hit.match}</mark>{hit.after}
++                </button>
++              ))}
++            </details>
 +          ))
 +        )}
 +      </div>
@@ -18309,7 +18425,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..cdcd979 100644
+index 3226442..ec30898 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -18666,7 +18782,7 @@ index 3226442..cdcd979 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,3730 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4574,3795 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -22370,32 +22486,97 @@ index 3226442..cdcd979 100644
 +  font-size: 11.5px;
 +}
 +
-+.md-search-vault-hit {
++.md-ls-icon-tabs .md-ri-tab {
++  flex: 0 0 34px;
++  display: grid;
++  place-items: center;
++  padding: 7px 0;
++}
++.md-ls-icon-tabs .md-ri-close { margin-left: auto; }
++
++.md-search-file-group {
++  flex: none;
++  min-width: 0;
++}
++.md-search-file-group summary {
++  display: flex;
++  align-items: baseline;
++  gap: 6px;
++  padding: 7px 5px;
++  cursor: pointer;
++  font-size: 12px;
++}
++.md-search-file-group summary::before { content: '▸'; color: var(--text-muted); }
++.md-search-file-group[open] summary::before { content: '▾'; }
++.md-search-file-name { overflow-wrap: anywhere; }
++.md-search-file-count, .md-search-hit-line {
++  color: var(--text-muted);
++  font-size: 11px;
++  font-variant-numeric: tabular-nums;
++}
++.md-search-file-count { margin-left: auto; }
++.md-search-file-group .md-search-hit {
++  border: 1px solid var(--border);
++  border-radius: 0;
++  background: var(--surface);
++}
++.md-search-file-group .md-search-hit + .md-search-hit { border-top: 0; }
++.md-search-file-group .md-search-hit:hover { background: var(--surface-subtle); }
++.md-search-file-group .md-search-hit:first-of-type { border-radius: 5px 5px 0 0; }
++.md-search-file-group .md-search-hit:last-child { border-radius: 0 0 5px 5px; }
++.md-search-file-group .md-search-hit:only-of-type { border-radius: 5px; }
++
++.md-group-trigger { display: none; }
++.ribbon-body.md-ribbon-multirow > .ribbon-group[data-folded] {
++  padding: 0;
++  justify-content: center;
++}
++.ribbon-body.md-ribbon-multirow > [data-folded] > .ribbon-group-label,
++.ribbon-body.md-ribbon-multirow > [data-folded] > .ribbon-group-items { display: none; }
++[data-folded] > .md-group-trigger {
 +  display: flex;
 +  flex-direction: column;
-+  gap: 3px;
-+}
-+
-+.md-search-hit-file {
-+  display: flex;
 +  align-items: center;
-+  justify-content: space-between;
-+  gap: 6px;
++  justify-content: center;
++  gap: 3px;
++  width: 58px;
++  height: 100%;
++  padding: 2px 3px;
++  border: 0;
++  border-radius: 5px;
++  color: var(--text);
++  background: transparent;
++  font: inherit;
++  font-size: 11px;
++  line-height: 1.15;
++  cursor: pointer;
++}
++[data-folded] > .md-group-trigger:hover,
++[data-folded][data-open] > .md-group-trigger { background: var(--surface-subtle); }
++.md-ribbon-compact .md-group-trigger span { display: none; }
++.md-ribbon-compact .md-group-trigger { width: 34px; }
++.ribbon-body.md-ribbon-multirow > [data-folded][data-open] > .ribbon-group-items {
++  position: fixed;
++  left: var(--group-left, 4px);
++  top: var(--group-top, 0);
++  display: flex;
++  width: max-content;
++  max-width: calc(100vw - 8px);
++  flex-wrap: wrap;
++  box-sizing: border-box;
++  z-index: 70;
++  padding: 8px;
++  border: 1px solid var(--border);
++  border-radius: 6px;
++  background: var(--surface);
++  box-shadow: 0 4px 14px rgb(0 0 0 / 16%);
 +}
 +
-+.md-search-hit-fname {
-+  font-size: 11.5px;
-+  font-weight: 700;
-+  color: var(--accent);
-+  overflow: hidden;
-+  text-overflow: ellipsis;
-+  white-space: nowrap;
-+}
-+
-+.md-search-hit-line {
-+  font-size: 10px;
-+  color: var(--text-dim);
-+  flex-shrink: 0;
++@media (max-width: 900px) {
++  .md-cmd-trigger-wide { min-width: 28px; justify-content: center; padding: 0 6px; }
++  .md-cmd-trigger-wide span, .md-cmd-trigger-wide kbd { display: none; }
++  .md-ribbon-tab { padding: 0 8px; }
++  .ribbon-tabs-spacer { min-width: 2px; }
 +}
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..833f2e9 100644
