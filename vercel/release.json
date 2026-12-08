@@ -1,7 +1,7 @@
 {
-  "version": "0.3.15",
-  "file": "MangoMD-Setup-0.3.15-x64.exe",
-  "bytes": 108526524,
-  "sha256": "568454952e0b35191bc0db6552a0ecc02b0e0d4697cb3856c52be729ef7498d1",
-  "sha512": "mGS2LFLCtORHmBUN0zQ8yPY+9sBXEJkvfzcarbIdj6KJxa+kbCfVjnfGqWPL30Hw2tgHspp885zWrfip4hwp1A=="
+  "version": "0.3.16",
+  "file": "MangoMD-Setup-0.3.16-x64.exe",
+  "bytes": 108526731,
+  "sha256": "7f50afa1fe34ce74578aa1c4e434db2ec4cde118509c2abbe5f58fc854596f8d",
+  "sha512": "diHcPo37CeKmUuCCrLfRrG4xKxy40gpvPdOSLmTfVB1EjuugE1klo9YmlHuLN9IsZ5hGzBD1f+KpOQWxvDNxdA=="
 }

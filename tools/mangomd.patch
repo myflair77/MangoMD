@@ -1284,7 +1284,7 @@ index 9e79b3e..22e11df 100644
  // open documents dragged from the OS onto this tab as a new shell tab
  installDropOpenBridge()
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..76ec8cf 100644
+index a202798..296bb5f 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -55,7 +55,7 @@ import { readSourceText, writeSourceText, type SourceTextFormat } from '../share
@@ -1426,7 +1426,9 @@ index a202798..76ec8cf 100644
 +  const [cmdPaletteOpen, setCmdPaletteOpen] = useState(false)
 +  const [leftPanelOpen, setLeftPanelOpen] = useState(
 +    () => localStorage.getItem('mdapp.showExplorer') === '1',
-+  )
+   )
+-  const [outlineWidth, setOutlineWidth] = useState(
+-    () => Number(localStorage.getItem('mdapp.outlineWidth')) || undefined,
 +  const [leftPanelTab, setLeftPanelTab] = useState<LeftSidebarTab>(() => {
 +    const saved = localStorage.getItem('mdapp.leftPanelTab')
 +    return saved === 'explorer' || saved === 'search' ? saved : 'explorer'
@@ -1460,13 +1462,11 @@ index a202798..76ec8cf 100644
 +  const [focusMode, setFocusMode] = useState(
 +    () => localStorage.getItem('mdapp.focusMode') === '1',
    )
--  const [outlineWidth, setOutlineWidth] = useState(
--    () => Number(localStorage.getItem('mdapp.outlineWidth')) || undefined,
-+  const [typewriterMode, setTypewriterMode] = useState(
-+    () => localStorage.getItem('mdapp.typewriterMode') === '1',
-   )
 -  const [backlinksOpen, setBacklinksOpen] = useState(false)
 -  const [tagsOpen, setTagsOpen] = useState(false)
++  const [typewriterMode, setTypewriterMode] = useState(
++    () => localStorage.getItem('mdapp.typewriterMode') === '1',
++  )
 +  const [formatSnap, setFormatSnap] = useState<FormatSnapshot | null>(null)
 +  const toggleFocusMode = useCallback(() => {
 +    setFocusMode((prev) => {
@@ -2142,7 +2142,29 @@ index a202798..76ec8cf 100644
    /**
     * The document as a skill's template (spec 5.7): a .md, .markdown or .txt
     * file, or a new one, as a save would write it now. A redaction mark the
-@@ -1531,6 +2047,7 @@ export default function App() {
+@@ -1514,9 +2030,14 @@ export default function App() {
+     replaceAll: t('replaceAll'),
+   }
+ 
++  const windowTitle = (fileName ?? '제목 없음') + ' — MangoMD'
++
+   if (status === 'error') {
+     return (
+       <div className="app">
++        <header className="md-window-titlebar">
++          <span className="md-window-title">{windowTitle}</span>
++        </header>
+         <div className="center-note">{t('loadError')}</div>
+       </div>
+     )
+@@ -1525,12 +2046,14 @@ export default function App() {
+   return (
+     <div className={`app${presenting ? ' md-presenting' : ''}`}>
+       <Ribbon
++        windowTitle={windowTitle}
+         editor={editor}
+         disabled={status !== 'ready'}
+         dirty={dirty}
          onSave={() => void doSave('save')}
          onSaveAs={() => void doSave('saveAs')}
          onFind={() => openFind(false)}
@@ -2150,12 +2172,11 @@ index a202798..76ec8cf 100644
          autoSave={autoSave}
          onToggleAutoSave={setAutoSave}
          imageEnabled={Boolean(filePath)}
-@@ -1539,18 +2056,42 @@ export default function App() {
+@@ -1539,18 +2062,41 @@ export default function App() {
          editorFont={editorFont}
          onEditorFont={pickEditorFont}
          onInsertImage={insertImage}
 +        onInsertAttachment={insertAttachment}
-+        onOpenCommandPalette={() => setCmdPaletteOpen(true)}
          onImageHost={() => setImageHostOpen(true)}
 -        frontmatterOpen={fmOpen}
 -        onToggleFrontmatter={() => setFmOpen((v) => !v)}
@@ -2203,7 +2224,7 @@ index a202798..76ec8cf 100644
          onCopyBlockLink={() => editor?.commands.copyBlockLink()}
          spellcheck={spellcheck}
          onToggleSpellcheck={() => setSpellcheck((v) => !v)}
-@@ -1573,6 +2114,11 @@ export default function App() {
+@@ -1573,6 +2119,11 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -2215,7 +2236,7 @@ index a202798..76ec8cf 100644
        />
        {status === 'loading' && <div className="center-note">{t('loading')}</div>}
        <div className="app-main" style={status === 'ready' ? undefined : { display: 'none' }}>
-@@ -1611,24 +2157,42 @@ export default function App() {
+@@ -1611,24 +2162,42 @@ export default function App() {
              )}
            </div>
          )}
@@ -2272,7 +2293,7 @@ index a202798..76ec8cf 100644
            {showFind && findTarget && (
              <FindPanel
                target={findTarget}
-@@ -1658,24 +2222,125 @@ export default function App() {
+@@ -1658,24 +2227,125 @@ export default function App() {
                />
              </div>
            ) : (
@@ -2404,7 +2425,7 @@ index a202798..76ec8cf 100644
            )}
            <footer className="status-bar">
              <div className="status-left">
-@@ -1696,6 +2361,16 @@ export default function App() {
+@@ -1696,6 +2366,16 @@ export default function App() {
                    {t('statusChars', {
                      n: docStats.chars,
                    })}
@@ -2421,7 +2442,7 @@ index a202798..76ec8cf 100644
                  </span>
                )}
              </div>
-@@ -1735,6 +2410,32 @@ export default function App() {
+@@ -1735,6 +2415,32 @@ export default function App() {
              </div>
            </footer>
          </div>
@@ -2454,7 +2475,7 @@ index a202798..76ec8cf 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1754,7 +2455,7 @@ export default function App() {
+@@ -1754,7 +2460,7 @@ export default function App() {
            onClose={() => setGraphOpen(false)}
            onOpen={(path) => {
              setGraphOpen(false)
@@ -2463,7 +2484,7 @@ index a202798..76ec8cf 100644
            }}
          />
        )}
-@@ -1781,6 +2482,75 @@ export default function App() {
+@@ -1781,6 +2487,75 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -2539,7 +2560,7 @@ index a202798..76ec8cf 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2568,7 @@ export default function App() {
+@@ -1798,6 +2573,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -5864,7 +5885,7 @@ index 0000000..efaa8b9
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..7d3b246 100644
+index 6a83202..231735c 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -5918,7 +5939,14 @@ index 6a83202..7d3b246 100644
  import {
    applyBlockStyle,
    BLOCK_STYLES,
-@@ -65,10 +101,13 @@ interface Props {
+@@ -59,16 +95,19 @@ import {
+ } from './icons'
+ 
+ interface Props {
++  windowTitle: string
+   editor: Editor | null
+   disabled: boolean
+   dirty: boolean
    onSave: () => void
    onSaveAs: () => void
    onFind: () => void
@@ -5928,7 +5956,6 @@ index 6a83202..7d3b246 100644
    imageEnabled: boolean
    onInsertImage: () => void
 +  onInsertAttachment?: () => void
-+  onOpenCommandPalette?: () => void
    /** open the image host configuration (genoffice#388) */
    onImageHost: () => void
    frontmatterOpen: boolean
@@ -6459,7 +6486,7 @@ index 6a83202..7d3b246 100644
  /** Paper theme picker: a ribbon button with a small theme list. Selecting a
   *  theme persists through the caller and re-scopes the paper via
   *  data-markdown-theme (see markdown-themes.css). */
-@@ -348,6 +882,124 @@ function IconBtn({
+@@ -348,26 +882,166 @@ function IconBtn({
    )
  }
  
@@ -6582,9 +6609,10 @@ index 6a83202..7d3b246 100644
 +}
 +
  export function Ribbon({
++  windowTitle,
    editor,
    disabled,
-@@ -355,19 +1007,41 @@ export function Ribbon({
+   dirty,
    onSave,
    onSaveAs,
    onFind,
@@ -6594,7 +6622,6 @@ index 6a83202..7d3b246 100644
    imageEnabled,
    onInsertImage,
 +  onInsertAttachment,
-+  onOpenCommandPalette,
    onImageHost,
    frontmatterOpen,
    onToggleFrontmatter,
@@ -6781,7 +6808,7 @@ index 6a83202..7d3b246 100644
              <IconGraph size={ICON} />
            </IconBtn>
          ),
-@@ -644,9 +1417,75 @@ export function Ribbon({
+@@ -644,68 +1417,111 @@ export function Ribbon({
    }, [foldedCount])
  
    return (
@@ -6791,8 +6818,122 @@ index 6a83202..7d3b246 100644
 +      className={`ribbon ${collapse.rootClass}${collapse.collapsed && peeking ? ' md-ribbon-peeking' : ''}`}
 +      ref={collapse.rootRef}
 +    >
-+      {/* Word + HWP top bar: Left = File & Tabs, Center = Command Search, Right = QAT & Settings */}
++      <header className="md-window-titlebar">
++        <div className="md-window-quick-actions" role="group" aria-label="빠른 실행">
++          <button
++            type="button"
++            role="switch"
++            aria-checked={autoSave}
++            aria-label={t('autoSave')}
++            title={t('autoSaveTip')}
++            className="md-window-autosave"
++            disabled={disabled}
++            onMouseDown={(event) => event.preventDefault()}
++            onClick={() => onToggleAutoSave(!autoSave)}
++          >
++            {t('autoSave')}
++            <span className="autosave-knob" aria-hidden="true" />
++          </button>
++          <button
++            type="button"
++            className="qa-btn"
++            data-tip={t('save')}
++            aria-label={t('save')}
++            disabled={disabled || !dirty}
++            onMouseDown={(e) => e.preventDefault()}
++            onClick={onSave}
++          >
++            <IconSave size={15} />
++          </button>
++          <button
++            type="button"
++            className="qa-btn"
++            data-tip={t('undo')}
++            aria-label={t('undo')}
++            disabled={sourceHistory ? !sourceHistory.canUndo : off || !state?.canUndo}
++            onMouseDown={(e) => e.preventDefault()}
++            onClick={() =>
++              sourceHistory ? sourceHistory.undo() : editor?.chain().focus().undo().run()
++            }
++          >
++            <IconUndo size={15} />
++          </button>
++          <button
++            type="button"
++            className="qa-btn"
++            data-tip={t('redo')}
++            aria-label={t('redo')}
++            disabled={sourceHistory ? !sourceHistory.canRedo : off || !state?.canRedo}
++            onMouseDown={(e) => e.preventDefault()}
++            onClick={() =>
++              sourceHistory ? sourceHistory.redo() : editor?.chain().focus().redo().run()
++            }
++          >
++            <IconRedo size={15} />
++          </button>
++        </div>
++        <span className="md-window-title" title={windowTitle}>{windowTitle}</span>
++      </header>
        <div className="ribbon-tabs">
+-        <button
+-          type="button"
+-          className="qa-btn"
+-          data-tip={t('save')}
+-          aria-label={t('save')}
+-          disabled={disabled || !dirty}
+-          onMouseDown={(e) => e.preventDefault()}
+-          onClick={onSave}
+-        >
+-          <IconSave size={16} />
+-        </button>
+-        <button
+-          type="button"
+-          className="qa-btn qa-save-as"
+-          data-tip={t('saveAs')}
+-          aria-label={t('saveAs')}
+-          disabled={disabled}
+-          onMouseDown={(e) => e.preventDefault()}
+-          onClick={onSaveAs}
+-        >
+-          {t('saveAs')}
+-        </button>
+-        <button
+-          type="button"
+-          className="qa-btn"
+-          data-tip={t('undo')}
+-          aria-label={t('undo')}
+-          disabled={sourceHistory ? !sourceHistory.canUndo : off || !state?.canUndo}
+-          onMouseDown={(e) => e.preventDefault()}
+-          onClick={() =>
+-            sourceHistory ? sourceHistory.undo() : editor?.chain().focus().undo().run()
+-          }
+-        >
+-          <IconUndo size={16} />
+-        </button>
+-        <button
+-          type="button"
+-          className="qa-btn"
+-          data-tip={t('redo')}
+-          aria-label={t('redo')}
+-          disabled={sourceHistory ? !sourceHistory.canRedo : off || !state?.canRedo}
+-          onMouseDown={(e) => e.preventDefault()}
+-          onClick={() =>
+-            sourceHistory ? sourceHistory.redo() : editor?.chain().focus().redo().run()
+-          }
+-        >
+-          <IconRedo size={16} />
+-        </button>
+-        <button
+-          type="button"
+-          className="qa-btn"
+-          data-tip={t('findTip')}
+-          aria-label={t('findTip')}
+-          disabled={findOff}
+-          onMouseDown={(e) => e.preventDefault()}
+-          onClick={onFind}
+-        >
+-          <IconSearch size={16} />
+-        </button>
 +        <DocumentMenu menu="file" />
 +        {!sourceMode && (
 +          <div className="md-ribbon-tablist" role="tablist" aria-label="리본 탭">
@@ -6837,81 +6978,22 @@ index 6a83202..7d3b246 100644
 +          </div>
 +        )}
 +        <span className="ribbon-tabs-spacer" />
-+
-+        {onOpenCommandPalette && (
-+          <button
-+            type="button"
-+            className="md-cmd-trigger md-cmd-trigger-wide"
-+            aria-label="명령 및 기능 검색"
-+            data-tip="모든 명령 및 기능 검색 (Ctrl+K)"
-+            disabled={disabled}
-+            onMouseDown={(e) => e.preventDefault()}
-+            onClick={onOpenCommandPalette}
-+          >
-+            <IconSearch size={13} />
-+            <span>명령 및 기능 검색</span>
-+            <kbd>Ctrl+K</kbd>
-+          </button>
-+        )}
-+
-+        <span className="ribbon-tabs-spacer" />
-+
-         <button
-           type="button"
-           className="qa-btn"
-@@ -656,18 +1495,7 @@ export function Ribbon({
-           onMouseDown={(e) => e.preventDefault()}
-           onClick={onSave}
-         >
--          <IconSave size={16} />
--        </button>
--        <button
--          type="button"
--          className="qa-btn qa-save-as"
--          data-tip={t('saveAs')}
--          aria-label={t('saveAs')}
--          disabled={disabled}
--          onMouseDown={(e) => e.preventDefault()}
--          onClick={onSaveAs}
--        >
--          {t('saveAs')}
-+          <IconSave size={15} />
-         </button>
-         <button
-           type="button"
-@@ -680,7 +1508,7 @@ export function Ribbon({
-             sourceHistory ? sourceHistory.undo() : editor?.chain().focus().undo().run()
-           }
-         >
--          <IconUndo size={16} />
-+          <IconUndo size={15} />
-         </button>
-         <button
-           type="button"
-@@ -693,18 +1521,7 @@ export function Ribbon({
-             sourceHistory ? sourceHistory.redo() : editor?.chain().focus().redo().run()
-           }
-         >
--          <IconRedo size={16} />
--        </button>
--        <button
--          type="button"
--          className="qa-btn"
--          data-tip={t('findTip')}
--          aria-label={t('findTip')}
--          disabled={findOff}
--          onMouseDown={(e) => e.preventDefault()}
--          onClick={onFind}
--        >
--          <IconSearch size={16} />
-+          <IconRedo size={15} />
-         </button>
          <QuickPrintButton
            lang={lang}
-@@ -725,246 +1542,1190 @@ export function Ribbon({
-             onChange={(e) => onToggleAutoSave(e.target.checked)}
-           />
-         </label>
+           disabled={disabled}
+@@ -716,255 +1532,1190 @@ export function Ribbon({
+           onQuickPrint={onQuickPrint}
+           onNoPrinter={onQuickPrintNotice}
+         />
+-        <label className={`autosave-toggle${autoSave ? ' on' : ''}`} data-tip={t('autoSaveTip')}>
+-          <span className="autosave-knob" />
+-          <span className="autosave-text">{t('autoSave')}</span>
+-          <input
+-            type="checkbox"
+-            checked={autoSave}
+-            onChange={(e) => onToggleAutoSave(e.target.checked)}
+-          />
+-        </label>
 +        {onToggleRibbonDensity && (
 +          <button
 +            type="button"
@@ -18425,7 +18507,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..ec30898 100644
+index 3226442..ea44ced 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -18657,7 +18739,13 @@ index 3226442..ec30898 100644
  .wiki-suggest-item {
    display: flex;
    align-items: baseline;
-@@ -632,6 +854,24 @@ html.markdown-graph-open .ribbon-tabs {
+@@ -627,11 +849,28 @@ html.markdown-graph-open .ribbon-tabs {
+   -webkit-app-region: no-drag;
+ }
+ 
+-.ribbon-tabs button,
+-.ribbon-tabs .autosave-toggle {
++.ribbon-tabs button {
    -webkit-app-region: no-drag;
  }
  
@@ -18682,7 +18770,64 @@ index 3226442..ec30898 100644
  /* the toolbar row below the QAT row (old single-row ribbon) */
  .ribbon-body {
    display: flex;
-@@ -2842,6 +3082,99 @@ html.markdown-graph-open .ribbon-tabs {
+@@ -718,56 +957,6 @@ html.markdown-graph-open .ribbon-tabs {
+ 
+ /* ---- autosave toggle (pill), same as the docs one ---- */
+ 
+-.autosave-toggle {
+-  display: flex;
+-  align-items: center;
+-  gap: 5px;
+-  cursor: pointer;
+-  margin-left: 4px;
+-  margin-right: 4px;
+-  user-select: none;
+-}
+-
+-.autosave-toggle input {
+-  display: none;
+-}
+-
+-.autosave-knob {
+-  width: 26px;
+-  height: 14px;
+-  border-radius: 7px;
+-  background: var(--border-strong, var(--border));
+-  position: relative;
+-  transition: background 0.15s;
+-}
+-
+-.autosave-knob::after {
+-  content: '';
+-  position: absolute;
+-  top: 2px;
+-  left: 2px;
+-  width: 10px;
+-  height: 10px;
+-  border-radius: 50%;
+-  background: var(--surface);
+-  transition: left 0.15s;
+-}
+-
+-.autosave-toggle.on .autosave-knob {
+-  background: var(--accent);
+-}
+-
+-.autosave-toggle.on .autosave-knob::after {
+-  left: 14px;
+-}
+-
+-.autosave-text {
+-  font-size: 11px;
+-  /* same ink as the docs/slides autosave label */
+-  color: var(--text-dim);
+-  white-space: nowrap;
+-}
+-
+ /* inline toolbar button + suite-wide states (ink/hover/neutral selected
+  * plate, no brand color) — same metrics as the docs/slides .rb-icon
+  * (28px min box, 30px tall, 3px radius, 15px letterform glyphs) */
+@@ -2842,6 +3031,99 @@ html.markdown-graph-open .ribbon-tabs {
    display: flex;
    align-items: center;
    gap: 0;
@@ -18782,7 +18927,7 @@ index 3226442..ec30898 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4574,3795 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4523,3828 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -20304,37 +20449,8 @@ index 3226442..ec30898 100644
 +  min-width: 8px;
 +}
 +
-+.md-cmd-trigger {
-+  display: inline-flex;
-+  align-items: center;
-+  gap: 6px;
-+  height: 25px;
-+  padding: 0 9px;
-+  margin-right: 4px;
-+  border: 1px solid var(--border-strong, var(--border));
-+  border-radius: 6px;
-+  background: var(--canvas);
-+  color: var(--text-dim);
-+  font: inherit;
-+  font-size: 11.5px;
-+  cursor: pointer;
-+  white-space: nowrap;
-+}
 +
-+.md-cmd-trigger:hover:not(:disabled) {
-+  color: var(--text-primary);
-+  border-color: var(--accent, #2563eb);
-+}
 +
-+.md-cmd-trigger kbd {
-+  font-family: inherit;
-+  font-size: 10.5px;
-+  padding: 1px 4px;
-+  border-radius: 4px;
-+  background: var(--surface);
-+  border: 1px solid var(--border);
-+  color: var(--text-dim);
-+}
 +
 +/* SlashMenu unified group + /hint badges */
 +.slash-menu .slash-item {
@@ -20835,17 +20951,7 @@ index 3226442..ec30898 100644
 +  border-color: var(--border-strong);
 +}
 +
-+.md-cmd-trigger-wide {
-+  min-width: 196px;
-+  justify-content: space-between;
-+  padding: 0 10px;
-+  background: var(--surface);
-+}
 +
-+.md-cmd-trigger-wide span {
-+  flex: 1;
-+  text-align: left;
-+}
 +
 +/* Wider MS Word-style Live Style Gallery cards */
 +.md-style-card {
@@ -22573,11 +22679,83 @@ index 3226442..ec30898 100644
 +}
 +
 +@media (max-width: 900px) {
-+  .md-cmd-trigger-wide { min-width: 28px; justify-content: center; padding: 0 6px; }
-+  .md-cmd-trigger-wide span, .md-cmd-trigger-wide kbd { display: none; }
 +  .md-ribbon-tab { padding: 0 8px; }
 +  .ribbon-tabs-spacer { min-width: 2px; }
 +}
++
++/* The native caption buttons share this strip with the editor's quick actions. */
++.md-window-titlebar {
++  --caption-controls-width: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 144px)));
++  display: grid;
++  grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(var(--caption-controls-width), 1fr);
++  align-items: center;
++  box-sizing: border-box;
++  height: max(34px, env(titlebar-area-height, 34px));
++  flex: none;
++  background: #2b579a;
++  color: #fff;
++  user-select: none;
++  -webkit-app-region: drag;
++}
++.md-window-quick-actions {
++  display: flex;
++  align-items: center;
++  gap: 2px;
++  padding-left: 8px;
++}
++.md-window-title {
++  grid-column: 2;
++  max-width: 44vw;
++  padding: 0 8px;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++  font-size: 12px;
++  text-align: center;
++}
++.md-window-titlebar button {
++  -webkit-app-region: no-drag;
++  color: inherit;
++}
++.md-window-titlebar .qa-btn:hover:not(:disabled),
++.md-window-autosave:hover:not(:disabled) { background: rgb(255 255 255 / 16%); }
++.md-window-titlebar button:disabled { color: rgb(255 255 255 / 48%); }
++.md-window-titlebar button:focus-visible { outline: 2px solid white; outline-offset: -2px; }
++.md-window-autosave {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  height: 28px;
++  padding: 0 6px;
++  border: 0;
++  border-radius: 4px;
++  background: transparent;
++  font: inherit;
++  font-size: 12px;
++  cursor: pointer;
++}
++.md-window-autosave .autosave-knob {
++  position: relative;
++  width: 25px;
++  height: 14px;
++  box-sizing: border-box;
++  border: 1px solid currentColor;
++  border-radius: 7px;
++}
++.md-window-autosave .autosave-knob::after {
++  content: '';
++  position: absolute;
++  inset: 2px auto auto 2px;
++  width: 8px;
++  height: 8px;
++  border-radius: 50%;
++  background: currentColor;
++}
++.md-window-autosave[aria-checked=true] .autosave-knob { background: white; border-color: white; }
++.md-window-autosave[aria-checked=true] .autosave-knob::after { left: 13px; background: #2b579a; }
++html.genoffice-popover-open .md-window-titlebar,
++html.markdown-graph-open .md-window-titlebar,
++body:has([role="dialog"]) .md-window-titlebar { -webkit-app-region: no-drag; }
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..833f2e9 100644
 --- a/apps/markdown/src/shared/ipc.ts
@@ -24318,10 +24496,10 @@ index 0000000..20c23a9
 +}
 diff --git a/apps/shell/src/main/mango.ts b/apps/shell/src/main/mango.ts
 new file mode 100644
-index 0000000..a53f146
+index 0000000..e1e00ef
 --- /dev/null
 +++ b/apps/shell/src/main/mango.ts
-@@ -0,0 +1,464 @@
+@@ -0,0 +1,466 @@
 +import { setAppChoiceSource, APP_CHOICE_CHANNELS } from '@genoffice/electron-utils/app-choice'
 +import { setAiRunGuard } from '@genoffice/electron-utils/ai-run-guard'
 +import {
@@ -24440,6 +24618,8 @@ index 0000000..a53f146
 +    title: (path ? basename(path) : '제목 없음') + ' — MangoMD',
 +    width: 1240,
 +    height: 860,
++    titleBarStyle: 'hidden',
++    titleBarOverlay: { color: '#2b579a', symbolColor: '#ffffff', height: 34 },
 +    minWidth: 690,
 +    minHeight: 490,
 +    show: false,
