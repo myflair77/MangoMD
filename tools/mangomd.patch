@@ -606,7 +606,7 @@ index 0000000..76f98d9
 +  })
 +}
 diff --git a/apps/markdown/src/main/markdown-main.ts b/apps/markdown/src/main/markdown-main.ts
-index 8b07137..3e61ffe 100644
+index 8b07137..2e17d1c 100644
 --- a/apps/markdown/src/main/markdown-main.ts
 +++ b/apps/markdown/src/main/markdown-main.ts
 @@ -1,5 +1,8 @@
@@ -661,7 +661,7 @@ index 8b07137..3e61ffe 100644
  import { createWikiNote } from './wiki-create'
  import { wikiHeads } from './wiki-heads'
 -import { nodeVaultFs, warmWikiIndex, wikiBacklinks, wikiGraph, wikiTags } from './wiki-index'
-+import { nodeVaultFs, warmWikiIndex, wikiBacklinks, localWikiGraph, wikiTags } from './wiki-index'
++import { nodeVaultFs, warmWikiIndex, wikiBacklinks, nearbyWikiGraph, localWikiGraph, wikiTags } from './wiki-index'
  import { rememberWikiFragment, takeWikiFragment } from './wiki-fragment'
  import { isImageHostUsable, normalizeImageHostConfig, uploadImageToHost } from './image-host'
  import {
@@ -1079,7 +1079,7 @@ index 8b07137..3e61ffe 100644
      },
    )
  
-@@ -1299,25 +1576,32 @@ function registerMarkdownIpc(): void {
+@@ -1299,25 +1576,33 @@ function registerMarkdownIpc(): void {
        // saved path wins (Save As moved it), the opened path is the fallback
        const fromPath = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id) ?? ''
        const made = await createWikiNote(target, {
@@ -1107,8 +1107,9 @@ index 8b07137..3e61ffe 100644
 -  ipcMain.handle(MARKDOWN_CHANNELS.wikiGraph, (): Promise<WikiGraph> =>
 -    wikiGraph(configuredDefaultSaveDir(app), nodeVaultFs()),
 -  )
-+  ipcMain.handle(MARKDOWN_CHANNELS.wikiGraph, (e): Promise<WikiGraph> => {
++  ipcMain.handle(MARKDOWN_CHANNELS.wikiGraph, (e, nearby?: boolean): Promise<WikiGraph> => {
 +    const docPath = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id)
++    if (docPath && nearby === true) return nearbyWikiGraph(vaultRootForDoc(docPath), docPath, nodeVaultFs())
 +    return docPath ? localWikiGraph(vaultRootForDoc(docPath), docPath, nodeVaultFs()) : Promise.resolve({ nodes: [], edges: [], truncated: false, totalNotes: 0 })
 +  })
  
@@ -1123,7 +1124,7 @@ index 8b07137..3e61ffe 100644
    )
  
    ipcMain.handle(
-@@ -1378,7 +1662,10 @@ function registerMarkdownIpc(): void {
+@@ -1378,7 +1663,10 @@ function registerMarkdownIpc(): void {
            // the export menu writes). The document keeps its path, unsaved edits
            // and assets; nothing below is a save.
            try {
@@ -1135,7 +1136,7 @@ index 8b07137..3e61ffe 100644
              await writeFile(target, pdf)
              openExportedPdf(target)
              return done({ ok: true, path: target, exported: 'pdf' })
-@@ -1454,6 +1741,7 @@ function registerMarkdownIpc(): void {
+@@ -1454,6 +1742,7 @@ function registerMarkdownIpc(): void {
            }
          }
          if (isNewPath) fileSavedHook?.(e.sender, target)
@@ -1143,7 +1144,7 @@ index 8b07137..3e61ffe 100644
          return done({
            ok: true,
            path: target,
-@@ -1479,9 +1767,153 @@ function registerMarkdownIpc(): void {
+@@ -1479,9 +1768,153 @@ function registerMarkdownIpc(): void {
      })
      const source = picked.filePaths[0]
      if (picked.canceled || !source) return null
@@ -1298,7 +1299,7 @@ index 8b07137..3e61ffe 100644
    ipcMain.handle(
      MARKDOWN_CHANNELS.saveImage,
      async (e, data: { base64?: unknown; ext?: unknown }): Promise<string | null> => {
-@@ -1490,38 +1922,9 @@ function registerMarkdownIpc(): void {
+@@ -1490,38 +1923,9 @@ function registerMarkdownIpc(): void {
        if (!docPath || typeof data?.base64 !== 'string' || !data.base64) return null
        if (!EXPORT_IMAGE_EXTS.includes(ext)) return null
        if (data.base64.length > Math.ceil(MAX_PASTED_IMAGE_BYTES / 3) * 4) return null
@@ -1340,7 +1341,7 @@ index 8b07137..3e61ffe 100644
      },
    )
  
-@@ -1819,8 +2222,9 @@ function registerMarkdownIpc(): void {
+@@ -1819,8 +2223,9 @@ function registerMarkdownIpc(): void {
        const win =
          BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow() ?? undefined
        // Headless export has no dialog to authorize a path; the CLI already chose one.
@@ -1351,7 +1352,7 @@ index 8b07137..3e61ffe 100644
            ? { canceled: false, filePath: request.outPath }
            : await showSaveDialogWithMemory(
                dialog,
-@@ -1833,9 +2237,12 @@ function registerMarkdownIpc(): void {
+@@ -1833,9 +2238,12 @@ function registerMarkdownIpc(): void {
              )
        if (picked.canceled || !picked.filePath) return { ok: true, canceled: true }
        try {
@@ -1366,7 +1367,7 @@ index 8b07137..3e61ffe 100644
          return { ok: true, path: picked.filePath }
        } catch (err) {
          return { ok: false, error: err instanceof Error ? err.message : String(err) }
-@@ -1983,7 +2390,10 @@ function registerMarkdownIpc(): void {
+@@ -1983,7 +2391,10 @@ function registerMarkdownIpc(): void {
              String(request.suggestedName || tm('untitledFile')),
            )
          }
@@ -1378,7 +1379,7 @@ index 8b07137..3e61ffe 100644
          if (e.sender.isDestroyed()) throw new Error('Document closed during export')
          return { ok: true, id, pdfBase64: pdf.toString('base64') }
        } catch (err) {
-@@ -2052,7 +2462,7 @@ function registerMarkdownIpc(): void {
+@@ -2052,7 +2463,7 @@ function registerMarkdownIpc(): void {
    ipcMain.handle(MARKDOWN_CHANNELS.getLanguage, () => getUiLang())
  }
  
@@ -1455,18 +1456,85 @@ index ff7e567..544915b 100644
      })
    } finally {
 diff --git a/apps/markdown/src/main/wiki-index.ts b/apps/markdown/src/main/wiki-index.ts
-index 93b86ad..c3d7983 100644
+index 93b86ad..9b3e3aa 100644
 --- a/apps/markdown/src/main/wiki-index.ts
 +++ b/apps/markdown/src/main/wiki-index.ts
-@@ -13,6 +13,7 @@ import { readFile, stat } from 'node:fs/promises'
- import { basename, extname, join, relative } from 'node:path'
+@@ -10,9 +10,10 @@
+  * every target to a file) runs just for those.
+  */
+ import { readFile, stat } from 'node:fs/promises'
+-import { basename, extname, join, relative } from 'node:path'
++import { basename, dirname, extname, join, relative } from 'node:path'
  
  import { MAX_DEPTH, SKIP_DIRS, nodeFs, resolveWikiLinks } from './wiki-resolve'
 +import type { WikiGraph as LocalGraph } from '../shared/ipc'
  import type { WikiFs } from './wiki-resolve'
  
  /** note files the index walks; media joins the graph only as a link target */
-@@ -304,9 +305,10 @@ export async function wikiBacklinks(
+@@ -253,34 +254,43 @@ function chained<T>(root: string, work: () => Promise<T>): Promise<T> {
+ }
+ 
+ /** Resolve every link in the vault to the note it lands on, memoised per file mtime. */
++type EdgeMap = Map<string, { target: string; path: string }[]>
++const pendingEdges = new Map<string, Promise<EdgeMap>>()
+ function refreshEdges(
+   root: string,
+   fs: VaultFs,
+ ): Promise<Map<string, { target: string; path: string }[]>> {
+-  return chained(root, async () => {
++  const pending = pendingEdges.get(root)
++  if (pending) return pending
++  const build = chained(root, async () => {
+     const state = await refreshFiles(root, fs)
+-    const out = new Map<string, { target: string; path: string }[]>()
+-    for (const [path, entry] of state.files) {
+-      const done = state.edges.get(path)
+-      if (done && done.mtimeMs === entry.mtimeMs) {
+-        out.set(path, done.to)
+-        continue
+-      }
+-      const answers =
+-        entry.targets.length > 0
+-          ? await resolveWikiLinks(entry.targets, { fromPath: path, root }, fs)
+-          : new Map()
+-      const to: { target: string; path: string }[] = []
+-      for (const [target, answer] of answers) {
+-        if (answer.found && answer.path && answer.path !== path) {
+-          to.push({ target, path: answer.path })
++    const groups = new Map<string, VaultFileEntry[]>()
++    for (const entry of state.files.values()) {
++      if (state.edges.get(entry.path)?.mtimeMs === entry.mtimeMs) continue
++      const dir = dirname(entry.path)
++      if (!groups.has(dir)) groups.set(dir, [])
++      groups.get(dir)!.push(entry)
++    }
++    // Notes in the same directory use exactly the same lookup order. Resolve
++    // their distinct targets together so an absent file costs one vault walk.
++    for (const entries of groups.values()) {
++      const targets = [...new Set(entries.flatMap(entry => entry.targets))].filter(ref => !ref.startsWith('#'))
++      const answers = await resolveWikiLinks(targets, {fromPath: entries[0]!.path, root}, fs)
++      for (const entry of entries) {
++        const to: {target: string; path: string}[] = []
++        for (const target of entry.targets) {
++          const hit = answers.get(target)
++          if (hit?.found && hit.path && hit.path !== entry.path) to.push({target, path:hit.path})
+         }
++        state.edges.set(entry.path, {mtimeMs: entry.mtimeMs, to})
+       }
+-      state.edges.set(path, { mtimeMs: entry.mtimeMs, to })
+-      out.set(path, to)
+     }
++    const out: EdgeMap = new Map()
++    for (const path of state.files.keys()) out.set(path, state.edges.get(path)?.to ?? [])
+     return out
+-  })
++  }).finally(() => pendingEdges.delete(root))
++  pendingEdges.set(root, build)
++  return build
+ }
+ 
+ export interface WikiBacklink {
+@@ -304,9 +314,10 @@ export async function wikiBacklinks(
    const edges = await refreshEdges(root, fs)
    const out: WikiBacklink[] = []
    const seen = new Set<string>()
@@ -1478,14 +1546,51 @@ index 93b86ad..c3d7983 100644
        const key = `${source}\u0000${edge.target}`
        if (seen.has(key)) continue
        seen.add(key)
-@@ -402,6 +404,64 @@ export async function wikiGraph(root: string, fs: VaultFs): Promise<WikiGraph> {
+@@ -402,6 +413,101 @@ export async function wikiGraph(root: string, fs: VaultFs): Promise<WikiGraph> {
    return { nodes, edges: out, truncated: totalNotes > nodes.length, totalNotes }
  }
  
 +/** Include the active note's neighbourhood even when it falls past the vault overview cap. */
++// Seed nearby outgoing links while the complete incoming-link index is building.
++export async function nearbyWikiGraph(root: string, current: string, fs: VaultFs): Promise<LocalGraph> {
++  const indexed = indexes.get(root)
++  if (indexed?.edges.has(current)) {
++    const resolved: EdgeMap = new Map()
++    for (const [path, value] of indexed.edges) resolved.set(path, value.to)
++    return graphAround(root, current, indexed, resolved)
++  }
++  const nodes = new Map<string, LocalGraph['nodes'][number]>()
++  const edges: LocalGraph['edges'] = []
++  const add = (path: string) => nodes.set(path, {path, name: basename(path, extname(path)), relPath: path})
++  add(current)
++  let layer = [current]
++  for (let level = 0; level < 5 && layer.length && nodes.size <= 160; level++) {
++    const next: string[] = []
++    for (let i = 0; i < layer.length && nodes.size <= 160; i += 8) {
++      await Promise.all(layer.slice(i, i + 8).map(async from => {
++        const refs = extractWikiTargets(await fs.read(from).catch(() => ''))
++        const hits = await resolveWikiLinks(refs, {fromPath: from, root: ''}, fs)
++        for (const [name, hit] of hits) {
++          if (!hit.found || !hit.path || hit.path === from) continue
++          if (!nodes.has(hit.path)) {
++            add(hit.path)
++            if (NOTE_EXTS.has(extname(hit.path).toLowerCase())) next.push(hit.path)
++          }
++          edges.push({from, to: hit.path, target: name.split('#')[0]!})
++        }
++      }))
++    }
++    layer = next
++  }
++  return {nodes: [...nodes.values()], edges, truncated: false, totalNotes: nodes.size}
++}
++
 +export async function localWikiGraph(root: string, current: string, fs: VaultFs): Promise<LocalGraph> {
 +  const resolved = await refreshEdges(root, fs)
-+  const state = indexFor(root)
++  return graphAround(root, current, indexFor(root), resolved)
++}
++
++function graphAround(root: string, current: string, state: IndexState, resolved: EdgeMap): LocalGraph {
 +  const graph: LocalGraph = { nodes: [], edges: [], truncated: false, totalNotes: state.files.size }
 +  const byPath = new Map<string, LocalGraph['nodes'][number]>()
 +  const adjacency = new Map<string, Set<string>>()
@@ -1523,7 +1628,7 @@ index 93b86ad..c3d7983 100644
 +  const focus = [...byPath.keys()].find(path => path.toLowerCase() === current.toLowerCase()) ?? current
 +  const seen = new Set([focus])
 +  let layer = [focus]
-+  for (let depth = 0; depth < 4; depth++) {
++  for (let depth = 0; depth < 5; depth++) {
 +    const next: string[] = []
 +    for (const path of layer) {
 +      if (byPath.get(path)?.kind) continue
@@ -1569,8 +1674,30 @@ index d24fae2..8d16daf 100644
  ])
  
  export async function listWikiNotes(
+diff --git a/apps/markdown/src/main/wiki-resolve.ts b/apps/markdown/src/main/wiki-resolve.ts
+index 20ae7ca..2b1f54c 100644
+--- a/apps/markdown/src/main/wiki-resolve.ts
++++ b/apps/markdown/src/main/wiki-resolve.ts
+@@ -187,13 +187,11 @@ export async function resolveWikiLinks(
+   //    else; a path with a directory is also tried from the root, the way
+   //    Obsidian reads `[[folder/Note]]`
+   const remaining: typeof pending = []
+-  const bases = [options.fromPath ? dirname(options.fromPath) : '', options.root].filter(Boolean)
++  const local = options.fromPath ? dirname(options.fromPath) : ''
+   for (const item of pending) {
+-    let hit: string | null = null
+-    for (const base of bases) {
+-      if (base === options.root && !hasDir(item.name)) continue
+-      hit = await firstExisting(fs, base, item.name)
+-      if (hit) break
++    let hit = local ? await firstExisting(fs, local, item.name) : null
++    if (!hit && options.root && options.root !== local && hasDir(item.name)) {
++      hit = await firstExisting(fs, options.root, item.name)
+     }
+     if (hit) out.set(item.raw, { path: hit, fragment: item.fragment, found: true })
+     else remaining.push(item)
 diff --git a/apps/markdown/src/preload/index.ts b/apps/markdown/src/preload/index.ts
-index 9e79b3e..cc6e066 100644
+index 9e79b3e..7b8ebc4 100644
 --- a/apps/markdown/src/preload/index.ts
 +++ b/apps/markdown/src/preload/index.ts
 @@ -1,28 +1,13 @@
@@ -1692,7 +1819,7 @@ index 9e79b3e..cc6e066 100644
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.noteAppendReady, listener)
    },
    openSourcePath: (path: string) => ipcRenderer.invoke('home:open-path', path),
-+  openInNewWindow: (path: string) => ipcRenderer.invoke('home:open-path-new-window', path),
++  openInNewWindow: (path, token, move) => ipcRenderer.invoke('home:open-path-new-window', path, token, move),
 +  offerTab: (token, tab) => ipcRenderer.send(MARKDOWN_CHANNELS.tabOffer, token, tab),
 +  claimTab: (token) => ipcRenderer.invoke(MARKDOWN_CHANNELS.tabClaim, token),
 +  finishTab: (token, accepted) => ipcRenderer.invoke(MARKDOWN_CHANNELS.tabFinish, token, accepted),
@@ -1713,7 +1840,18 @@ index 9e79b3e..cc6e066 100644
    resolveWikiLinks: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.resolveWikiLinks, request),
    rememberWikiFragment: (path, fragment) =>
      ipcRenderer.invoke(MARKDOWN_CHANNELS.rememberWikiFragment, path, fragment),
-@@ -165,6 +96,11 @@ const api: MarkdownApi = {
+@@ -124,7 +55,9 @@ const api: MarkdownApi = {
+   wikiHeads: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.wikiHeads, request),
+   wikiBacklinks: (path: string) => ipcRenderer.invoke(MARKDOWN_CHANNELS.wikiBacklinks, path),
+   wikiTags: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.wikiTags),
+-  wikiGraph: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.wikiGraph),
++  wikiGraph: (nearby) => ipcRenderer.invoke(MARKDOWN_CHANNELS.wikiGraph, nearby),
++  openGraphWindow: (refs, tags) => ipcRenderer.invoke('mango:open-graph', refs, tags),
++  graphWindowSource: () => ipcRenderer.invoke('mango:graph-source'),
+   consumeHeadlessExport: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.consumeHeadlessExport),
+   headlessExportDone: (result: { ok: boolean; error?: string }) =>
+     ipcRenderer.send(MARKDOWN_CHANNELS.headlessExportDone, result),
+@@ -165,6 +98,11 @@ const api: MarkdownApi = {
    saveImage: (data) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImage, data),
    readImage: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.readImage, src),
    saveImageAs: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImageAs, src),
@@ -1725,7 +1863,7 @@ index 9e79b3e..cc6e066 100644
    getMarkdownTheme: async () => {
      const result: unknown = await ipcRenderer.invoke(MARKDOWN_CHANNELS.getMarkdownTheme)
      return normalizeMarkdownTheme(result)
-@@ -211,6 +147,7 @@ const api: MarkdownApi = {
+@@ -211,6 +149,7 @@ const api: MarkdownApi = {
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.languageChanged, listener)
    },
    getTheme: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.getTheme),
@@ -1733,7 +1871,7 @@ index 9e79b3e..cc6e066 100644
    onThemeChanged: (handler) => {
      const listener = (_e: Electron.IpcRendererEvent, theme: UiTheme) => handler(theme)
      ipcRenderer.on(MARKDOWN_CHANNELS.themeChanged, listener)
-@@ -231,73 +168,25 @@ const api: MarkdownApi = {
+@@ -231,73 +170,25 @@ const api: MarkdownApi = {
      ipcRenderer.on(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
    },
@@ -1819,7 +1957,7 @@ index 9e79b3e..cc6e066 100644
 +    .catch(() => window.alert('연결 프로그램에서 파일을 열 수 없습니다.'))
 +})
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..01cb36c 100644
+index a202798..ab9c3ac 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -55,7 +55,7 @@ import { readSourceText, writeSourceText, type SourceTextFormat } from '../share
@@ -1831,7 +1969,7 @@ index a202798..01cb36c 100644
  import { collectOutline, type OutlineItem } from './editor/outline'
  import { buildSlashItems } from './editor/slashCommand'
  import type { SlashController, SlashMenuState } from './editor/slashCommand'
-@@ -68,18 +68,23 @@ import type { MarkdownTheme } from '../shared/markdown-theme'
+@@ -68,18 +68,24 @@ import type { MarkdownTheme } from '../shared/markdown-theme'
  import { applyEditorFont, rememberEditorFont, storedEditorFont } from './editor-font'
  import { ImageHostDialog } from './components/ImageHostDialog'
  import { RedactMenu } from './components/RedactMenu'
@@ -1844,6 +1982,7 @@ index a202798..01cb36c 100644
 -import { GraphView } from './components/GraphView'
 +import { FrontmatterPanel } from './components/FrontmatterPanel'
 +import { DocTagsBar } from './components/DocTagsBar'
++import { DocumentSplit, type DocumentSplitHandle } from './components/DocumentSplit'
 +import { DocTabBar, type DocTabItem } from './components/DocTabBar'
 +import { RightInspectorPane, type RightInspectorTab } from './components/RightInspectorPane'
 +import { findInDoc, selectAndCenterMatch } from './components/SearchPane'
@@ -1860,7 +1999,7 @@ index a202798..01cb36c 100644
  import { AiAskPopover } from './components/AiAskPopover'
  import { useAiVisible } from './ai-visibility'
  import { AiPanel, type AiPreset, type MarkdownAiDeps } from './ai/AiPanel'
-@@ -95,7 +100,29 @@ import type { DiagramLanguage } from './editor/diagrams'
+@@ -95,7 +101,29 @@ import type { DiagramLanguage } from './editor/diagrams'
  import type { ExportFormat, SaveMode } from '../shared/ipc'
  import { uiOp } from './editor/ops'
  import { hasRedactionIn } from './editor/Redaction'
@@ -1890,18 +2029,41 @@ index a202798..01cb36c 100644
  
  type LoadStatus = 'loading' | 'ready' | 'error'
  type SaveState = 'idle' | 'saving' | 'saved' | 'failed'
-@@ -195,6 +222,10 @@ export default function App() {
+@@ -175,6 +203,21 @@ export function exportBaseName(path: string | null, editor: Editor): string {
+   )
+ }
+ 
++function PanelToggle({ side, open, onToggle }: { side: 'left' | 'right'; open: boolean; onToggle: () => void }) {
++  const label = (side === 'left' ? '좌측' : '우측') + ' 사이드패널 ' + (open ? '접기' : '열기')
++  const pointsLeft = side === 'left' ? open : !open
++  return (
++    <button type="button" className={'md-edge-toggle md-edge-toggle-' + side}
++      aria-label={label} title={label} aria-expanded={open}
++      aria-controls={open ? 'md-panel-' + side : undefined} onClick={onToggle}>
++      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor"
++        strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
++        <path d={pointsLeft ? 'm10 3-5 5 5 5' : 'm6 3 5 5-5 5'} />
++      </svg>
++    </button>
++  )
++}
++
+ export default function App() {
+   const { lang, t } = useI18n()
+   // Fallback focus ping: the shell is told whenever this window gains focus
+@@ -195,6 +238,11 @@ export default function App() {
    const [sourceRev, setSourceRev] = useState(0)
  
    const [dirty, setDirty] = useState(false)
 +  const [openTabs, setOpenTabs] = useState<DocTabItem[]>([])
++  const splitDocuments = useRef<DocumentSplitHandle>(null)
 +  const openTabsRef = useRef(openTabs)
 +  openTabsRef.current = openTabs
 +  const openNoteInTabRef = useRef<(path: string) => void>(() => {})
    const [saveState, setSaveState] = useState<SaveState>('idle')
    const exportingImagesRef = useRef(false)
    /** Save As hands Word/ODT/page-image targets to the export code defined below it */
-@@ -207,8 +238,44 @@ export default function App() {
+@@ -207,8 +255,44 @@ export default function App() {
    } | null>(null)
    const [slashState, setSlashState] = useState<SlashMenuState | null>(null)
    const [wikiSuggestState, setWikiSuggestState] = useState<WikiSuggestState | null>(null)
@@ -1947,7 +2109,7 @@ index a202798..01cb36c 100644
    // Persisted so a closed AI panel stays closed on next launch (docs/slides parity)
    const [aiOpen, setAiOpen] = useState(() => aiPanelInitiallyOpen('mdapp.showAi'))
    // In a split, a secondary pane's panel is forced to the rail; the focus pane keeps its own state
-@@ -227,17 +294,115 @@ export default function App() {
+@@ -227,17 +311,115 @@ export default function App() {
    const [autoSave, setAutoSave] = useAutoSavePref('mdapp.autoSave', window.markdownApi)
    const [showFind, setShowFind] = useState(false)
    const [findFocus, setFindFocus] = useState<FindFocusRequest>({ field: 'find', nonce: 0 })
@@ -1979,21 +2141,21 @@ index a202798..01cb36c 100644
 +      else selectLeftTab(tab)
 +    },
 +    [leftPanelOpen, leftPanelTab, closeLeftPanel, selectLeftTab],
-   )
--  const [outlineWidth, setOutlineWidth] = useState(
--    () => Number(localStorage.getItem('mdapp.outlineWidth')) || undefined,
++  )
 +  const toggleExplorer = useCallback(() => toggleLeftTab('explorer'), [toggleLeftTab])
 +  const [quickOpenOpen, setQuickOpenOpen] = useState(false)
 +  const [historyOpen, setHistoryOpen] = useState(false)
 +  const [focusMode, setFocusMode] = useState(
 +    () => localStorage.getItem('mdapp.focusMode') === '1',
    )
+-  const [outlineWidth, setOutlineWidth] = useState(
+-    () => Number(localStorage.getItem('mdapp.outlineWidth')) || undefined,
++  const [typewriterMode, setTypewriterMode] = useState(
++    () => localStorage.getItem('mdapp.typewriterMode') === '1',
+   )
 -  const [backlinksOpen, setBacklinksOpen] = useState(false)
 -  const [tagsOpen, setTagsOpen] = useState(false)
 -  const [graphOpen, setGraphOpen] = useState(false)
-+  const [typewriterMode, setTypewriterMode] = useState(
-+    () => localStorage.getItem('mdapp.typewriterMode') === '1',
-+  )
 +  const [formatSnap, setFormatSnap] = useState<FormatSnapshot | null>(null)
 +  const toggleFocusMode = useCallback(() => {
 +    setFocusMode((prev) => {
@@ -2070,7 +2232,7 @@ index a202798..01cb36c 100644
    const sourceViewOpenRef = useRef(false)
    const pendingSourceRef = useRef<string | null>(null)
    const sourceApplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-@@ -332,6 +497,20 @@ export default function App() {
+@@ -332,6 +514,20 @@ export default function App() {
      })()
    }, [])
  
@@ -2091,7 +2253,7 @@ index a202798..01cb36c 100644
    /**
     * Land on the heading a wiki link pointed at. The fragment waited in main
     * for this path — the shell activates an open tab without waking anything —
-@@ -372,7 +551,7 @@ export default function App() {
+@@ -372,7 +568,7 @@ export default function App() {
            return
          }
          void window.markdownApi.rememberWikiFragment(result.path, result.fragment)
@@ -2100,7 +2262,7 @@ index a202798..01cb36c 100644
          // a link into the note already on screen opens no tab; jump here
          if (filePathRef.current === result.path) jumpToWikiFragment(result.path)
        })
-@@ -396,13 +575,35 @@ export default function App() {
+@@ -396,13 +592,35 @@ export default function App() {
      return buildExtensions({
        slashController: controller,
        slashItems: () =>
@@ -2138,7 +2300,7 @@ index a202798..01cb36c 100644
            // a link into the note already on screen opens no tab; jump here
            if (filePathRef.current === path) jumpToWikiFragment(path)
          },
-@@ -423,8 +624,28 @@ export default function App() {
+@@ -423,8 +641,28 @@ export default function App() {
          onCopied: (link) => showToast(translate('blockLinkCopied', { link })),
          onNothing: () => showToast(translate('blockLinkNone'), 'error'),
        },
@@ -2168,7 +2330,7 @@ index a202798..01cb36c 100644
  
    // status-bar text statistics: Word's CJK counting rule (asian chars count
    // one by one, non-asian words by whitespace) shared with the docs status bar
-@@ -457,20 +678,55 @@ export default function App() {
+@@ -457,20 +695,55 @@ export default function App() {
      })
    }, [editor, spellcheck])
  
@@ -2232,7 +2394,7 @@ index a202798..01cb36c 100644
    /**
     * Read `path` and put it on the surface its extension calls for. Shared by
     * the initial load and by a rename that crossed surfaces, so a file cannot
-@@ -495,7 +751,6 @@ export default function App() {
+@@ -495,7 +768,6 @@ export default function App() {
          setDocStats(statsOf(text))
          setFilePath(path)
          setFmText('')
@@ -2240,7 +2402,7 @@ index a202798..01cb36c 100644
          setOutlineItems([])
          return
        }
-@@ -523,7 +778,6 @@ export default function App() {
+@@ -523,7 +795,6 @@ export default function App() {
        setFilePath(path)
        const inner = frontmatterInner(envelope.frontmatter)
        setFmText(inner)
@@ -2248,7 +2410,34 @@ index a202798..01cb36c 100644
      },
      [editor, roundTripEnabled],
    )
-@@ -664,15 +918,11 @@ export default function App() {
+@@ -539,8 +810,12 @@ export default function App() {
+         // any content loads; the original path stays the save target
+         const recovered = (await window.markdownApi.recoveryOpen?.()) ?? null
+         if (cancelled) return
++        const query = new URLSearchParams(location.search)
++        const ticket = query.get('tab')
++        const transfer = path && ticket ? await window.markdownApi.claimTab(ticket) : null
++        if (cancelled) return
+         if (path) {
+-          const raw = recovered ? recovered.text : await window.markdownApi.readFile(path)
++          const raw = transfer?.draftText ?? (recovered ? recovered.text : await window.markdownApi.readFile(path))
+           if (cancelled) return
+           loadFromPath(path, raw)
+           jumpToWikiFragment(path)
+@@ -564,7 +839,11 @@ export default function App() {
+         statusRef.current = 'ready'
+         setStatus('ready')
+         // a restored copy is unsaved work: the file on disk is untouched
+-        if (seed !== null || recovered) markDirty()
++        if (seed !== null || recovered || transfer?.dirty) markDirty()
++        if (ticket && transfer) {
++          await window.markdownApi.finishTab(ticket, query.get('move') === '1')
++          history.replaceState(null, '', location.pathname)
++        }
+       } catch (err) {
+         console.error('[markdown] load failed:', err)
+         if (!cancelled) {
+@@ -664,15 +943,11 @@ export default function App() {
      pendingSourceRef.current = null
      const current = editorRef.current
      if (!current || statusRef.current !== 'ready') return
@@ -2264,7 +2453,7 @@ index a202798..01cb36c 100644
    }, [])
  
    const closeSource = useCallback(() => {
-@@ -745,15 +995,18 @@ export default function App() {
+@@ -745,15 +1020,18 @@ export default function App() {
    // re-parse is debounced; the pane itself updates immediately.
    const onSourceChange = useCallback(
      (text: string) => {
@@ -2283,7 +2472,7 @@ index a202798..01cb36c 100644
  
    const onSourceFocusChange = useCallback(() => {
      flushSource()
-@@ -827,9 +1080,14 @@ export default function App() {
+@@ -827,9 +1105,14 @@ export default function App() {
          const imageSources = imageSourcesFromEditor(current)
          // Save As can write the rendered document as a PDF instead; the HTML
          // comes from what is on screen (pending edits included)
@@ -2299,7 +2488,7 @@ index a202798..01cb36c 100644
              : undefined
          const result = await window.markdownApi.save({
            text,
-@@ -837,7 +1095,7 @@ export default function App() {
+@@ -837,7 +1120,7 @@ export default function App() {
            mode,
            suggestedName,
            auto,
@@ -2308,7 +2497,7 @@ index a202798..01cb36c 100644
          })
          if (result.ok && 'path' in result) {
            // A PDF target is an export of this document: its path, unsaved edits
-@@ -851,6 +1109,10 @@ export default function App() {
+@@ -851,6 +1134,10 @@ export default function App() {
            // keeps its path and unsaved edits like the PDF answer above
            if (result.exportAs) {
              setSaveState('idle')
@@ -2319,7 +2508,7 @@ index a202798..01cb36c 100644
              void runExportRef.current(result.exportAs, undefined, result.path)
              return true
            }
-@@ -950,11 +1212,13 @@ export default function App() {
+@@ -950,11 +1237,13 @@ export default function App() {
                ),
              ].map((image) => image.decode().catch(() => {})),
            )
@@ -2334,7 +2523,7 @@ index a202798..01cb36c 100644
            )
            if (!result.ok) throw new Error(result.error)
            if ('canceled' in result) {
-@@ -978,10 +1242,12 @@ export default function App() {
+@@ -978,10 +1267,12 @@ export default function App() {
        }
        try {
          if (format === 'pdf') {
@@ -2348,7 +2537,7 @@ index a202798..01cb36c 100644
              ...(outPath ? { outPath } : {}),
            })
            if (!result.ok) console.error('[markdown] pdf export failed:', result.error)
-@@ -1099,9 +1365,10 @@ export default function App() {
+@@ -1099,9 +1390,10 @@ export default function App() {
      } else {
        selectionRoot = selectionPrintRoot(current.view)
      }
@@ -2361,7 +2550,7 @@ index a202798..01cb36c 100644
        title,
      }
    }, [sourceMode])
-@@ -1126,7 +1393,7 @@ export default function App() {
+@@ -1126,7 +1418,7 @@ export default function App() {
          editor: {
            html: snap.html,
            pages: null,
@@ -2370,7 +2559,7 @@ index a202798..01cb36c 100644
            name: snap.title,
          },
          job: { deviceName: '', copies: 1, collate: true, duplex: 'simplex' },
-@@ -1148,7 +1415,7 @@ export default function App() {
+@@ -1148,7 +1440,7 @@ export default function App() {
      try {
        const res = await window.markdownApi.renderPrintPreview({
          html: snap.html,
@@ -2379,7 +2568,7 @@ index a202798..01cb36c 100644
        })
        if (!res.ok) return null
        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-@@ -1170,11 +1437,120 @@ export default function App() {
+@@ -1170,11 +1462,120 @@ export default function App() {
      }
    }, [runExport, printDoc])
  
@@ -2505,7 +2694,7 @@ index a202798..01cb36c 100644
  
    useEffect(() => {
      const offSave = window.markdownApi.onSaveRequest((mode) => {
-@@ -1276,7 +1652,7 @@ export default function App() {
+@@ -1276,7 +1677,7 @@ export default function App() {
        } else if (key === 'o' && event.shiftKey) {
          // VS Code's document-symbol shortcut: the heading outline
          event.preventDefault()
@@ -2514,7 +2703,7 @@ index a202798..01cb36c 100644
        } else if (key === '=' || key === '+') {
          event.preventDefault()
          zoomIn()
-@@ -1428,7 +1804,6 @@ export default function App() {
+@@ -1428,7 +1829,6 @@ export default function App() {
      getFrontmatter: () => frontmatterInner(envelopeRef.current.frontmatter),
      setFrontmatter: (inner) => {
        onFrontmatterChange(inner)
@@ -2522,7 +2711,7 @@ index a202798..01cb36c 100644
      },
      // snapshots carry body + the raw frontmatter block (structured, no
      // file-text round-trip) so a rollback also reverts set_frontmatter and
-@@ -1443,7 +1818,6 @@ export default function App() {
+@@ -1443,7 +1843,6 @@ export default function App() {
        envelopeRef.current.frontmatter = snapshot.frontmatter
        const inner = frontmatterInner(snapshot.frontmatter)
        setFmText(inner)
@@ -2530,7 +2719,7 @@ index a202798..01cb36c 100644
        current.commands.setContent(snapshot.body, { contentType: 'markdown' })
        sourceMapRef.current = buildSourceMap(current, current.state.doc, snapshot.body)
        markDirty()
-@@ -1457,6 +1831,205 @@ export default function App() {
+@@ -1457,6 +1856,202 @@ export default function App() {
    }
  
    const fileName = filePath ? filePath.replace(/^.*[/\\]/, '') : null
@@ -2722,21 +2911,18 @@ index a202798..01cb36c 100644
 +    [openNoteInTab],
 +  )
 +
-+  const openTabInNewWindow = useCallback(
-+    (targetPath: string) => {
-+      void (async () => {
-+        const opened = await window.markdownApi.openInNewWindow?.(targetPath)
-+        if (opened !== false && openTabsRef.current.length > 1) {
-+          closeDocTab(targetPath)
-+        }
-+      })()
-+    },
-+    [closeDocTab],
-+  )
++  const openTabInNewWindow = async (targetPath: string, move: boolean) => {
++    const tab = openTabsRef.current.find(item => item.path === targetPath)
++    const token = tab && offerTab(tab)
++    if (!token) return
++    try {
++      if (!await window.markdownApi.openInNewWindow?.(targetPath, token, move)) throw Error()
++    } catch { showToast('문서 창을 열 수 없습니다.', 'error') }
++  }
    /**
     * The document as a skill's template (spec 5.7): a .md, .markdown or .txt
     * file, or a new one, as a save would write it now. A redaction mark the
-@@ -1514,9 +2087,14 @@ export default function App() {
+@@ -1514,9 +2109,14 @@ export default function App() {
      replaceAll: t('replaceAll'),
    }
  
@@ -2751,7 +2937,7 @@ index a202798..01cb36c 100644
          <div className="center-note">{t('loadError')}</div>
        </div>
      )
-@@ -1525,12 +2103,14 @@ export default function App() {
+@@ -1525,12 +2125,14 @@ export default function App() {
    return (
      <div className={`app${presenting ? ' md-presenting' : ''}`}>
        <Ribbon
@@ -2766,7 +2952,7 @@ index a202798..01cb36c 100644
          autoSave={autoSave}
          onToggleAutoSave={setAutoSave}
          imageEnabled={Boolean(filePath)}
-@@ -1539,18 +2119,41 @@ export default function App() {
+@@ -1539,18 +2141,41 @@ export default function App() {
          editorFont={editorFont}
          onEditorFont={pickEditorFont}
          onInsertImage={insertImage}
@@ -2818,7 +3004,7 @@ index a202798..01cb36c 100644
          onCopyBlockLink={() => editor?.commands.copyBlockLink()}
          spellcheck={spellcheck}
          onToggleSpellcheck={() => setSpellcheck((v) => !v)}
-@@ -1573,6 +2176,11 @@ export default function App() {
+@@ -1573,9 +2198,14 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -2829,8 +3015,12 @@ index a202798..01cb36c 100644
 +        }}
        />
        {status === 'loading' && <div className="center-note">{t('loading')}</div>}
-       <div className="app-main" style={status === 'ready' ? undefined : { display: 'none' }}>
-@@ -1611,24 +2219,52 @@ export default function App() {
+-      <div className="app-main" style={status === 'ready' ? undefined : { display: 'none' }}>
++      <div className={'app-main' + (!sourceMode && !presenting ? ' md-panel-edges' : '')} style={status === 'ready' ? undefined : { display: 'none' }}>
+         {aiOn && (
+           <div
+             className={`ai-dock${aiPanelOpen ? '' : ' collapsed'}${
+@@ -1611,24 +2241,43 @@ export default function App() {
              )}
            </div>
          )}
@@ -2841,21 +3031,12 @@ index a202798..01cb36c 100644
 -            width={outlineWidth}
 -            onResize={setOutlineWidth}
 -          />
-+        {!leftPanelOpen && !sourceMode && !presenting && (
-+          <button
-+            type="button"
-+            className="md-edge-toggle md-edge-toggle-left"
-+            title="좌측 사이드패널 열기 (파일 탐색 · 내용 검색, Ctrl+\)"
-+            aria-label="좌측 사이드패널 열기"
-+            onClick={toggleLeftPanel}
-+          >
-+            <span aria-hidden="true">▸</span>
-+          </button>
-         )}
+-        )}
 -        {backlinksOpen && !sourceMode && (
 -          <BacklinksPane
 -            path={filePath}
 -            onOpen={(path) => void window.markdownApi.openSourcePath(path)}
++        {!sourceMode && !presenting && <PanelToggle side="left" open={leftPanelOpen} onToggle={toggleLeftPanel} />}
 +        {leftPanelOpen && !sourceMode && (
 +          <LeftSidebarPane
 +            activeTab={leftPanelTab}
@@ -2892,12 +3073,31 @@ index a202798..01cb36c 100644
 +              })}
 +              onCloseOthers={closeOtherDocTabs}
 +              onOpenInNewWindow={openTabInNewWindow}
++              onSplit={(path, axis) => void splitDocuments.current?.open(path, axis)}
 +            />
 +          )}
            {showFind && findTarget && (
              <FindPanel
                target={findTarget}
-@@ -1658,24 +2294,125 @@ export default function App() {
+@@ -1643,6 +2292,17 @@ export default function App() {
+               editor still owns a live ProseMirror view, and unmounting
+               EditorContent tears it down, so the canvas stays mounted and only
+               hidden while SourcePane sits beside it. */}
++          <DocumentSplit ref={splitDocuments} path={filePath} tabs={openTabs} select={openNoteInTab}
++            focusAt={(x, y) => {
++              const current = editorRef.current
++              if (!current || sourceModeRef.current || sourceViewOpenRef.current) {
++                document.querySelector<HTMLElement>('.md-pane-body textarea, .md-pane-body [contenteditable="true"]')?.focus()
++                return
++              }
++              const hit = x !== undefined && y !== undefined ? current.view.posAtCoords({left:x, top:y}) : null
++              if (hit) current.commands.setTextSelection(hit.pos)
++              current.view.focus()
++            }}>
+           {sourceMode ? (
+             <div className="source-editor">
+               <PlainTextEditor
+@@ -1658,25 +2318,127 @@ export default function App() {
                />
              </div>
            ) : (
@@ -3027,9 +3227,11 @@ index a202798..01cb36c 100644
 -            </>
 +            </div>
            )}
++          </DocumentSplit>
            <footer className="status-bar">
              <div className="status-left">
-@@ -1696,6 +2433,16 @@ export default function App() {
+               {quickPrintNotice && (
+@@ -1696,6 +2458,16 @@ export default function App() {
                    {t('statusChars', {
                      n: docStats.chars,
                    })}
@@ -3046,26 +3248,15 @@ index a202798..01cb36c 100644
                  </span>
                )}
              </div>
-@@ -1735,6 +2482,31 @@ export default function App() {
+@@ -1735,6 +2507,20 @@ export default function App() {
              </div>
            </footer>
          </div>
-+        {!rightPanelOpen && !sourceMode && !presenting && (
-+          <button
-+            type="button"
-+            className="md-edge-toggle md-edge-toggle-right"
-+            title="우측 사이드패널 열기 (속성 · 태그 · 개요 · 링크 · 그래프)"
-+            aria-label="우측 사이드패널 열기"
-+            onClick={toggleRightPanel}
-+          >
-+            <span aria-hidden="true">◂</span>
-+          </button>
-+        )}
++        {!sourceMode && !presenting && <PanelToggle side="right" open={rightPanelOpen} onToggle={toggleRightPanel} />}
 +        {rightPanelOpen && !sourceMode && (
 +          <RightInspectorPane
 +            activeTab={rightPanelTab}
 +            onSelectTab={selectRightTab}
-+            onClose={closeRightPanel}
 +            editor={editor}
 +            filePath={filePath}
 +            fmText={fmText}
@@ -3078,7 +3269,7 @@ index a202798..01cb36c 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1748,16 +2520,6 @@ export default function App() {
+@@ -1748,16 +2534,6 @@ export default function App() {
        )}
        <RedactMenu editor={editor} enabled={redactEnabled && aiOn} />
        <ToastHost />
@@ -3095,7 +3286,7 @@ index a202798..01cb36c 100644
        {imageHostOpen && (
          <ImageHostDialog onClose={() => setImageHostOpen(false)} onSaved={() => {}} />
        )}
-@@ -1781,6 +2543,75 @@ export default function App() {
+@@ -1781,6 +2557,75 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -3171,7 +3362,7 @@ index a202798..01cb36c 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2629,7 @@ export default function App() {
+@@ -1798,6 +2643,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -3597,10 +3788,10 @@ index 0000000..6155f3f
 +}
 diff --git a/apps/markdown/src/renderer/components/DocTabBar.tsx b/apps/markdown/src/renderer/components/DocTabBar.tsx
 new file mode 100644
-index 0000000..37be825
+index 0000000..1de2d0e
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/DocTabBar.tsx
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,266 @@
 +import { SystemFileIcon } from './SystemFileIcon'
 +import { useEffect, useRef, useState } from 'react'
 +
@@ -3618,7 +3809,8 @@ index 0000000..37be825
 +  onReceive: (token: string, before?: string) => void
 +  onReorder: (source: string, target: string) => void
 +  onCloseOthers: (path: string) => void
-+  onOpenInNewWindow: (path: string) => void
++  onOpenInNewWindow: (path: string, move: boolean) => void
++  onSplit: (path: string, axis: 'right' | 'bottom') => void
 +}
 +
 +interface ContextMenuState {
@@ -3649,6 +3841,7 @@ index 0000000..37be825
 +  onReceive,
 +  onCloseOthers,
 +  onOpenInNewWindow,
++  onSplit,
 +}: Props) {
 +  const dragging = useRef<string | null>(null)
 +  const [over, setOver] = useState<string | null>(null)
@@ -3752,7 +3945,7 @@ index 0000000..37be825
 +                e.preventDefault()
 +                e.stopPropagation()
 +                setHoverTip(null)
-+                setMenu({ path: tab.path, x: e.clientX, y: e.clientY })
++                setMenu({ path: tab.path, x: Math.max(0, Math.min(e.clientX, innerWidth - 190)), y: Math.max(0, Math.min(e.clientY, innerHeight - 248)) })
 +              }}
 +            >
 +              <SystemFileIcon path={tab.path} />
@@ -3807,11 +4000,18 @@ index 0000000..37be825
 +            onClick={() => {
 +              const target = menu.path
 +              setMenu(null)
-+              onOpenInNewWindow(target)
++              onOpenInNewWindow(target, true)
 +            }}
 +          >
-+            <span>🗗 독립 창으로 열기</span>
++            <span>새 창으로 이동</span>
 +          </button>
++          <button type="button" role="menuitem" className="md-doc-tab-menu-item"
++            onClick={() => { setMenu(null); onOpenInNewWindow(menu.path, false) }}>새 창에서 열기</button>
++          {(['right', 'bottom'] as const).map(axis =>
++            <button type="button" key={axis} role="menuitem" className="md-doc-tab-menu-item"
++              onClick={() => { setMenu(null); onSplit(menu.path, axis) }}>
++              {axis === 'right' ? '우측 분할' : '하단 분할'}
++            </button>)}
 +          <button
 +            type="button"
 +            role="menuitem"
@@ -4021,6 +4221,173 @@ index 0000000..f9a8e3f
 +    </div>
 +  )
 +}
+diff --git a/apps/markdown/src/renderer/components/DocumentSplit.tsx b/apps/markdown/src/renderer/components/DocumentSplit.tsx
+new file mode 100644
+index 0000000..dc1126d
+--- /dev/null
++++ b/apps/markdown/src/renderer/components/DocumentSplit.tsx
+@@ -0,0 +1,161 @@
++import {
++  forwardRef,
++  useEffect,
++  useImperativeHandle,
++  useLayoutEffect,
++  useRef,
++  useState,
++  type ReactNode,
++} from 'react'
++
++type Axis = 'right' | 'bottom'
++type Snapshot = { path: string; page: HTMLElement; top: number }
++type Split = { axis: Axis; activeFirst: boolean; other: Snapshot }
++
++export interface DocumentSplitHandle {
++  open(path: string, axis: Axis): Promise<void>
++}
++interface Props {
++  path: string | null
++  tabs: readonly { path: string }[]
++  select(path: string): Promise<boolean>
++  focusAt(x?: number, y?: number): void
++  children: ReactNode
++}
++
++// Only the focused pane owns the editing session. Switching panes reuses the tab's
++// draft, so two views of one note cannot overwrite each other's unsaved changes.
++export const DocumentSplit = forwardRef<DocumentSplitHandle, Props>(function DocumentSplit(
++  { path, tabs, select, focusAt, children },
++  ref,
++) {
++  const [split, setSplit] = useState<Split | null>(null)
++  const active = useRef<HTMLDivElement>(null)
++  const passive = useRef<HTMLDivElement>(null)
++  const mirror = useRef<HTMLDivElement>(null)
++  const switching = useRef(false)
++  const snapshot = (): Snapshot | null => {
++    const surface = active.current?.querySelector<HTMLElement>(
++      '.editor-scroll:not(.source-off), .source-editor, .source-pane',
++    )
++    if (!surface || !path) return null
++    const page = surface.cloneNode(true) as HTMLElement
++    page.inert = true
++    page.removeAttribute('id')
++    page.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'))
++    return { path, page, top: surface.scrollTop }
++  }
++  useImperativeHandle(ref, () => ({
++    async open(target, axis) {
++      if (switching.current) return
++      const old = snapshot()
++      if (!old) return
++      switching.current = true
++      try {
++        if (target !== path && !(await select(target))) return
++        setSplit({ axis, activeFirst: false, other: old })
++      } finally {
++        switching.current = false
++      }
++    },
++  }))
++  useLayoutEffect(() => {
++    if (!split || !mirror.current || !passive.current) return
++    mirror.current.replaceChildren(split.other.page)
++    passive.current.scrollTop = split.other.top
++  }, [split])
++  useEffect(() => {
++    if (split && !tabs.some((tab) => tab.path === split.other.path)) setSplit(null)
++  }, [tabs, split])
++  useEffect(() => {
++    if (!split || split.other.path !== path || !active.current) return
++    let frame = 0
++    const sync = () => {
++      cancelAnimationFrame(frame)
++      frame = requestAnimationFrame(() => {
++        const latest = snapshot()
++        if (!switching.current && latest && mirror.current)
++          mirror.current.replaceChildren(latest.page)
++      })
++    }
++    const observer = new MutationObserver(sync)
++    observer.observe(active.current, {
++      subtree: true,
++      childList: true,
++      characterData: true,
++      attributes: true,
++    })
++    const host = active.current
++    host.addEventListener('input', sync)
++    return () => {
++      observer.disconnect()
++      cancelAnimationFrame(frame)
++      host.removeEventListener('input', sync)
++    }
++  }, [split, path])
++  async function activate(x?: number, y?: number) {
++    if (!split || switching.current) return
++    const old = snapshot()
++    if (!old) return
++    switching.current = true
++    const top = passive.current?.scrollTop ?? 0
++    try {
++      if (split.other.path !== path && !(await select(split.other.path))) return
++      setSplit({ ...split, activeFirst: !split.activeFirst, other: old })
++      requestAnimationFrame(() => {
++        const scroll = active.current?.querySelector<HTMLElement>(
++          '.editor-scroll, .source-editor, .source-pane',
++        )
++        if (scroll) scroll.scrollTop = top
++        focusAt(x, y)
++      })
++    } finally {
++      switching.current = false
++    }
++  }
++  const name = (p: string | null) => p?.split(/[\\/]/).pop() ?? ''
++  return (
++    <div className={'md-document-split' + (split ? ' ' + split.axis : '')}>
++      <section className="md-split-live" style={{ order: split?.activeFirst === false ? 1 : 0 }}>
++        {split && <header className="md-pane-title active">{name(path)}</header>}
++        <div ref={active} className="md-pane-body">
++          {children}
++        </div>
++      </section>
++      {split && (
++        <section className="md-split-other" style={{ order: split.activeFirst ? 1 : 0 }}>
++          <header className="md-pane-title">
++            <button onClick={() => void activate()}>{name(split.other.path)}</button>
++            <button title="분할 닫기" aria-label="분할 닫기" onClick={() => setSplit(null)}>
++              ×
++            </button>
++          </header>
++          <div
++            className="md-split-scroll"
++            ref={passive}
++            tabIndex={0}
++            aria-label={name(split.other.path) + ' 편집'}
++            onPointerDown={(e) => {
++              if (
++                e.button === 0 &&
++                e.clientX <
++                  e.currentTarget.getBoundingClientRect().left + e.currentTarget.clientWidth
++              ) {
++                e.preventDefault()
++                void activate(e.clientX, e.clientY)
++              }
++            }}
++            onKeyDown={(e) => {
++              if (e.key === 'Enter' || e.key === ' ') {
++                e.preventDefault()
++                void activate()
++              }
++            }}
++          >
++            <div className="md-pane-mirror" ref={mirror} />
++          </div>
++        </section>
++      )}
++    </div>
++  )
++})
 diff --git a/apps/markdown/src/renderer/components/EditorContextMenu.tsx b/apps/markdown/src/renderer/components/EditorContextMenu.tsx
 new file mode 100644
 index 0000000..5f949f8
@@ -5772,10 +6139,10 @@ index 0000000..e00ac66
 +}
 diff --git a/apps/markdown/src/renderer/components/GraphCanvas.tsx b/apps/markdown/src/renderer/components/GraphCanvas.tsx
 new file mode 100644
-index 0000000..6e27b6c
+index 0000000..4a637d7
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/GraphCanvas.tsx
-@@ -0,0 +1,360 @@
+@@ -0,0 +1,366 @@
 +import {
 +  forceLink,
 +  forceManyBody,
@@ -5884,6 +6251,11 @@ index 0000000..6e27b6c
 +      needsFit.current = false
 +    }
 +    redraw()
++    // Measure after React commits the warmed particle positions. Measuring the
++    // seed positions can leave a newly selected neighborhood off screen until cooling ends.
++    const firstFrame = topologyChanged ? requestAnimationFrame(() => {
++      if (autoFit.current) fit()
++    }) : undefined
 +    sim
 +      .on('tick', redraw)
 +      .on('end', () => {
@@ -5892,6 +6264,7 @@ index 0000000..6e27b6c
 +      })
 +      .restart()
 +    return () => {
++      if (firstFrame !== undefined) cancelAnimationFrame(firstFrame)
 +      sim.stop()
 +      engine.current = null
 +    }
@@ -6138,10 +6511,10 @@ index 0000000..6e27b6c
 +}
 diff --git a/apps/markdown/src/renderer/components/LeftSidebarPane.tsx b/apps/markdown/src/renderer/components/LeftSidebarPane.tsx
 new file mode 100644
-index 0000000..0bd02f8
+index 0000000..629502a
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/LeftSidebarPane.tsx
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,144 @@
 +import { useState } from 'react'
 +import type { Editor } from '@tiptap/core'
 +import { FileExplorerPane } from './FileExplorerPane'
@@ -6224,7 +6597,7 @@ index 0000000..0bd02f8
 +  }
 +
 +  return (
-+    <aside
++    <aside id="md-panel-left"
 +      className={`md-left-sidebar${resizing ? ' is-resizing' : ''}`}
 +      style={{ width: `${width}px` }}
 +      aria-label="좌측 사이드패널"
@@ -6261,15 +6634,6 @@ index 0000000..0bd02f8
 +            )}
 +          </button>
 +        ))}
-+        <button
-+          type="button"
-+          className="md-ri-close"
-+          title="좌측 패널 닫기 (Ctrl+\)"
-+          aria-label="좌측 패널 닫기"
-+          onClick={onClose}
-+        >
-+          ✕
-+        </button>
 +      </div>
 +
 +      <div className="md-ls-body">
@@ -6297,10 +6661,10 @@ index 0000000..0bd02f8
 +}
 diff --git a/apps/markdown/src/renderer/components/LocalGraphView.tsx b/apps/markdown/src/renderer/components/LocalGraphView.tsx
 new file mode 100644
-index 0000000..bfaed6e
+index 0000000..7f8409f
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/LocalGraphView.tsx
-@@ -0,0 +1,520 @@
+@@ -0,0 +1,542 @@
 +import { GraphCanvas } from './GraphCanvas'
 +import { useEffect, useMemo, useRef, useState } from 'react'
 +import type { Editor } from '@tiptap/core'
@@ -6310,7 +6674,7 @@ index 0000000..bfaed6e
 +import { extractOutgoingLinks } from './BacklinksPane'
 +import { collectDocTags } from './DocTagsBar'
 +
-+export type LocalGraphDepth = 1 | 2 | 3 | 4
++export type LocalGraphDepth = 1 | 2 | 3 | 4 | 5
 +
 +export interface LocalGraphNodeItem {
 +  id: string
@@ -6496,17 +6860,21 @@ index 0000000..bfaed6e
 +  currentPath,
 +  fmText,
 +  onOpenNote,
++  popup,
 +}: {
++  popup?: { refs: string[]; tags: string[] }
 +  editor: Editor | null
 +  currentPath: string | null
 +  fmText: string
 +  onOpenNote: (path: string) => void
 +}) {
 +  const [stored, setStored] = useState<{ path: string; graph: WikiGraph } | null>(null)
++  const [loading, setLoading] = useState(false)
++  const [failed, setFailed] = useState(false)
 +  const [revision, setRevision] = useState(0)
 +  const [depth, setDepth] = useState<LocalGraphDepth>(() => {
 +    const n = Number(localStorage.getItem('mdapp.localGraphDepth'))
-+    return n === 2 || n === 3 || n === 4 ? n : 1
++    return n === 2 || n === 3 || n === 4 || n === 5 ? n : 1
 +  })
 +  const [settings, setSettings] = useState(readSettings)
 +  const [options, setOptions] = useState(false)
@@ -6539,27 +6907,37 @@ index 0000000..bfaed6e
 +  useEffect(() => {
 +    if (!currentPath) return
 +    let alive = true
++    let complete = false
++    setLoading(true)
++    setFailed(false)
++    if (!snapshots.has(currentPath)) {
++      void window.markdownApi.wikiGraph(true).then(graph => {
++        if (alive && !complete) setStored({path: currentPath, graph})
++      }).catch(() => {})
++    }
 +    window.markdownApi
 +      .wikiGraph()
 +      .then((graph) => {
 +        if (!alive) return
++        complete = true
 +        if (snapshots.size >= 12) snapshots.delete(snapshots.keys().next().value!)
 +        snapshots.set(currentPath, graph)
 +        setStored({ path: currentPath, graph })
 +      })
-+      .catch(() => {})
++      .catch(() => { if (alive) setFailed(true) })
++      .finally(() => { if (alive) setLoading(false) })
 +    return () => {
 +      alive = false
 +    }
 +  }, [currentPath, reload])
 +  const refs = useMemo(
-+    () => [
++    () => popup?.refs ?? [
 +      ...new Set([
 +        ...extractOutgoingLinks(editor).map((link) => link.target),
 +        ...collectDocAttachments(editor),
 +      ]),
 +    ],
-+    [editor, currentPath, revision],
++    [editor, currentPath, revision, popup],
 +  )
 +  const refKey = JSON.stringify([currentPath, refs])
 +  useEffect(() => {
@@ -6583,7 +6961,7 @@ index 0000000..bfaed6e
 +    const nodes = new Map(disk.nodes.map((node) => [normPath(node.path), node]))
 +    const prior = disk.edges.filter((edge) => normPath(edge.from) === root)
 +    const edges = disk.edges.filter((edge) => normPath(edge.from) !== root)
-+    const tags = settings.tags ? collectDocTags(fmText, editor) : []
++    const tags = settings.tags ? (popup?.tags ?? collectDocTags(fmText, editor)) : []
 +    for (const ref of [...refs, ...tags.map((tag) => '#' + tag)]) {
 +      const isTag = ref.startsWith('#')
 +      const hit = resolved?.key === refKey ? resolved.paths[ref] : null
@@ -6604,7 +6982,7 @@ index 0000000..bfaed6e
 +      edges.push({ from: currentPath, to: path, target: ref })
 +    }
 +    return { ...disk, nodes: [...nodes.values()], edges }
-+  }, [stored, currentPath, refs, resolved, refKey, settings.tags, editor, fmText, revision])
++  }, [stored, currentPath, refs, resolved, refKey, settings.tags, editor, fmText, revision, popup])
 +  const layout = useMemo(
 +    () =>
 +      buildLocalGraphLayout({
@@ -6688,7 +7066,7 @@ index 0000000..bfaed6e
 +            </button>
 +            {menu && (
 +              <div className="md-lg-depth-list">
-+                {([1, 2, 3, 4] as const).map((n) => (
++                {([1, 2, 3, 4, 5] as const).map((n) => (
 +                  <button
 +                    type="button"
 +                    key={n}
@@ -6713,6 +7091,14 @@ index 0000000..bfaed6e
 +          >
 +            그래프 설정
 +          </button>
++          {!popup && currentPath && (
++            <button type="button" className="md-lg-link-btn" title="그래프를 새 창에서 열기"
++              aria-label="그래프를 새 창에서 열기" onClick={() => void window.markdownApi.openGraphWindow(refs, collectDocTags(fmText, editor))}>
++              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
++                <path d="M14 3h7v7m0-7-10 10M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>
++              </svg>
++            </button>
++          )}
 +          <button
 +            className="md-lg-link-btn"
 +            type="button"
@@ -6816,7 +7202,7 @@ index 0000000..bfaed6e
 +        onOpenNote={onOpenNote}
 +      />
 +      <div className="md-lg-footer">
-+        노드 {layout.nodes.length}개 · 연결 {layout.edges.length}개
++        {loading ? '연결을 읽는 중 · ' : failed ? '연결을 읽지 못했습니다 · ' : ''}노드 {layout.nodes.length}개 · 연결 {layout.edges.length}개
 +      </div>
 +    </div>
 +  )
@@ -7206,7 +7592,7 @@ index 0000000..efaa8b9
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..62b343c 100644
+index 6a83202..bcae245 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -8129,73 +8515,13 @@ index 6a83202..62b343c 100644
              <IconGraph size={ICON} />
            </IconBtn>
          ),
-@@ -644,68 +1417,111 @@ export function Ribbon({
+@@ -644,68 +1417,37 @@ export function Ribbon({
    }, [foldedCount])
  
    return (
 -    <div className={`ribbon ${collapse.rootClass}`} ref={collapse.rootRef}>
 -      {/* quick-access row above the toolbar (save / undo / redo / autosave), same as the docs QAT row */}
-+    <div
-+      className={`ribbon ${collapse.rootClass}${collapse.collapsed && peeking ? ' md-ribbon-peeking' : ''}`}
-+      ref={collapse.rootRef}
-+    >
-+      <header className="md-window-titlebar">
-+        <div className="md-window-quick-actions" role="group" aria-label="빠른 실행">
-+          <button
-+            type="button"
-+            role="switch"
-+            aria-checked={autoSave}
-+            aria-label={t('autoSave')}
-+            title={t('autoSaveTip')}
-+            className="md-window-autosave"
-+            disabled={disabled}
-+            onMouseDown={(event) => event.preventDefault()}
-+            onClick={() => onToggleAutoSave(!autoSave)}
-+          >
-+            {t('autoSave')}
-+            <span className="autosave-knob" aria-hidden="true">{autoSave ? 'ON' : 'OFF'}</span>
-+          </button>
-+          <button
-+            type="button"
-+            className="qa-btn"
-+            data-tip={t('save')}
-+            aria-label={t('save')}
-+            disabled={disabled || !dirty}
-+            onMouseDown={(e) => e.preventDefault()}
-+            onClick={onSave}
-+          >
-+            <IconSave size={15} />
-+          </button>
-+          <button
-+            type="button"
-+            className="qa-btn"
-+            data-tip={t('undo')}
-+            aria-label={t('undo')}
-+            disabled={sourceHistory ? !sourceHistory.canUndo : off || !state?.canUndo}
-+            onMouseDown={(e) => e.preventDefault()}
-+            onClick={() =>
-+              sourceHistory ? sourceHistory.undo() : editor?.chain().focus().undo().run()
-+            }
-+          >
-+            <IconUndo size={15} />
-+          </button>
-+          <button
-+            type="button"
-+            className="qa-btn"
-+            data-tip={t('redo')}
-+            aria-label={t('redo')}
-+            disabled={sourceHistory ? !sourceHistory.canRedo : off || !state?.canRedo}
-+            onMouseDown={(e) => e.preventDefault()}
-+            onClick={() =>
-+              sourceHistory ? sourceHistory.redo() : editor?.chain().focus().redo().run()
-+            }
-+          >
-+            <IconRedo size={15} />
-+          </button>
-+        </div>
-+        <span className="md-window-title" title={windowTitle}>{windowTitle}</span>
-+      </header>
-       <div className="ribbon-tabs">
+-      <div className="ribbon-tabs">
 -        <button
 -          type="button"
 -          className="qa-btn"
@@ -8255,6 +8581,91 @@ index 6a83202..62b343c 100644
 -        >
 -          <IconSearch size={16} />
 -        </button>
++    <div
++      className={`ribbon ${collapse.rootClass}${collapse.collapsed && peeking ? ' md-ribbon-peeking' : ''}`}
++      ref={collapse.rootRef}
++    >
++      <header className="md-window-titlebar">
++        <div className="md-window-quick-actions" role="group" aria-label="빠른 실행">
++          <button
++            type="button"
++            role="switch"
++            aria-checked={autoSave}
++            aria-label={t('autoSave')}
++            title={t('autoSaveTip')}
++            className="md-window-autosave"
++            disabled={disabled}
++            onMouseDown={(event) => event.preventDefault()}
++            onClick={() => onToggleAutoSave(!autoSave)}
++          >
++            {t('autoSave')}
++            <span className="autosave-knob" aria-hidden="true">{autoSave ? 'ON' : 'OFF'}</span>
++          </button>
++          <button
++            type="button"
++            className="qa-btn"
++            data-tip={t('save')}
++            aria-label={t('save')}
++            disabled={disabled || !dirty}
++            onMouseDown={(e) => e.preventDefault()}
++            onClick={onSave}
++          >
++            <IconSave size={15} />
++          </button>
+         <QuickPrintButton
+           lang={lang}
+           disabled={disabled}
+@@ -716,255 +1458,1265 @@ export function Ribbon({
+           onQuickPrint={onQuickPrint}
+           onNoPrinter={onQuickPrintNotice}
+         />
+-        <label className={`autosave-toggle${autoSave ? ' on' : ''}`} data-tip={t('autoSaveTip')}>
+-          <span className="autosave-knob" />
+-          <span className="autosave-text">{t('autoSave')}</span>
+-          <input
+-            type="checkbox"
+-            checked={autoSave}
+-            onChange={(e) => onToggleAutoSave(e.target.checked)}
+-          />
+-        </label>
+-        <RibbonExpandButton state={collapse} label={t('ribbonExpand')} />
+-      </div>
+-
+-      <div className={`ribbon-body${fold.tight ? ' tight' : ''}`} data-ribbon-body="" ref={bodyRef}>
+-        {aiOn && (
+-          <>
+-            <div className="ribbon-group">
+-              <div className="ribbon-group-items">
++          <button
++            type="button"
++            className="qa-btn"
++            data-tip={t('undo')}
++            aria-label={t('undo')}
++            disabled={sourceHistory ? !sourceHistory.canUndo : off || !state?.canUndo}
++            onMouseDown={(e) => e.preventDefault()}
++            onClick={() =>
++              sourceHistory ? sourceHistory.undo() : editor?.chain().focus().undo().run()
++            }
++          >
++            <IconUndo size={15} />
++          </button>
++          <button
++            type="button"
++            className="qa-btn"
++            data-tip={t('redo')}
++            aria-label={t('redo')}
++            disabled={sourceHistory ? !sourceHistory.canRedo : off || !state?.canRedo}
++            onMouseDown={(e) => e.preventDefault()}
++            onClick={() =>
++              sourceHistory ? sourceHistory.redo() : editor?.chain().focus().redo().run()
++            }
++          >
++            <IconRedo size={15} />
++          </button>
++        </div>
++        <span className="md-window-title" title={windowTitle}>{windowTitle}</span>
++      </header>
++      <div className="ribbon-tabs">
 +        <DocumentMenu menu="file" />
 +        {!sourceMode && (
 +          <div className="md-ribbon-tablist" role="tablist" aria-label="리본 탭">
@@ -8268,13 +8679,18 @@ index 6a83202..62b343c 100644
 +            ).map((tab) => {
 +              const tabSelected = (!collapse.collapsed || peeking) && activeTab === tab.id
 +              return (
-+                <button
+                 <button
 +                  key={tab.id}
-+                  type="button"
+                   type="button"
+-                  className={`rb-big ai-entry${aiOpen ? ' active' : ''}${isCompact('assistant') ? ' compact' : ''}`}
+-                  data-tip={t('aiOpenAssistant')}
+-                  data-fold-key="assistant"
+-                  disabled={disabled}
 +                  role="tab"
 +                  aria-selected={tabSelected}
 +                  className={`md-ribbon-tab${tabSelected ? ' active' : ''}`}
-+                  onMouseDown={(e) => e.preventDefault()}
+                   onMouseDown={(e) => e.preventDefault()}
+-                  onClick={onToggleAi}
 +                  onClick={() => {
 +                    if (collapse.collapsed) {
 +                      if (peeking && ribbonTab === tab.id) {
@@ -8291,30 +8707,43 @@ index 6a83202..62b343c 100644
 +                    setPeeking(false)
 +                    collapse.toggle()
 +                  }}
-+                >
+                 >
+-                  <span className="rb-big-icon">
+-                    <AiMark size={26} />
+-                  </span>
+-                  <span>{aiSubscriptionText(lang, 'aiAssistant')}</span>
 +                  {tab.label}
-+                </button>
+                 </button>
+-                {inlinePresets.map(presetButton)}
+-              </div>
+-            </div>
+-
+-            <div className="rb-sep" />
+-          </>
+-        )}
+-
+-        {!sourceMode && (
+-          <div className="ribbon-group">
+-            <div className="ribbon-group-items" data-fold-key="style">
+-              <Dropdown
+-                className={`rb-style${fold.style ? ' narrow' : ''}`}
+-                value={state?.style ?? 'paragraph'}
+-                tip={fold.style ? styleLabel : undefined}
+-                disabled={off}
+-                options={BLOCK_STYLES.map((s) => ({
+-                  value: s,
+-                  label: t(BLOCK_STYLE_LABEL[s]),
+-                }))}
+-                onPick={(s) => editor && applyBlockStyle(editor, s)}
+-              />
+-            </div>
 +              )
 +            })}
-+          </div>
-+        )}
+           </div>
+         )}
 +        <span className="ribbon-tabs-spacer" />
-         <QuickPrintButton
-           lang={lang}
-           disabled={disabled}
-@@ -716,255 +1532,1190 @@ export function Ribbon({
-           onQuickPrint={onQuickPrint}
-           onNoPrinter={onQuickPrintNotice}
-         />
--        <label className={`autosave-toggle${autoSave ? ' on' : ''}`} data-tip={t('autoSaveTip')}>
--          <span className="autosave-knob" />
--          <span className="autosave-text">{t('autoSave')}</span>
--          <input
--            type="checkbox"
--            checked={autoSave}
--            onChange={(e) => onToggleAutoSave(e.target.checked)}
--          />
--        </label>
+ 
+-        {!sourceMode && <div className="rb-sep" />}
 +        {onToggleRibbonDensity && (
 +          <button
 +            type="button"
@@ -8325,39 +8754,74 @@ index 6a83202..62b343c 100644
 +            onClick={onToggleRibbonDensity}
 +          >
 +            <svg width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden>
-+              <path d="M4 7h16" />
-+              <path d="M4 12h16" />
-+              <path d="M4 17h10" />
++              <rect x="3" y="4" width="18" height="16" rx="2" />
++              <path d="M3 8h18" />
++              <path d={ribbonDensity === 'compact' ? "m8 12 4 4 4-4" : "m8 16 4-4 4 4"} />
 +            </svg>
 +          </button>
 +        )}
 +        <DocumentMenu menu="settings" />
 +        <DocumentMenu menu="help" />
-         <RibbonExpandButton state={collapse} label={t('ribbonExpand')} />
-       </div>
++        <RibbonExpandButton state={collapse} label={t('ribbonExpand')} />
++      </div>
  
--      <div className={`ribbon-body${fold.tight ? ' tight' : ''}`} data-ribbon-body="" ref={bodyRef}>
--        {aiOn && (
--          <>
--            <div className="ribbon-group">
--              <div className="ribbon-group-items">
--                <button
--                  type="button"
--                  className={`rb-big ai-entry${aiOpen ? ' active' : ''}${isCompact('assistant') ? ' compact' : ''}`}
--                  data-tip={t('aiOpenAssistant')}
--                  data-fold-key="assistant"
--                  disabled={disabled}
--                  onMouseDown={(e) => e.preventDefault()}
--                  onClick={onToggleAi}
--                >
--                  <span className="rb-big-icon">
--                    <AiMark size={26} />
--                  </span>
--                  <span>{aiSubscriptionText(lang, 'aiAssistant')}</span>
--                </button>
--                {inlinePresets.map(presetButton)}
--              </div>
--            </div>
+-        {!sourceMode && (
+-          <div className="ribbon-group">
+-            <div className="ribbon-group-items">
+-              <IconBtn
+-                title={t('bold')}
+-                active={state?.bold}
+-                disabled={off}
+-                onClick={() => toggleStyle(editor, 'bold')}
+-              >
+-                <b>B</b>
+-              </IconBtn>
+-              <IconBtn
+-                title={t('italic')}
+-                active={state?.italic}
+-                disabled={off}
+-                onClick={() => toggleStyle(editor, 'italic')}
+-              >
+-                <i>I</i>
+-              </IconBtn>
+-              <IconBtn
+-                title={t('strike')}
+-                active={state?.strike}
+-                disabled={off}
+-                onClick={() => toggleStyle(editor, 'strike')}
+-              >
+-                <s>ab</s>
+-              </IconBtn>
+-              <IconBtn
+-                title={t('highlight')}
+-                active={state?.highlight}
+-                disabled={off}
+-                onClick={() => toggleStyle(editor, 'highlight')}
+-              >
+-                <mark>ab</mark>
+-              </IconBtn>
+-              <IconBtn
+-                title={t('inlineCode')}
+-                active={state?.code}
+-                disabled={off}
+-                onClick={() => toggleStyle(editor, 'code')}
+-              >
+-                <IconInlineCode size={ICON} />
+-              </IconBtn>
+-              <span className="rb-link-anchor" ref={linkAnchorRef}>
+-                <IconBtn title={t('link')} active={state?.link} disabled={off} onClick={openLink}>
+-                  <IconLink size={ICON} />
+-                </IconBtn>
+-                {linkOpen && (
+-                  <span className="rb-link-pop" onMouseDown={(e) => e.stopPropagation()}>
+-                    <input
+-                      ref={linkInputRef}
+-                      value={linkUrl}
+-                      placeholder={t('linkPlaceholder')}
+-                      onChange={(e) => setLinkUrl(e.target.value)}
+-                      onKeyDown={(e) => {
+-                        if (e.key === 'Enter' && linkUrl.trim()) applyLink()
+-                        if (e.key === 'Escape') setLinkOpen(false)
 +      <div className="md-ribbon-card-shell" data-ribbon-body="">
 +        <div
 +          className={`ribbon-body md-ribbon-multirow${ribbonDensity === 'compact' ? ' md-ribbon-compact' : ''}`}
@@ -8444,34 +8908,57 @@ index 6a83202..62b343c 100644
 +                        void copyAsRichHtml(editor).then((ok) =>
 +                          showToast(ok ? '서식 유지 HTML로 복사했습니다.' : 'HTML 복사에 실패했습니다.'),
 +                        )
-+                      }}
+                       }}
+-                    />
+-                    <button type="button" disabled={!linkUrl.trim()} onClick={applyLink}>
+-                      {t('linkApply')}
 +                    >
 +                      <span className="rb-small-icon">&lt;/&gt;</span>
 +                      <span>HTML 복사</span>
-+                    </button>
+                     </button>
+-                  </span>
+-                )}
+-              </span>
+-              <IconBtn title={t('blockLink')} disabled={off} onClick={onCopyBlockLink}>
+-                <IconBlockLink size={ICON} />
+-              </IconBtn>
+-            </div>
+-          </div>
+-        )}
 +                  </div>
 +                </div>
 +              </ResponsiveRibbonGroup>
  
--            <div className="rb-sep" />
--          </>
--        )}
+-        {!sourceMode && <div className="rb-sep" />}
 +              <div className="rb-sep" />
  
 -        {!sourceMode && (
 -          <div className="ribbon-group">
--            <div className="ribbon-group-items" data-fold-key="style">
--              <Dropdown
--                className={`rb-style${fold.style ? ' narrow' : ''}`}
--                value={state?.style ?? 'paragraph'}
--                tip={fold.style ? styleLabel : undefined}
+-            <div className="ribbon-group-items">
+-              <IconBtn
+-                title={t('bulletList')}
+-                active={state?.bullet}
 -                disabled={off}
--                options={BLOCK_STYLES.map((s) => ({
--                  value: s,
--                  label: t(BLOCK_STYLE_LABEL[s]),
--                }))}
--                onPick={(s) => editor && applyBlockStyle(editor, s)}
--              />
+-                onClick={() => toggleList(editor, 'bullet')}
+-              >
+-                <IconBullets size={ICON} />
+-              </IconBtn>
+-              <IconBtn
+-                title={t('orderedList')}
+-                active={state?.ordered}
+-                disabled={off}
+-                onClick={() => toggleList(editor, 'ordered')}
+-              >
+-                <IconNumbered size={ICON} />
+-              </IconBtn>
+-              <IconBtn
+-                title={t('taskList')}
+-                active={state?.task}
+-                disabled={off}
+-                onClick={() => toggleList(editor, 'task')}
+-              >
+-                <IconTaskList size={ICON} />
+-              </IconBtn>
 -            </div>
 -          </div>
 -        )}
@@ -8549,69 +9036,30 @@ index 6a83202..62b343c 100644
 -          <div className="ribbon-group">
 -            <div className="ribbon-group-items">
 -              <IconBtn
--                title={t('bold')}
--                active={state?.bold}
+-                title={t('insertTable')}
 -                disabled={off}
--                onClick={() => toggleStyle(editor, 'bold')}
+-                onClick={() => editor && uiOp(editor, { op: 'insertTable', after: 'selection' })}
 -              >
--                <b>B</b>
+-                <IconTable size={ICON} />
 -              </IconBtn>
 -              <IconBtn
--                title={t('italic')}
--                active={state?.italic}
--                disabled={off}
--                onClick={() => toggleStyle(editor, 'italic')}
+-                title={t('insertImage')}
+-                disabled={off || !imageEnabled}
+-                onClick={onInsertImage}
 -              >
--                <i>I</i>
+-                <IconPicture size={ICON} />
+-              </IconBtn>
+-              <IconBtn title={t('imageHostTitle')} onClick={onImageHost}>
+-                <IconCloudUpload size={ICON} />
 -              </IconBtn>
 -              <IconBtn
--                title={t('strike')}
--                active={state?.strike}
+-                title={t('insertHr')}
 -                disabled={off}
--                onClick={() => toggleStyle(editor, 'strike')}
+-                onClick={() =>
+-                  editor && uiOp(editor, { op: 'insertHorizontalRule', after: 'selection' })
+-                }
 -              >
--                <s>ab</s>
--              </IconBtn>
--              <IconBtn
--                title={t('highlight')}
--                active={state?.highlight}
--                disabled={off}
--                onClick={() => toggleStyle(editor, 'highlight')}
--              >
--                <mark>ab</mark>
--              </IconBtn>
--              <IconBtn
--                title={t('inlineCode')}
--                active={state?.code}
--                disabled={off}
--                onClick={() => toggleStyle(editor, 'code')}
--              >
--                <IconInlineCode size={ICON} />
--              </IconBtn>
--              <span className="rb-link-anchor" ref={linkAnchorRef}>
--                <IconBtn title={t('link')} active={state?.link} disabled={off} onClick={openLink}>
--                  <IconLink size={ICON} />
--                </IconBtn>
--                {linkOpen && (
--                  <span className="rb-link-pop" onMouseDown={(e) => e.stopPropagation()}>
--                    <input
--                      ref={linkInputRef}
--                      value={linkUrl}
--                      placeholder={t('linkPlaceholder')}
--                      onChange={(e) => setLinkUrl(e.target.value)}
--                      onKeyDown={(e) => {
--                        if (e.key === 'Enter' && linkUrl.trim()) applyLink()
--                        if (e.key === 'Escape') setLinkOpen(false)
--                      }}
--                    />
--                    <button type="button" disabled={!linkUrl.trim()} onClick={applyLink}>
--                      {t('linkApply')}
--                    </button>
--                  </span>
--                )}
--              </span>
--              <IconBtn title={t('blockLink')} disabled={off} onClick={onCopyBlockLink}>
--                <IconBlockLink size={ICON} />
+-                <IconHr size={ICON} />
 -              </IconBtn>
 -            </div>
 -          </div>
@@ -8724,39 +9172,34 @@ index 6a83202..62b343c 100644
 +                </div>
 +              </ResponsiveRibbonGroup>
  
--        {!sourceMode && <div className="rb-sep" />}
+-        <div className="rb-spacer" />
 +              <div className="rb-sep" />
  
--        {!sourceMode && (
--          <div className="ribbon-group">
--            <div className="ribbon-group-items">
--              <IconBtn
--                title={t('bulletList')}
--                active={state?.bullet}
--                disabled={off}
--                onClick={() => toggleList(editor, 'bullet')}
--              >
--                <IconBullets size={ICON} />
--              </IconBtn>
--              <IconBtn
--                title={t('orderedList')}
--                active={state?.ordered}
--                disabled={off}
--                onClick={() => toggleList(editor, 'ordered')}
--              >
--                <IconNumbered size={ICON} />
--              </IconBtn>
--              <IconBtn
--                title={t('taskList')}
--                active={state?.task}
--                disabled={off}
--                onClick={() => toggleList(editor, 'task')}
--              >
--                <IconTaskList size={ICON} />
--              </IconBtn>
--            </div>
--          </div>
--        )}
+-        <div className="ribbon-group">
+-          <div className="ribbon-group-items" ref={viewRowRef}>
+-            {inlineTools.map(({ key, node }) => (
+-              <Fragment key={key}>{node}</Fragment>
+-            ))}
+-            {foldedCount > 0 && (
+-              <span className="rb-more-wrap" ref={moreRef}>
+-                <IconBtn
+-                  title={t('ribbonMore')}
+-                  hasPopup
+-                  active={moreOpen}
+-                  onClick={() => setMoreOpen((v) => !v)}
+-                >
+-                  <IconMore size={ICON} />
+-                </IconBtn>
+-                {moreOpen && (
+-                  <div
+-                    className="rb-more-pop"
+-                    role="group"
+-                    aria-label={t('ribbonMore')}
+-                    onClick={(e) => {
+-                      // a command closes the flyout; a menu trigger keeps it as the menu's anchor
+-                      const btn = (e.target as Element).closest('button')
+-                      if (btn && !btn.hasAttribute('aria-haspopup')) setMoreOpen(false)
+-                    }}
 +              {/* 구획 4: MS Word 스타일 넓은 라이브 스타일 갤러리 */}
 +              <ResponsiveRibbonGroup label="스타일" icon={<IconStylesPane size={19} />}>
 +                <div className="ribbon-group-items">
@@ -8797,42 +9240,9 @@ index 6a83202..62b343c 100644
 +                  />
 +                </div>
 +              </ResponsiveRibbonGroup>
- 
--        {!sourceMode && <div className="rb-sep" />}
++
 +              <div className="rb-sep" />
- 
--        {!sourceMode && (
--          <div className="ribbon-group">
--            <div className="ribbon-group-items">
--              <IconBtn
--                title={t('insertTable')}
--                disabled={off}
--                onClick={() => editor && uiOp(editor, { op: 'insertTable', after: 'selection' })}
--              >
--                <IconTable size={ICON} />
--              </IconBtn>
--              <IconBtn
--                title={t('insertImage')}
--                disabled={off || !imageEnabled}
--                onClick={onInsertImage}
--              >
--                <IconPicture size={ICON} />
--              </IconBtn>
--              <IconBtn title={t('imageHostTitle')} onClick={onImageHost}>
--                <IconCloudUpload size={ICON} />
--              </IconBtn>
--              <IconBtn
--                title={t('insertHr')}
--                disabled={off}
--                onClick={() =>
--                  editor && uiOp(editor, { op: 'insertHorizontalRule', after: 'selection' })
--                }
--              >
--                <IconHr size={ICON} />
--              </IconBtn>
--            </div>
--          </div>
--        )}
++
 +              {/* 구획 5: 편집 (MS Word 스타일 찾기 · 바꾸기 · 모두 선택 3행 스택) */}
 +              <ResponsiveRibbonGroup label="편집" icon={<IconSearch size={19} />}>
 +                <div className="ribbon-group-items">
@@ -8905,7 +9315,11 @@ index 6a83202..62b343c 100644
 +                    disabled={off || !imageEnabled}
 +                    onMouseDown={(e) => e.preventDefault()}
 +                    onClick={onInsertImage}
-+                  >
+                   >
+-                    {foldedPresets.map(presetButton)}
+-                    {foldedPresets.length > 0 && <div className="rb-sep" />}
+-                    {foldedTools.map(({ key, node }) => (
+-                      <Fragment key={key}>{node}</Fragment>
 +                    <span className="rb-big-icon">
 +                      <IconPicture size={22} />
 +                    </span>
@@ -8943,35 +9357,9 @@ index 6a83202..62b343c 100644
 +                  </div>
 +                </div>
 +              </ResponsiveRibbonGroup>
- 
--        <div className="rb-spacer" />
++
 +              <div className="rb-sep" />
- 
--        <div className="ribbon-group">
--          <div className="ribbon-group-items" ref={viewRowRef}>
--            {inlineTools.map(({ key, node }) => (
--              <Fragment key={key}>{node}</Fragment>
--            ))}
--            {foldedCount > 0 && (
--              <span className="rb-more-wrap" ref={moreRef}>
--                <IconBtn
--                  title={t('ribbonMore')}
--                  hasPopup
--                  active={moreOpen}
--                  onClick={() => setMoreOpen((v) => !v)}
--                >
--                  <IconMore size={ICON} />
--                </IconBtn>
--                {moreOpen && (
--                  <div
--                    className="rb-more-pop"
--                    role="group"
--                    aria-label={t('ribbonMore')}
--                    onClick={(e) => {
--                      // a command closes the flyout; a menu trigger keeps it as the menu's anchor
--                      const btn = (e.target as Element).closest('button')
--                      if (btn && !btn.hasAttribute('aria-haspopup')) setMoreOpen(false)
--                    }}
++
 +              {/* 삽입 탭 구획 2: 구조 블록 (/명령 1:1 매핑) */}
 +              <ResponsiveRibbonGroup label="구조 블록" icon={<IconCalloutBtn size={19} />}>
 +                <div className="ribbon-group-items">
@@ -8995,11 +9383,7 @@ index 6a83202..62b343c 100644
 +                    disabled={off}
 +                    onMouseDown={(e) => e.preventDefault()}
 +                    onClick={() => editor && insertToggleBlock(editor)}
-                   >
--                    {foldedPresets.map(presetButton)}
--                    {foldedPresets.length > 0 && <div className="rb-sep" />}
--                    {foldedTools.map(({ key, node }) => (
--                      <Fragment key={key}>{node}</Fragment>
++                  >
 +                    <span className="rb-big-icon">
 +                      <IconToggleBtn size={22} />
 +                    </span>
@@ -9728,10 +10112,10 @@ index 6a83202..62b343c 100644
        <RibbonCollapseButton state={collapse} label={t('ribbonCollapse')} />
 diff --git a/apps/markdown/src/renderer/components/RightInspectorPane.tsx b/apps/markdown/src/renderer/components/RightInspectorPane.tsx
 new file mode 100644
-index 0000000..32fdd2e
+index 0000000..1f29f66
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/RightInspectorPane.tsx
-@@ -0,0 +1,266 @@
+@@ -0,0 +1,254 @@
 +import { useState } from 'react'
 +import type { Editor } from '@tiptap/core'
 +import type { OutlineItem } from '../editor/outline'
@@ -9819,7 +10203,6 @@ index 0000000..32fdd2e
 +interface Props {
 +  activeTab: RightInspectorTab
 +  onSelectTab: (tab: RightInspectorTab) => void
-+  onClose: () => void
 +  editor: Editor | null
 +  filePath: string | null
 +  fmText: string
@@ -9836,7 +10219,6 @@ index 0000000..32fdd2e
 +export function RightInspectorPane({
 +  activeTab,
 +  onSelectTab,
-+  onClose,
 +  editor,
 +  filePath,
 +  fmText,
@@ -9901,7 +10283,7 @@ index 0000000..32fdd2e
 +  }
 +
 +  return (
-+    <aside
++    <aside id="md-panel-right"
 +      className={`md-right-inspector${resizing ? ' is-resizing' : ''}`}
 +      style={{ width: `${width}px` }}
 +      aria-label="오른쪽 문서 정보 패널"
@@ -9961,16 +10343,6 @@ index 0000000..32fdd2e
 +            </button>
 +          )
 +        })}
-+        <button
-+          type="button"
-+          className="md-ri-close"
-+          data-tip="오른쪽 패널 닫기"
-+          title="오른쪽 패널 닫기"
-+          aria-label="오른쪽 패널 닫기"
-+          onClick={onClose}
-+        >
-+          ✕
-+        </button>
 +      </div>
 +
 +      <div className="md-ri-body">
@@ -19416,7 +19788,7 @@ index 78f2d60..fd7755b 100644
    if (!target.ok || 'canceled' in target) return target
    let task: import('pdfjs-dist').PDFDocumentLoadingTask | undefined
 diff --git a/apps/markdown/src/renderer/export/printHtml.ts b/apps/markdown/src/renderer/export/printHtml.ts
-index 3fe20d0..5830ac5 100644
+index 3fe20d0..e6f130e 100644
 --- a/apps/markdown/src/renderer/export/printHtml.ts
 +++ b/apps/markdown/src/renderer/export/printHtml.ts
 @@ -1,6 +1,8 @@
@@ -19634,7 +20006,7 @@ index 3fe20d0..5830ac5 100644
 +  // editor-only chrome (code block bar, page view end-filler footer, filter banners, separators) must not print
    for (const bar of clone.querySelectorAll(
 -    '.md-codeblock-bar, .md-diagram-error, .ProseMirror-separator',
-+    '.md-codeblock-bar, .md-diagram-error, .ProseMirror-separator, .md-pv-footer-widget, .md-table-filter-banner',
++    '.wiki-embed-resolved.wiki-embed-image, .wiki-embed-img-bar, .wiki-embed-controls, .wiki-embed-img-resizer, .wiki-embed-resizer, .md-fold-btn, .md-fold-badge, .md-codeblock-bar, .md-diagram-error, .ProseMirror-separator, .md-pv-footer-widget, .md-table-filter-banner',
    ))
      bar.remove()
 +  // remove screen-only margin offsets applied by Page View decoration
@@ -19719,6 +20091,32 @@ index f54d379..9c80137 100644
    </head>
    <body>
      <div id="root"></div>
+diff --git a/apps/markdown/src/renderer/main.tsx b/apps/markdown/src/renderer/main.tsx
+index b5d92c7..a5ac33d 100644
+--- a/apps/markdown/src/renderer/main.tsx
++++ b/apps/markdown/src/renderer/main.tsx
+@@ -1,6 +1,7 @@
+ import { createRoot } from 'react-dom/client'
+ import { htmlDir, htmlLang, type Lang } from '@genoffice/i18n'
+ import App from './App'
++import { LocalGraphView } from './components/LocalGraphView'
+ import { LocaleProvider } from './i18n/locale'
+ import { AiVisibilityProvider, editorChoiceSource, initialAppChoice } from './ai-visibility'
+ import type { DocTheme, UiTheme } from '../shared/ipc'
+@@ -65,10 +66,12 @@ void (async () => {
+   window.markdownApi?.onAiPanelPrefsChanged?.(applyAiPanelPrefs)
+   const choiceSource = editorChoiceSource()
+   const choice = await initialAppChoice(choiceSource)
++  const graph = new URLSearchParams(location.search).has('graph') ? await window.markdownApi.graphWindowSource() : null
+   createRoot(document.getElementById('root')!).render(
+     <LocaleProvider initial={lang}>
+       <AiVisibilityProvider source={choiceSource} initial={choice}>
+-        <App />
++        {graph ? <main className="md-graph-window"><LocalGraphView currentPath={graph.path}
++          editor={null} fmText="" popup={graph} onOpenNote={path => void window.markdownApi.openSourcePath(path)} /></main> : <App />}
+       </AiVisibilityProvider>
+     </LocaleProvider>,
+   )
 diff --git a/apps/markdown/src/renderer/page-view-prefs.ts b/apps/markdown/src/renderer/page-view-prefs.ts
 new file mode 100644
 index 0000000..71a70eb
@@ -20129,7 +20527,7 @@ index 7a44d4a..bfb205c 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..eb8ee8d 100644
+index 3226442..1e20173 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -20549,7 +20947,7 @@ index 3226442..eb8ee8d 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4523,3881 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4523,3880 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -23126,27 +23524,6 @@ index 3226442..eb8ee8d 100644
 +  font-weight: 600;
 +}
 +
-+.md-ri-close {
-+  flex-shrink: 0;
-+  width: 24px;
-+  height: 24px;
-+  margin: 0 2px 4px;
-+  border: none;
-+  border-radius: 5px;
-+  background: transparent;
-+  color: var(--text-muted);
-+  font-size: 12px;
-+  cursor: pointer;
-+  display: inline-flex;
-+  align-items: center;
-+  justify-content: center;
-+}
-+
-+.md-ri-close:hover {
-+  background: var(--border);
-+  color: var(--text);
-+}
-+
 +.md-ri-body {
 +  flex: 1;
 +  min-height: 0;
@@ -23614,8 +23991,9 @@ index 3226442..eb8ee8d 100644
 +  border-radius: 8px 0 0 8px;
 +}
 +
++.md-edge-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
++.md-panel-edges { padding-inline: 18px; }
 +.md-edge-toggle:hover {
-+  width: 24px;
 +  opacity: 1;
 +  color: var(--accent);
 +  border-color: var(--accent);
@@ -24431,8 +24809,27 @@ index 3226442..eb8ee8d 100644
 +
 +.md-print-preview { overflow: hidden; padding:0; }
 +.md-print-schematic:has(.gs-pl-live) { width:100%; height:100%; display:flex; }
++
++.md-graph-window { height: 100dvh; display: flex; padding: 8px; box-sizing: border-box; }
++.md-graph-window .md-local-graph { width: 100%; height: 100%; }
++.md-lg-depth-row { flex-wrap: wrap; }
++.md-window-quick-actions .gs-qp-main, .md-window-quick-actions .gs-qp-caret { color: white; }
++.md-window-quick-actions .gs-qp-menu { color: var(--text); -webkit-app-region: no-drag; }
++.md-document-split, .md-pane-body, .md-split-live, .md-split-other { display: flex; flex: 1; min-height: 0; min-width: 0; }
++.md-document-split.bottom, .md-split-live, .md-split-other, .md-pane-body { flex-direction: column; }
++.md-document-split.right > :last-child { border-inline-start: 1px solid var(--border); }
++.md-document-split.bottom > :last-child { border-top: 1px solid var(--border); }
++.md-pane-title { display:flex; justify-content:space-between; align-items:center; gap:6px; min-height:26px; padding:0 26px; background:var(--surface-subtle); font-size:12px; }
++.md-pane-title.active { box-shadow: inset 0 -2px var(--accent); }
++.md-pane-title button { padding:2px 4px; border:0; background:transparent; color:inherit; font:inherit; cursor:pointer; }
++.md-split-scroll { overflow:auto; flex:1; min-height:0; background:var(--bg); }
++.md-pane-mirror { pointer-events:none; }
++.md-pane-mirror > :is(.editor-scroll,.source-editor,.source-pane) { height:auto; overflow:visible; }
++
++.md-pane-title button:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
++.md-pane-title button[aria-label] { flex: none; }
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
-index 672ab54..3ee94c7 100644
+index 672ab54..f28b452 100644
 --- a/apps/markdown/src/shared/ipc.ts
 +++ b/apps/markdown/src/shared/ipc.ts
 @@ -17,6 +17,19 @@ export const MARKDOWN_CHANNELS = {
@@ -24557,7 +24954,7 @@ index 672ab54..3ee94c7 100644
    /** open any shell-routed document path (an AI answer's filenav citation) */
    openSourcePath(path: string): Promise<void>
 +  /** Always spawn a fresh independent MangoMD window for this path */
-+  openInNewWindow?(path: string): Promise<boolean>
++  openInNewWindow?(path: string, token?: string, move?: boolean): Promise<boolean>
 +  /** Switch the current window to another local Markdown/text file in-tab */
 +  switchFile?(path: string): Promise<{ ok: boolean; path?: string; text?: string }>
 +  /** List folders and files in a local directory (defaults to open document's folder) */
@@ -24573,7 +24970,18 @@ index 672ab54..3ee94c7 100644
    /**
     * Resolve every `[[target]]` in this document to a file. One walk for the
     * whole batch: a fifty-link document would otherwise pay fifty root
-@@ -600,6 +674,17 @@ export interface MarkdownApi {
+@@ -514,7 +588,9 @@ export interface MarkdownApi {
+   wikiBacklinks(path: string): Promise<WikiBacklink[]>
+   wikiTags(): Promise<{ tag: string; files: string[] }[]>
+   /** The vault's link graph, notes as nodes and resolved links as edges. */
+-  wikiGraph(): Promise<WikiGraph>
++  wikiGraph(nearby?: boolean): Promise<WikiGraph>
++  openGraphWindow(refs: string[], tags: string[]): Promise<boolean>
++  graphWindowSource(): Promise<{ path: string; refs: string[]; tags: string[] } | null>
+   /** Headless export mode: the PDF path this hidden renderer must export to, null in normal use */
+   consumeHeadlessExport(): Promise<string | null>
+   /** Headless export mode: report the export outcome so the main process can quit */
+@@ -600,6 +676,17 @@ export interface MarkdownApi {
    readImage(src: string): Promise<ImageData | null>
    /** Save a displayed image (md-asset://, data: or remote URL) through a Save dialog */
    saveImageAs(src: string): Promise<{ ok: boolean; path?: string; error?: string }>
@@ -24591,7 +24999,7 @@ index 672ab54..3ee94c7 100644
    /** Native context menu "View Image" → renderer opens the viewer */
    onViewImage(handler: (src: string) => void): () => void
    /** Shell menu export → renderer serializes and calls exportDocx/exportPdf */
-@@ -631,6 +716,7 @@ export interface MarkdownApi {
+@@ -631,6 +718,7 @@ export interface MarkdownApi {
    getLanguage(): Promise<Lang>
    onLanguageChanged(handler: (lang: Lang) => void): () => void
    getTheme(): Promise<UiTheme>
@@ -25722,10 +26130,28 @@ index e8628d8..c72e4b6 100644
  
    it('counts the pages of the chosen range in the diagram, without drawing the preview again', async () => {
 diff --git a/apps/markdown/tests/print-html.test.ts b/apps/markdown/tests/print-html.test.ts
-index 19f6046..50206cb 100644
+index 19f6046..be79091 100644
 --- a/apps/markdown/tests/print-html.test.ts
 +++ b/apps/markdown/tests/print-html.test.ts
-@@ -50,7 +50,7 @@ describe('buildPrintHtml', () => {
+@@ -15,6 +15,17 @@ function editorRoot(innerHtml: string): HTMLElement {
+ }
+ 
+ describe('buildPrintHtml', () => {
++  it('prints the displayed attachment and heading without editor controls or duplicate syntax', () => {
++    const root = editorRoot('<h2><button class="md-fold-btn">▾</button>Heading</h2>' +
++      '<span class="wiki-embed wiki-embed-resolved wiki-embed-image">![[photo.png]]</span>' +
++      '<span class="wiki-embed-img-wrap"><img src="photo.png"><span class="wiki-embed-img-bar"><button>링크로 보기</button></span></span>' +
++      '<code>![[example.png]]</code>')
++    const page = new DOMParser().parseFromString(buildPrintHtml(root, 'Notes'), 'text/html').body
++    expect(page.textContent?.trim()).toBe('Heading![[example.png]]')
++    expect(page.querySelector('button')).toBeNull()
++    expect(page.querySelector('img')?.getAttribute('src')).toBe('photo.png')
++  })
++
+   it('builds a self-contained document with base, title, and styles', () => {
+     const html = buildPrintHtml(editorRoot('<h1>Hello</h1><p>World</p>'), 'Notes')
+     expect(html).toContain('<!doctype html>')
+@@ -50,7 +61,7 @@ describe('buildPrintHtml', () => {
      // are given, so this rule decides where the text sits on paper.
      const html = buildPrintHtml(editorRoot('<p>x</p>'), 'Notes')
      const margins = [...html.matchAll(/@page\s*\{[^}]*?margin:\s*([^;]+);/g)].map((m) => m[1])
@@ -26208,7 +26634,7 @@ index 0000000..5ae6df1
 +  })
 +})
 diff --git a/apps/markdown/tests/wiki-index.test.ts b/apps/markdown/tests/wiki-index.test.ts
-index 478d467..c0564a8 100644
+index 478d467..1985f7a 100644
 --- a/apps/markdown/tests/wiki-index.test.ts
 +++ b/apps/markdown/tests/wiki-index.test.ts
 @@ -15,6 +15,7 @@ import {
@@ -26224,14 +26650,14 @@ index 478d467..c0564a8 100644
  })
  
 +describe('localWikiGraph', () => {
-+  it('returns four hops in either direction, with tags and missing targets', async () => {
++  it('returns five hops in either direction, with tags and missing targets', async () => {
 +    const root = vault({
 +      'A.md': '[[B]] [[Absent]] #group', 'B.md': '[[C]]', 'C.md': '[[D]]',
-+      'D.md': '[[E]]', 'E.md': '[[F]]', 'F.md': '', 'Incoming.md': '[[A]]',
++      'D.md': '[[E]]', 'E.md': '[[F]]', 'F.md': '[[G]]', 'G.md': '', 'Incoming.md': '[[A]]',
 +    })
 +    const graph = await localWikiGraph(root, join(root, 'A.md'), nodeVaultFs())
 +    expect(graph.nodes.map(n => n.name).sort()).toEqual(
-+      ['A', 'B', 'C', 'D', 'E', 'Incoming', 'Absent', '#group'].sort(),
++      ['A', 'B', 'C', 'D', 'E', 'F', 'Incoming', 'Absent', '#group'].sort(),
 +    )
 +    expect(graph.nodes.find(n => n.name === 'Absent')?.kind).toBe('missing')
 +    expect(graph.edges).toContainEqual({ from: join(root, 'Incoming.md'), to: join(root, 'A.md'), target: 'A' })
@@ -26483,10 +26909,10 @@ index 0000000..20c23a9
 +}
 diff --git a/apps/shell/src/main/mango.ts b/apps/shell/src/main/mango.ts
 new file mode 100644
-index 0000000..e1e00ef
+index 0000000..d7213c3
 --- /dev/null
 +++ b/apps/shell/src/main/mango.ts
-@@ -0,0 +1,466 @@
+@@ -0,0 +1,484 @@
 +import { setAppChoiceSource, APP_CHOICE_CHANNELS } from '@genoffice/electron-utils/app-choice'
 +import { setAiRunGuard } from '@genoffice/electron-utils/ai-run-guard'
 +import {
@@ -26589,7 +27015,7 @@ index 0000000..e1e00ef
 +  }
 +}
 +
-+function openMarkdown(path?: string, forceNewWindow = false) {
++function openMarkdown(path?: string, forceNewWindow = false, query?: Record<string, string>) {
 +  if (path !== undefined) {
 +    if (!textPath(path)) return false
 +    if (!forceNewWindow) {
@@ -26640,7 +27066,7 @@ index 0000000..e1e00ef
 +      })
 +  })
 +  win.on('closed', () => editors.delete(id))
-+  void win.loadURL(rendererUrl(undefined, 'markdown')).catch(report)
++  void win.loadURL(rendererUrl(undefined, 'markdown', query)).catch(report)
 +  return true
 +}
 +
@@ -26751,9 +27177,27 @@ index 0000000..e1e00ef
 +    if (err) report(Error(err))
 +    return err === ''
 +  })
-+  ipcMain.handle('home:open-path-new-window', async (_event, target: unknown) => {
++  const graphSources = new Map<number, {path: string; refs: string[]; tags: string[]}>()
++  ipcMain.handle('mango:graph-source', e => graphSources.get(e.sender.id) ?? null)
++  ipcMain.handle('mango:open-graph', async (e, refs, tags) => {
++    const path = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id)
++    if (!editors.has(e.sender.id) || e.senderFrame !== e.sender.mainFrame || !path) return false
++    if (![refs, tags].every(list => Array.isArray(list) && list.every(value => typeof value === 'string'))) return false
++    const win = new BrowserWindow({title: basename(path) + ' — 그래프', width: 1040, height: 780,
++      autoHideMenuBar: true, show: false, webPreferences: {preload: join(editorRoot, 'preload/index.js'),
++      sandbox: true, contextIsolation: true, nodeIntegration: false}})
++    const id = win.webContents.id
++    graphSources.set(id, {path, refs, tags})
++    grantAndTrack(win.webContents, path)
++    win.on('page-title-updated', event => event.preventDefault())
++    win.on('closed', () => graphSources.delete(id))
++    win.once('ready-to-show', () => win.show())
++    await win.loadURL(rendererUrl(undefined, 'markdown', {graph: '1'}))
++    return true
++  })
++  ipcMain.handle('home:open-path-new-window', async (_event, target: unknown, token?: string, move?: boolean) => {
 +    if (typeof target !== 'string' || !existsSync(target)) return false
-+    if (textPath(target)) return openMarkdown(target, true)
++    if (textPath(target)) return openMarkdown(target, true, typeof token === "string" && /^[0-9a-f-]{36}$/i.test(token) ? {tab: token, move: move ? "1" : "0"} : undefined)
 +    const err = await shell.openPath(target)
 +    if (err) report(Error(err))
 +    return err === ''

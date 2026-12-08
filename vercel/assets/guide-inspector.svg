@@ -7,7 +7,7 @@
     <text x="12" y="33" font-size="10.5" fill="#585b53">속성 · 태그 · 링크(백/아웃) · 그래프</text>
 
     <rect y="48" width="236" height="40" rx="8" fill="#ffffff" stroke="#e9d5ff"/>
-    <text x="12" y="66" font-size="11.5" font-weight="700" fill="#185abd">② 연결 깊이(1~4단계)</text>
+    <text x="12" y="66" font-size="11.5" font-weight="700" fill="#185abd">② 연결 깊이(1~5단계)</text>
     <text x="12" y="81" font-size="10.5" fill="#585b53">현재 문서 중심으로 연결 범위 조절</text>
 
     <rect y="96" width="236" height="40" rx="8" fill="#ffffff" stroke="#e9d5ff"/>
