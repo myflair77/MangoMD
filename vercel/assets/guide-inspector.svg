@@ -7,7 +7,7 @@
     <text x="12" y="33" font-size="10.5" fill="#585b53">속성 · 태그 · 링크(백/아웃) · 그래프</text>
 
     <rect y="48" width="236" height="40" rx="8" fill="#ffffff" stroke="#e9d5ff"/>
-    <text x="12" y="66" font-size="11.5" font-weight="700" fill="#185abd">② 연결 깊이(1~3단계 · 전체)</text>
+    <text x="12" y="66" font-size="11.5" font-weight="700" fill="#185abd">② 연결 깊이(1~4단계)</text>
     <text x="12" y="81" font-size="10.5" fill="#585b53">현재 문서 중심으로 연결 범위 조절</text>
 
     <rect y="96" width="236" height="40" rx="8" fill="#ffffff" stroke="#e9d5ff"/>
@@ -31,11 +31,9 @@
 
   <!-- Depth & Checkbox Bar -->
   <rect x="282" y="48" width="252" height="24" rx="6" fill="#f8fafc" stroke="#e2e8f0"/>
-  <rect x="286" y="51" width="38" height="18" rx="4" fill="#185abd"/>
-  <text x="305" y="63" font-size="9" font-weight="700" text-anchor="middle" fill="#ffffff">1단계</text>
-  <text x="344" y="63" font-size="9" text-anchor="middle" fill="#64748b">2단계</text>
-  <text x="382" y="63" font-size="9" text-anchor="middle" fill="#64748b">3단계</text>
-  <text x="458" y="63" font-size="9.5" fill="#334155">☑ 첨부파일 표시</text>
+  <rect x="286" y="51" width="110" height="18" rx="4" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="341" y="63" font-size="9.5" text-anchor="middle" fill="#334155">연결 깊이 · 1단계 ▾</text>
+  <text x="474" y="63" font-size="9.5" text-anchor="middle" fill="#334155">그래프 설정</text>
 
   <!-- Mini Graph -->
   <line x1="408" y1="138" x2="338" y2="104" stroke="#cbd5e1" stroke-width="1.5"/>

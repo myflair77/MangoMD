@@ -22,7 +22,7 @@
   <text x="416" y="102" font-size="13" fill="#475569">• A4 쪽 보기 · 워터마크 · 머리말/꼬리말</text>
   <text x="416" y="126" font-size="13" fill="#475569">• 오른쪽 패널 (속성 · 태그 · 백링크 · 그래프)</text>
   <text x="416" y="150" font-size="13" fill="#475569">• 자동 로컬 스냅샷 비교(Diff) 및 안전 복원</text>
-  <text x="416" y="176" font-size="11.5" font-weight="700" fill="#7c3aed">연결 깊이(1~3단계) · 첨부파일까지 시각화</text>
+  <text x="416" y="176" font-size="11.5" font-weight="700" fill="#7c3aed">연결 깊이(1~4단계) · 첨부파일까지 시각화</text>
 
   <!-- Arrow 2 -->
   <text x="746" y="118" font-size="28" font-weight="700" text-anchor="middle" fill="#df9d26">➜</text>
