@@ -219,11 +219,192 @@ index 0000000..2b4005f
 +  if (relocated > 0) await writeHistory(userDataDir, history).catch(() => {})
 +  return { relocated, errors }
 +}
+diff --git a/apps/markdown/src/main/explorer.ts b/apps/markdown/src/main/explorer.ts
+new file mode 100644
+index 0000000..7aeb69b
+--- /dev/null
++++ b/apps/markdown/src/main/explorer.ts
+@@ -0,0 +1,173 @@
++import { app, ipcMain, shell, type WebContents } from 'electron'
++import { execFile } from 'node:child_process'
++import { existsSync } from 'node:fs'
++import { opendir, stat } from 'node:fs/promises'
++import { dirname, isAbsolute, join, resolve } from 'node:path'
++import { MARKDOWN_CHANNELS as channels, type FileSearchRequest } from '../shared/ipc'
++import { compileSearch } from '../shared/search-expression'
++
++function drives() {
++  if (process.platform !== 'win32') return ['/']
++  return Array.from({ length: 26 }, (_, i) => String.fromCharCode(65 + i) + ':\\').filter(
++    existsSync,
++  )
++}
++
++function shortcuts() {
++  return [
++    { path: app.getPath('desktop'), label: '바탕 화면' },
++    { path: app.getPath('downloads'), label: '다운로드' },
++  ]
++}
++
++async function* scanNames(roots: string[], query: string, sensitive: boolean, signal: AbortSignal) {
++  const filter = compileSearch(query, sensitive)
++  const visited = new Set<string>()
++  let level = roots
++  let batch: string[] = []
++  let lastYield = Date.now()
++  while (level.length && !signal.aborted) {
++    const next: string[] = []
++    for (const directory of level) {
++      if (signal.aborted) return
++      const key =
++        process.platform === 'win32' ? resolve(directory).toLowerCase() : resolve(directory)
++      if (visited.has(key)) continue
++      visited.add(key)
++      try {
++        for await (const entry of await opendir(directory)) {
++          if (signal.aborted) return
++          const path = join(directory, entry.name)
++          if (entry.isDirectory()) next.push(path)
++          else if (
++            filter.test(entry.name) &&
++            (entry.isFile() ||
++              (entry.isSymbolicLink() && (await stat(path).catch(() => null))?.isFile()))
++          )
++            batch.push(path)
++          if (batch.length >= 100 || Date.now() - lastYield >= 120) {
++            yield batch
++            batch = []
++            lastYield = Date.now()
++          }
++        }
++      } catch {
++        /* Inaccessible folders and drives removed during a scan. */
++      }
++    }
++    level = next
++  }
++  if (batch.length && !signal.aborted) yield batch
++}
++
++// Coalesce visible rows into one Shell call batch. Paths travel on stdin, never in a command.
++const iconQueue: Array<{ path: string; finish: (value: string) => void }> = []
++let iconsRunning = false
++function flushIcons() {
++  const batch = iconQueue.splice(0, 64)
++  if (!batch.length) {
++    iconsRunning = false
++    return
++  }
++  const child = execFile(
++    join(process.resourcesPath, 'ShellIcons.exe'),
++    [],
++    {
++      encoding: 'utf8',
++      windowsHide: true,
++      timeout: 8000,
++      maxBuffer: 2 * 1024 * 1024,
++    },
++    (error, stdout) => {
++      const lines = error ? [] : stdout.split(/\r?\n/)
++      batch.forEach((entry, index) =>
++        entry.finish(lines[index] ? 'data:image/png;base64,' + lines[index] : ''),
++      )
++      flushIcons()
++    },
++  )
++  child.stdin?.on('error', () => {}) // exit/timeout already resolves the batch above
++  child.stdin?.end(
++    batch.map((entry) => Buffer.from(entry.path).toString('base64')).join('\n') + '\n',
++  )
++}
++
++function shellIcon(path: string): Promise<string> {
++  return new Promise((finish) => {
++    iconQueue.push({ path, finish })
++    if (!iconsRunning) {
++      iconsRunning = true
++      setTimeout(flushIcons, 12)
++    }
++  })
++}
++
++type Scan = { id: string; iterator: ReturnType<typeof scanNames>; controller: AbortController }
++
++export function registerExplorer(getDocument: (id: number) => string | undefined | null) {
++  const scans = new WeakMap<WebContents, Scan>()
++  const observed = new WeakSet<WebContents>()
++  const stopScan = (wc: WebContents) => {
++    const scan = scans.get(wc)
++    if (!scan) return
++    scan.controller.abort()
++    void scan.iterator.return(undefined)
++    scans.delete(wc)
++  }
++  ipcMain.handle(channels.listRoots, drives)
++  ipcMain.handle(channels.explorerShortcuts, shortcuts)
++  ipcMain.handle(channels.fileIcon, async (_e, path: string) => {
++    if (typeof path !== 'string' || !isAbsolute(path) || /^\\\\[.?]\\/.test(path)) return ''
++    if (process.platform === 'win32') {
++      const icon = await shellIcon(path)
++      if (icon) return icon
++    }
++    return (await app.getFileIcon(path, { size: 'small' })).toDataURL()
++  })
++  ipcMain.handle(channels.openAssociatedFile, async (e, path: string) => {
++    if (
++      e.senderFrame !== e.sender.mainFrame ||
++      typeof path !== 'string' ||
++      !isAbsolute(path) ||
++      /^\\\\[.?]\\/.test(path) ||
++      /\.(md|markdown)$/i.test(path) ||
++      !(await stat(path)).isFile()
++    )
++      return
++    const message = await shell.openPath(path)
++    if (message) throw Error(message)
++  })
++  ipcMain.handle(channels.searchFileNames, async (event, request: FileSearchRequest) => {
++    const wc = event.sender
++    let scan = scans.get(wc)
++    if (request.cancel) {
++      if (scan?.id === request.id) stopScan(wc)
++      return { paths: [], done: true }
++    }
++    if (typeof request.query === 'string') {
++      stopScan(wc)
++      if (!observed.has(wc)) {
++        observed.add(wc)
++        wc.once('destroyed', () => stopScan(wc))
++      }
++      const doc = getDocument(wc.id)
++      const roots = [...(doc ? [dirname(doc)] : []), ...shortcuts().map((s) => s.path), ...drives()]
++      const controller = new AbortController()
++      scan = {
++        id: request.id,
++        iterator: scanNames(
++          roots,
++          request.query,
++          request.caseSensitive === true,
++          controller.signal,
++        ),
++        controller,
++      }
++      scans.set(wc, scan)
++    }
++    if (!scan || scan.id !== request.id) return { paths: [], done: true }
++    const batch = await scan.iterator.next()
++    if (batch.done && scans.get(wc) === scan) scans.delete(wc)
++    return { paths: batch.value ?? [], done: !!batch.done }
++  })
++}
 diff --git a/apps/markdown/src/main/markdown-main.ts b/apps/markdown/src/main/markdown-main.ts
-index 8b07137..b7dce54 100644
+index 8b07137..bf4fb85 100644
 --- a/apps/markdown/src/main/markdown-main.ts
 +++ b/apps/markdown/src/main/markdown-main.ts
-@@ -1,5 +1,6 @@
+@@ -1,5 +1,8 @@
++import { registerExplorer } from './explorer'
++import { compileSearch, termPattern } from '../shared/search-expression'
 +// MangoMD Markdown main process
  import { existsSync } from 'node:fs'
 -import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -231,7 +412,7 @@ index 8b07137..b7dce54 100644
  import { basename, dirname, extname, join, relative, resolve } from 'node:path'
  import { pathToFileURL } from 'node:url'
  import {
-@@ -44,15 +45,6 @@ import {
+@@ -44,15 +47,6 @@ import {
  } from '@genoffice/electron-utils/print-arranged'
  import { askBeforeMakeAndOpen } from '@genoffice/electron-utils/editor-entrance'
  import { createI18n, getUiLang } from '@genoffice/i18n'
@@ -247,7 +428,7 @@ index 8b07137..b7dce54 100644
  import { ImageExportSessions } from './image-export'
  import { printMarkdownDocument } from './print-document'
  import { printMarkdownPdf } from './print-pdf'
-@@ -73,6 +65,12 @@ import {
+@@ -73,6 +67,12 @@ import {
    rollbackPreparedSaveAsAssets,
    writeImageIntoOwnedAssets,
  } from './asset-lifecycle'
@@ -260,7 +441,7 @@ index 8b07137..b7dce54 100644
  import { createMarkdownConversionSession, writeMarkdownConversion } from './conversion-lifecycle'
  import { normalizeMarkdownTheme, type MarkdownTheme } from '../shared/markdown-theme'
  import { confirmOdtReport, exportOdt, odtFilterName } from './odt-export'
-@@ -597,9 +595,9 @@ export function configureMarkdownRuntime(paths: RuntimePaths): void {
+@@ -597,9 +597,9 @@ export function configureMarkdownRuntime(paths: RuntimePaths): void {
  /** After a successful Markdown → PDF export: open the file in a PDF tab (shell)
   * or reveal it in the folder (standalone). Tab-opening failure must not
   * report the export itself as failed — the file is already persisted. */
@@ -272,7 +453,7 @@ index 8b07137..b7dce54 100644
    try {
      if (runtime.openGeneratedPath?.(path)) return
    } catch (err) {
-@@ -610,11 +608,11 @@ function openExportedPdf(path: string): void {
+@@ -610,11 +610,11 @@ function openExportedPdf(path: string): void {
  
  /** Open path per view, queued at tab creation; the renderer consumes it after mount.
   * Kept until the view is destroyed so a reload (View > Reload) consumes it again. */
@@ -286,7 +467,7 @@ index 8b07137..b7dce54 100644
  /** Unsaved-changes flags mirrored from the renderer; drives the save prompt before closing a tab/window */
  const dirtyByWc = new Set<number>()
  const closeSaveWaiters = new Map<number, (ok: boolean) => void>()
-@@ -1178,28 +1176,7 @@ const imageExports = new ImageExportSessions()
+@@ -1178,28 +1178,7 @@ const imageExports = new ImageExportSessions()
  
  let ipcRegistered = false
  
@@ -316,7 +497,7 @@ index 8b07137..b7dce54 100644
    if (ipcRegistered) return
    ipcRegistered = true
  
-@@ -1241,7 +1218,38 @@ function registerMarkdownIpc(): void {
+@@ -1241,7 +1220,38 @@ function registerMarkdownIpc(): void {
      const bytes = await readFile(path)
      // The reader's copy: this view's save guard compares against this state
      await rememberDiskState(e.sender.id, path, bytes)
@@ -356,7 +537,7 @@ index 8b07137..b7dce54 100644
    })
  
    ipcMain.handle(MARKDOWN_CHANNELS.recoveryOpen, (e) => recovery.resolveOpen(e.sender))
-@@ -1250,16 +1258,254 @@ function registerMarkdownIpc(): void {
+@@ -1250,16 +1260,250 @@ function registerMarkdownIpc(): void {
      recovery.writeCopy(e.sender, typeof text === 'string' ? text : null),
    )
  
@@ -384,17 +565,7 @@ index 8b07137..b7dce54 100644
 +    },
 +  )
 +
-+  ipcMain.handle(MARKDOWN_CHANNELS.listRoots, async (): Promise<string[]> => {
-+    if (process.platform === 'win32') {
-+      const drives: string[] = []
-+      for (let code = 65; code <= 90; code++) {
-+        const root = `${String.fromCharCode(code)}:\\`
-+        if (existsSync(root)) drives.push(root)
-+      }
-+      return drives
-+    }
-+    return ['/']
-+  })
++  registerExplorer(id => savePathByWc.get(id) ?? openPathByWc.get(id))
 +
 +  ipcMain.handle(
 +    MARKDOWN_CHANNELS.searchVault,
@@ -402,8 +573,7 @@ index 8b07137..b7dce54 100644
 +      const rawQuery = typeof request?.query === 'string' ? request.query.trim() : ''
 +      if (!rawQuery) return []
 +      const caseSensitive = request?.caseSensitive === true
-+      const needle = caseSensitive ? rawQuery : rawQuery.toLowerCase()
-+      const qLen = rawQuery.length
++      const expression = compileSearch(rawQuery, caseSensitive)
 +
 +      const SKIP_DIR_NAMES = new Set([
 +        'windows',
@@ -510,11 +680,17 @@ index 8b07137..b7dce54 100644
 +              const info = await stat(full)
 +              if (info.size > 2 * 1024 * 1024) continue
 +              const content = await readFile(full, 'utf8')
++              const terms = expression.matchingTerms(content)
++              if (!terms) continue
++              const pattern = terms.length ? termPattern(terms, caseSensitive) : /^.{1,64}/u
 +              const lines = content.split(/\r?\n/)
 +              for (let i = 0; i < lines.length && hits.length < MAX_HITS; i++) {
 +                const lineText = lines[i]
-+                const hay = caseSensitive ? lineText : lineText.toLowerCase()
-+                for (let idx = hay.indexOf(needle); idx !== -1 && hits.length < MAX_HITS; idx = hay.indexOf(needle, idx + qLen)) {
++                const matches = terms.length ? lineText.matchAll(pattern) : [pattern.exec(lineText)]
++                for (const match of matches) {
++                  if (!match || hits.length >= MAX_HITS) break
++                  const idx = match.index!
++                  const qLen = match[0].length
 +                  const sStart = Math.max(0, idx - 18)
 +                  const sEnd = Math.min(lineText.length, idx + qLen + 26)
 +                  hits.push({
@@ -527,6 +703,7 @@ index 8b07137..b7dce54 100644
 +                    after: lineText.slice(idx + qLen, sEnd) + (sEnd < lineText.length ? '…' : ''),
 +                  })
 +                }
++                if (!terms.length && lineText.length) break
 +              }
 +            } catch {
 +              /* unreadable file */
@@ -553,11 +730,11 @@ index 8b07137..b7dce54 100644
 +        const folders: Array<{ name: string; path: string }> = []
 +        const files: Array<{ name: string; file: string; path: string; ext: string; isMarkdown: boolean }> = []
 +        for (const ent of entries) {
-+          if (ent.name.startsWith('.') || ent.name === 'node_modules') continue
 +          const full = join(targetDir, ent.name)
-+          if (ent.isDirectory()) {
++          const type = ent.isSymbolicLink() ? await stat(full).catch(() => null) : ent
++          if (type?.isDirectory()) {
 +            folders.push({ name: ent.name, path: full })
-+          } else if (ent.isFile()) {
++          } else if (type?.isFile()) {
 +            const ext = extname(ent.name).replace(/^\./, '').toLowerCase()
 +            const isMarkdown = ext === 'md' || ext === 'markdown'
 +            const name = isMarkdown ? basename(ent.name, extname(ent.name)) : ent.name
@@ -614,7 +791,7 @@ index 8b07137..b7dce54 100644
          vaultFs,
        )
        // a Map is structured-cloneable but arrives as an empty object; ship the
-@@ -1277,16 +1523,21 @@ function registerMarkdownIpc(): void {
+@@ -1277,16 +1521,21 @@ function registerMarkdownIpc(): void {
      typeof path === 'string' ? takeWikiFragment(path) : '',
    )
  
@@ -642,7 +819,7 @@ index 8b07137..b7dce54 100644
      },
    )
  
-@@ -1299,25 +1550,32 @@ function registerMarkdownIpc(): void {
+@@ -1299,25 +1548,32 @@ function registerMarkdownIpc(): void {
        // saved path wins (Save As moved it), the opened path is the fallback
        const fromPath = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id) ?? ''
        const made = await createWikiNote(target, {
@@ -686,7 +863,7 @@ index 8b07137..b7dce54 100644
    )
  
    ipcMain.handle(
-@@ -1378,7 +1636,10 @@ function registerMarkdownIpc(): void {
+@@ -1378,7 +1634,10 @@ function registerMarkdownIpc(): void {
            // the export menu writes). The document keeps its path, unsaved edits
            // and assets; nothing below is a save.
            try {
@@ -698,7 +875,7 @@ index 8b07137..b7dce54 100644
              await writeFile(target, pdf)
              openExportedPdf(target)
              return done({ ok: true, path: target, exported: 'pdf' })
-@@ -1454,6 +1715,7 @@ function registerMarkdownIpc(): void {
+@@ -1454,6 +1713,7 @@ function registerMarkdownIpc(): void {
            }
          }
          if (isNewPath) fileSavedHook?.(e.sender, target)
@@ -706,7 +883,7 @@ index 8b07137..b7dce54 100644
          return done({
            ok: true,
            path: target,
-@@ -1479,9 +1741,153 @@ function registerMarkdownIpc(): void {
+@@ -1479,9 +1739,153 @@ function registerMarkdownIpc(): void {
      })
      const source = picked.filePaths[0]
      if (picked.canceled || !source) return null
@@ -861,7 +1038,7 @@ index 8b07137..b7dce54 100644
    ipcMain.handle(
      MARKDOWN_CHANNELS.saveImage,
      async (e, data: { base64?: unknown; ext?: unknown }): Promise<string | null> => {
-@@ -1490,38 +1896,9 @@ function registerMarkdownIpc(): void {
+@@ -1490,38 +1894,9 @@ function registerMarkdownIpc(): void {
        if (!docPath || typeof data?.base64 !== 'string' || !data.base64) return null
        if (!EXPORT_IMAGE_EXTS.includes(ext)) return null
        if (data.base64.length > Math.ceil(MAX_PASTED_IMAGE_BYTES / 3) * 4) return null
@@ -903,7 +1080,7 @@ index 8b07137..b7dce54 100644
      },
    )
  
-@@ -1819,8 +2196,9 @@ function registerMarkdownIpc(): void {
+@@ -1819,8 +2194,9 @@ function registerMarkdownIpc(): void {
        const win =
          BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow() ?? undefined
        // Headless export has no dialog to authorize a path; the CLI already chose one.
@@ -914,7 +1091,7 @@ index 8b07137..b7dce54 100644
            ? { canceled: false, filePath: request.outPath }
            : await showSaveDialogWithMemory(
                dialog,
-@@ -1833,9 +2211,12 @@ function registerMarkdownIpc(): void {
+@@ -1833,9 +2209,12 @@ function registerMarkdownIpc(): void {
              )
        if (picked.canceled || !picked.filePath) return { ok: true, canceled: true }
        try {
@@ -929,7 +1106,7 @@ index 8b07137..b7dce54 100644
          return { ok: true, path: picked.filePath }
        } catch (err) {
          return { ok: false, error: err instanceof Error ? err.message : String(err) }
-@@ -1983,7 +2364,10 @@ function registerMarkdownIpc(): void {
+@@ -1983,7 +2362,10 @@ function registerMarkdownIpc(): void {
              String(request.suggestedName || tm('untitledFile')),
            )
          }
@@ -941,7 +1118,7 @@ index 8b07137..b7dce54 100644
          if (e.sender.isDestroyed()) throw new Error('Document closed during export')
          return { ok: true, id, pdfBase64: pdf.toString('base64') }
        } catch (err) {
-@@ -2052,7 +2436,7 @@ function registerMarkdownIpc(): void {
+@@ -2052,7 +2434,7 @@ function registerMarkdownIpc(): void {
    ipcMain.handle(MARKDOWN_CHANNELS.getLanguage, () => getUiLang())
  }
  
@@ -1060,7 +1237,7 @@ index d24fae2..8d16daf 100644
  
  export async function listWikiNotes(
 diff --git a/apps/markdown/src/preload/index.ts b/apps/markdown/src/preload/index.ts
-index 9e79b3e..22e11df 100644
+index 9e79b3e..a6261f1 100644
 --- a/apps/markdown/src/preload/index.ts
 +++ b/apps/markdown/src/preload/index.ts
 @@ -1,26 +1,10 @@
@@ -1175,20 +1352,23 @@ index 9e79b3e..22e11df 100644
    consumePending: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.consumePending),
    takeSeed: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.seedTake),
    takeNoteAppend: () =>
-@@ -115,6 +27,12 @@ const api: MarkdownApi = {
+@@ -115,6 +27,15 @@ const api: MarkdownApi = {
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.noteAppendReady, listener)
    },
    openSourcePath: (path: string) => ipcRenderer.invoke('home:open-path', path),
 +  openInNewWindow: (path: string) => ipcRenderer.invoke('home:open-path-new-window', path),
 +  switchFile: (path: string) => ipcRenderer.invoke(MARKDOWN_CHANNELS.switchFile, path),
 +  listDir: (dirPath?: string) => ipcRenderer.invoke(MARKDOWN_CHANNELS.listDir, dirPath),
++  explorerShortcuts: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.explorerShortcuts),
++  fileIcon: (path: string) => ipcRenderer.invoke(MARKDOWN_CHANNELS.fileIcon, path),
++  searchFileNames: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.searchFileNames, request),
 +  listRoots: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.listRoots),
 +  searchVault: (request: { query: string; caseSensitive?: boolean }) =>
 +    ipcRenderer.invoke(MARKDOWN_CHANNELS.searchVault, request),
    resolveWikiLinks: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.resolveWikiLinks, request),
    rememberWikiFragment: (path, fragment) =>
      ipcRenderer.invoke(MARKDOWN_CHANNELS.rememberWikiFragment, path, fragment),
-@@ -165,6 +83,11 @@ const api: MarkdownApi = {
+@@ -165,6 +86,11 @@ const api: MarkdownApi = {
    saveImage: (data) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImage, data),
    readImage: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.readImage, src),
    saveImageAs: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImageAs, src),
@@ -1200,7 +1380,7 @@ index 9e79b3e..22e11df 100644
    getMarkdownTheme: async () => {
      const result: unknown = await ipcRenderer.invoke(MARKDOWN_CHANNELS.getMarkdownTheme)
      return normalizeMarkdownTheme(result)
-@@ -211,6 +134,7 @@ const api: MarkdownApi = {
+@@ -211,6 +137,7 @@ const api: MarkdownApi = {
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.languageChanged, listener)
    },
    getTheme: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.getTheme),
@@ -1208,7 +1388,7 @@ index 9e79b3e..22e11df 100644
    onThemeChanged: (handler) => {
      const listener = (_e: Electron.IpcRendererEvent, theme: UiTheme) => handler(theme)
      ipcRenderer.on(MARKDOWN_CHANNELS.themeChanged, listener)
-@@ -231,73 +155,15 @@ const api: MarkdownApi = {
+@@ -231,73 +158,25 @@ const api: MarkdownApi = {
      ipcRenderer.on(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
    },
@@ -1283,8 +1463,18 @@ index 9e79b3e..22e11df 100644
 -contextBridge.exposeInMainWorld('aiOfficeGenerateEditor', generateEditorBridge())
  // open documents dragged from the OS onto this tab as a new shell tab
  installDropOpenBridge()
++
++// Only a physical double-click on a file in the explorer may hand it to the OS.
++window.addEventListener('dblclick', event => {
++  if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return
++  const row = event.target.closest<HTMLButtonElement>('button[data-associated-file]')
++  const pane = document.querySelector('.app-main > .md-left-sidebar .md-explorer-list')
++  if (!row?.dataset.associatedFile || !pane?.contains(row)) return
++  void ipcRenderer.invoke(MARKDOWN_CHANNELS.openAssociatedFile, row.dataset.associatedFile)
++    .catch(() => window.alert('연결 프로그램에서 파일을 열 수 없습니다.'))
++})
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..296bb5f 100644
+index a202798..3e91d8a 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -55,7 +55,7 @@ import { readSourceText, writeSourceText, type SourceTextFormat } from '../share
@@ -2236,7 +2426,7 @@ index a202798..296bb5f 100644
        />
        {status === 'loading' && <div className="center-note">{t('loading')}</div>}
        <div className="app-main" style={status === 'ready' ? undefined : { display: 'none' }}>
-@@ -1611,24 +2162,42 @@ export default function App() {
+@@ -1611,24 +2162,50 @@ export default function App() {
              )}
            </div>
          )}
@@ -2251,7 +2441,7 @@ index a202798..296bb5f 100644
 +          <button
 +            type="button"
 +            className="md-edge-toggle md-edge-toggle-left"
-+            title="좌측 사이드패널 열기 (파일 탐색 · 검색, Ctrl+\)"
++            title="좌측 사이드패널 열기 (파일 탐색 · 내용 검색, Ctrl+\)"
 +            aria-label="좌측 사이드패널 열기"
 +            onClick={toggleLeftPanel}
 +          >
@@ -2286,6 +2476,14 @@ index a202798..296bb5f 100644
 +              activePath={filePath}
 +              onSelect={openNoteInTab}
 +              onClose={closeDocTab}
++              onReorder={(source, target) => setOpenTabs(tabs => {
++                const from = tabs.findIndex(tab => tab.path === source)
++                const to = tabs.findIndex(tab => tab.path === target)
++                if (from < 0 || to < 0 || from === to) return tabs
++                const ordered = [...tabs]
++                ordered.splice(to, 0, ordered.splice(from, 1)[0]!)
++                return ordered
++              })}
 +              onCloseOthers={closeOtherDocTabs}
 +              onOpenInNewWindow={openTabInNewWindow}
 +            />
@@ -2293,7 +2491,7 @@ index a202798..296bb5f 100644
            {showFind && findTarget && (
              <FindPanel
                target={findTarget}
-@@ -1658,24 +2227,125 @@ export default function App() {
+@@ -1658,24 +2235,125 @@ export default function App() {
                />
              </div>
            ) : (
@@ -2425,7 +2623,7 @@ index a202798..296bb5f 100644
            )}
            <footer className="status-bar">
              <div className="status-left">
-@@ -1696,6 +2366,16 @@ export default function App() {
+@@ -1696,6 +2374,16 @@ export default function App() {
                    {t('statusChars', {
                      n: docStats.chars,
                    })}
@@ -2442,7 +2640,7 @@ index a202798..296bb5f 100644
                  </span>
                )}
              </div>
-@@ -1735,6 +2415,32 @@ export default function App() {
+@@ -1735,6 +2423,32 @@ export default function App() {
              </div>
            </footer>
          </div>
@@ -2475,7 +2673,7 @@ index a202798..296bb5f 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1754,7 +2460,7 @@ export default function App() {
+@@ -1754,7 +2468,7 @@ export default function App() {
            onClose={() => setGraphOpen(false)}
            onOpen={(path) => {
              setGraphOpen(false)
@@ -2484,7 +2682,7 @@ index a202798..296bb5f 100644
            }}
          />
        )}
-@@ -1781,6 +2487,75 @@ export default function App() {
+@@ -1781,6 +2495,75 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -2560,7 +2758,7 @@ index a202798..296bb5f 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2573,7 @@ export default function App() {
+@@ -1798,6 +2581,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -2634,11 +2832,12 @@ index 4630959..c42c843 100644
 +  return <>{children}</>
  }
 diff --git a/apps/markdown/src/renderer/components/BacklinksPane.tsx b/apps/markdown/src/renderer/components/BacklinksPane.tsx
-index 5f0a9cc..e65736b 100644
+index 5f0a9cc..6d17e05 100644
 --- a/apps/markdown/src/renderer/components/BacklinksPane.tsx
 +++ b/apps/markdown/src/renderer/components/BacklinksPane.tsx
-@@ -1,32 +1,91 @@
+@@ -1,32 +1,92 @@
 -import { useEffect, useState } from 'react'
++import { SystemFileIcon } from './SystemFileIcon'
 +import { useEffect, useMemo, useState } from 'react'
  import type { ReactElement } from 'react'
 +import type { Editor } from '@tiptap/core'
@@ -2737,7 +2936,7 @@ index 5f0a9cc..e65736b 100644
      if (!path || typeof window.markdownApi?.wikiBacklinks !== 'function') {
        setLinks([])
        return
-@@ -44,6 +103,41 @@ export function BacklinksPane({
+@@ -44,6 +104,41 @@ export function BacklinksPane({
      }
    }, [path, reload])
  
@@ -2779,7 +2978,7 @@ index 5f0a9cc..e65736b 100644
    const name = (source: string): string => {
      const file = source.replaceAll('\\', '/').split('/').pop() ?? source
      const dot = file.lastIndexOf('.')
-@@ -53,7 +147,9 @@ export function BacklinksPane({
+@@ -53,7 +148,9 @@ export function BacklinksPane({
    return (
      <aside className="md-backlinks" aria-label={t('backlinks')}>
        <div className="md-backlinks-head">
@@ -2790,12 +2989,12 @@ index 5f0a9cc..e65736b 100644
          <button
            type="button"
            className="md-backlinks-refresh"
-@@ -76,12 +172,43 @@ export function BacklinksPane({
+@@ -76,12 +173,43 @@ export function BacklinksPane({
                title={link.source}
                onClick={() => onOpen(link.source)}
              >
 -              <span className="md-backlinks-name">{name(link.source)}</span>
-+              <span className="md-backlinks-name">← {name(link.source)}</span>
++              <span className="md-backlinks-name"><SystemFileIcon path={link.source} /> {name(link.source)}</span>
                <span className="md-backlinks-target">{link.target}</span>
              </button>
            ))}
@@ -2823,7 +3022,7 @@ index 5f0a9cc..e65736b 100644
 +              }}
 +            >
 +              <span className="md-backlinks-name">
-+                {item.kind === 'embed' ? '📎' : '→'} {item.label}
++                {item.resolvedPath ? <SystemFileIcon path={item.resolvedPath} /> : '→'} {item.label}
 +              </span>
 +              <span className="md-backlinks-target">
 +                {item.resolvedPath ? item.target : '미생성 · 파일 없음'}
@@ -2984,11 +3183,12 @@ index 0000000..6155f3f
 +}
 diff --git a/apps/markdown/src/renderer/components/DocTabBar.tsx b/apps/markdown/src/renderer/components/DocTabBar.tsx
 new file mode 100644
-index 0000000..d4f8308
+index 0000000..ab8c2d2
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/DocTabBar.tsx
-@@ -0,0 +1,213 @@
-+import { useEffect, useState } from 'react'
+@@ -0,0 +1,241 @@
++import { SystemFileIcon } from './SystemFileIcon'
++import { useEffect, useRef, useState } from 'react'
 +
 +export interface DocTabItem {
 +  path: string
@@ -3002,6 +3202,7 @@ index 0000000..d4f8308
 +  activePath: string | null
 +  onSelect: (path: string) => void
 +  onClose: (path: string) => void
++  onReorder: (source: string, target: string) => void
 +  onCloseOthers: (path: string) => void
 +  onOpenInNewWindow: (path: string) => void
 +}
@@ -3029,9 +3230,12 @@ index 0000000..d4f8308
 +  activePath,
 +  onSelect,
 +  onClose,
++  onReorder,
 +  onCloseOthers,
 +  onOpenInNewWindow,
 +}: Props) {
++  const dragging = useRef<string | null>(null)
++  const [over, setOver] = useState<string | null>(null)
 +  const [menu, setMenu] = useState<ContextMenuState | null>(null)
 +  const [hoverTip, setHoverTip] = useState<HoverTipState | null>(null)
 +
@@ -3057,7 +3261,7 @@ index 0000000..d4f8308
 +  const activeNorm = norm(activePath)
 +
 +  const showHoverTip = (tab: DocTabItem, el: HTMLElement) => {
-+    if (menu) return
++    if (menu || dragging.current) return
 +    const rect = el.getBoundingClientRect()
 +    const clampedX = Math.max(12, Math.min(window.innerWidth - 300, rect.left))
 +    setHoverTip({
@@ -3078,7 +3282,29 @@ index 0000000..d4f8308
 +              key={tab.path}
 +              role="tab"
 +              aria-selected={isActive}
-+              className={`md-doc-tab${isActive ? ' active' : ''}`}
++              className={`md-doc-tab${isActive ? ' active' : ''}${over === tab.path ? ' drag-target' : ''}`}
++              draggable={tabs.length > 1}
++              onDragStart={event => {
++                dragging.current = tab.path
++                setHoverTip(null)
++                setMenu(null)
++                event.dataTransfer.effectAllowed = 'move'
++                event.dataTransfer.setData('application/x-mangomd-tab', 'move')
++              }}
++              onDragOver={event => {
++                if (!dragging.current) return
++                event.preventDefault()
++                event.dataTransfer.dropEffect = 'move'
++                setOver(tab.path)
++              }}
++              onDrop={event => {
++                if (!dragging.current) return
++                event.preventDefault()
++                onReorder(dragging.current, tab.path)
++                dragging.current = null
++                setOver(null)
++              }}
++              onDragEnd={() => { dragging.current = null; setOver(null) }}
 +              onClick={() => {
 +                setHoverTip(null)
 +                onSelect(tab.path)
@@ -3099,6 +3325,7 @@ index 0000000..d4f8308
 +                setMenu({ path: tab.path, x: e.clientX, y: e.clientY })
 +              }}
 +            >
++              <SystemFileIcon path={tab.path} />
 +              <span className="md-doc-tab-title">{tab.title}</span>
 +              {tab.dirty && (
 +                <span className="md-doc-tab-dirty" aria-label="저장되지 않음">
@@ -4434,13 +4661,142 @@ index 0000000..5f949f8
 +    </>
 +  )
 +}
+diff --git a/apps/markdown/src/renderer/components/ExplorerFiles.tsx b/apps/markdown/src/renderer/components/ExplorerFiles.tsx
+new file mode 100644
+index 0000000..0c66fb3
+--- /dev/null
++++ b/apps/markdown/src/renderer/components/ExplorerFiles.tsx
+@@ -0,0 +1,120 @@
++import { useEffect, useRef, useState } from 'react'
++import { SystemFileIcon } from './SystemFileIcon'
++
++export function ExplorerFile({
++  path,
++  active,
++  indent,
++  showPath,
++  onOpen,
++}: {
++  path: string
++  active: boolean
++  indent: number
++  showPath?: boolean
++  onOpen: (path: string) => void
++}) {
++  const markdown = /\.(md|markdown)$/i.test(path)
++  const split = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
++  return (
++    <button
++      type="button"
++      title={path}
++      className={'md-explorer-item' + (active ? ' active' : '')}
++      data-active-file={active ? '1' : undefined}
++      data-associated-file={markdown ? undefined : path}
++      style={{ paddingLeft: indent }}
++      onClick={markdown ? () => onOpen(path) : undefined}
++    >
++      <SystemFileIcon path={path} />
++      <span className="md-explorer-item-name">
++        {path.slice(split + 1)}
++        {showPath && <small>{path.slice(0, split + 1)}</small>}
++      </span>
++    </button>
++  )
++}
++
++export function FileNameResults({
++  query,
++  caseSensitive,
++  currentPath,
++  onOpen,
++}: {
++  query: string
++  caseSensitive: boolean
++  currentPath: string | null
++  onOpen: (path: string) => void
++}) {
++  const [paths, setPaths] = useState<string[]>([])
++  const [status, setStatus] = useState<'searching' | 'more' | 'done' | 'error'>('searching')
++  const [page, setPage] = useState(0)
++  const id = useRef(crypto.randomUUID())
++  const started = useRef(false)
++  useEffect(() => {
++    const scanId = id.current
++    return () => {
++      void window.markdownApi.searchFileNames({ id: scanId, cancel: true }).catch(() => {})
++    }
++  }, [])
++  useEffect(() => {
++    let active = true
++    async function scan() {
++      let count = 0
++      setStatus('searching')
++      try {
++        while (active) {
++          const batch = await window.markdownApi.searchFileNames({
++            id: id.current,
++            query: started.current ? undefined : query,
++            caseSensitive,
++          })
++          started.current = true
++          if (!active) return
++          if (batch.paths.length) setPaths((prev) => prev.concat(batch.paths))
++          count += batch.paths.length
++          if (batch.done || count >= 200) {
++            setStatus(batch.done ? 'done' : 'more')
++            return
++          }
++        }
++      } catch {
++        if (active) setStatus('error')
++      }
++    }
++    const timer = window.setTimeout(() => void scan(), page ? 0 : 240)
++    return () => {
++      active = false
++      window.clearTimeout(timer)
++    }
++  }, [page, query, caseSensitive])
++  return (
++    <>
++      {paths.map((path) => (
++        <ExplorerFile
++          key={path}
++          path={path}
++          active={path === currentPath}
++          indent={8}
++          showPath
++          onOpen={onOpen}
++        />
++      ))}
++      <div className="md-explorer-empty" role="status">
++        {status === 'error' ? (
++          '파일을 검색할 수 없습니다.'
++        ) : status === 'searching' ? (
++          '파일 검색 중…'
++        ) : status === 'more' ? (
++          <button type="button" onClick={() => setPage((p) => p + 1)}>
++            계속 찾기
++          </button>
++        ) : paths.length ? (
++          '검색 완료'
++        ) : (
++          '일치하는 파일이 없습니다.'
++        )}
++      </div>
++    </>
++  )
++}
 diff --git a/apps/markdown/src/renderer/components/FileExplorerPane.tsx b/apps/markdown/src/renderer/components/FileExplorerPane.tsx
 new file mode 100644
-index 0000000..1e9e152
+index 0000000..3f40d66
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/FileExplorerPane.tsx
-@@ -0,0 +1,516 @@
-+import { useCallback, useEffect, useRef, useState } from 'react'
+@@ -0,0 +1,477 @@
++import { SEARCH_HINT, compileSearch } from '../../shared/search-expression'
++import { ExplorerFile, FileNameResults } from './ExplorerFiles'
++import { SystemFileIcon } from './SystemFileIcon'
++import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 +import type { ExplorerDirListing, WikiNoteEntry } from '../../shared/ipc'
 +
 +const DEFAULT_WIDTH = 248
@@ -4551,15 +4907,6 @@ index 0000000..1e9e152
 +  return dirs
 +}
 +
-+function fileIconFor(ext: string, isMarkdown: boolean): string {
-+  if (isMarkdown) return '📄'
-+  if (ext === 'pdf') return '📕'
-+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'avif'].includes(ext)) return '🖼'
-+  if (['xlsx', 'xls', 'csv', 'ods'].includes(ext)) return '📊'
-+  if (['docx', 'doc', 'odt', 'hwp', 'hwpx'].includes(ext)) return '📝'
-+  return '📎'
-+}
-+
 +interface Props {
 +  currentPath: string | null
 +  onOpen: (path: string) => void
@@ -4586,9 +4933,15 @@ index 0000000..1e9e152
 +  const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
 +  const [loadingDirs, setLoadingDirs] = useState<Set<string>>(() => new Set())
 +  const [query, setQuery] = useState('')
-+  const [showAttachments, setShowAttachments] = useState(
-+    () => localStorage.getItem('mdapp.explorerShowAttachments') !== '0',
-+  )
++  const [caseSensitive, setCaseSensitive] = useState(false)
++  const [shortcuts, setShortcuts] = useState<Array<{ path: string; label: string }>>([])
++  const [savedExpansion, setSavedExpansion] = useState<Set<string> | null>(null)
++  const revealVersion = useRef(0)
++  const searchError = useMemo(() => {
++    if (!query.trim()) return ''
++    try { compileSearch(query, caseSensitive); return '' }
++    catch (error) { return error instanceof Error ? error.message : '검색식을 확인해 주세요.' }
++  }, [query, caseSensitive])
 +  const [autoReveal, setAutoReveal] = useState(
 +    () => localStorage.getItem('mdapp.explorerAutoReveal') !== '0',
 +  )
@@ -4639,9 +4992,12 @@ index 0000000..1e9e152
 +  const revealPath = useCallback(
 +    async (filePath: string | null) => {
 +      if (!filePath) return
++      const version = ++revealVersion.current
 +      const ancestors = ancestorDirsOf(filePath)
 +      if (ancestors.length === 0) return
 +      await Promise.all(ancestors.map((d) => loadDirectory(d)))
++      if (version !== revealVersion.current) return
++      setSavedExpansion(null)
 +      setExpanded((prev) => {
 +        const next = new Set(prev)
 +        for (const d of ancestors) next.add(normKey(d))
@@ -4655,6 +5011,9 @@ index 0000000..1e9e152
 +  // Initial load of filesystem drive roots
 +  useEffect(() => {
 +    let cancelled = false
++    void window.markdownApi.explorerShortcuts?.().then(items => {
++      if (!cancelled) setShortcuts(items)
++    }).catch(() => {})
 +    window.markdownApi
 +      ?.listRoots?.()
 +      .then((list) => {
@@ -4674,6 +5033,8 @@ index 0000000..1e9e152
 +  }, [autoReveal, currentPath, revealPath])
 +
 +  const toggleFolder = (dirPath: string) => {
++    revealVersion.current++
++    setSavedExpansion(null)
 +    const key = normKey(dirPath)
 +    if (expanded.has(key)) {
 +      setExpanded((prev) => {
@@ -4695,38 +5056,20 @@ index 0000000..1e9e152
 +    const next = !autoReveal
 +    setAutoReveal(next)
 +    localStorage.setItem('mdapp.explorerAutoReveal', next ? '1' : '0')
-+    if (next && currentPath) {
-+      void revealPath(currentPath)
-+    } else if (!next && currentPath) {
-+      // Even when toggling off, still keep user's current view undisturbed
-+    }
++
 +  }
 +
-+  const hasExpanded = expanded.size > 0
-+
-+  const handleToggleAll = async () => {
-+    if (hasExpanded) {
-+      setExpanded(new Set())
++  const handleToggleAll = () => {
++    revealVersion.current++
++    if (savedExpansion !== null) {
++      setExpanded(savedExpansion)
++      setSavedExpansion(null)
 +      return
 +    }
-+    // Expand current file's ancestor chain + immediate subfolders of its parent dir
-+    if (currentPath) {
-+      const ancestors = ancestorDirsOf(currentPath)
-+      const listings = await Promise.all(ancestors.map((d) => loadDirectory(d)))
-+      const next = new Set<string>()
-+      for (const d of ancestors) next.add(normKey(d))
-+      const leaf = listings[listings.length - 1]
-+      if (leaf) {
-+        const subToOpen = leaf.folders.slice(0, 12)
-+        await Promise.all(subToOpen.map((f) => loadDirectory(f.path)))
-+        for (const f of subToOpen) next.add(normKey(f.path))
-+      }
-+      setExpanded(next)
-+      scrollActiveIntoView()
-+    } else if (roots.length > 0) {
-+      await Promise.all(roots.map((r) => loadDirectory(r)))
-+      setExpanded(new Set(roots.map((r) => normKey(r))))
-+    }
++    setSavedExpansion(new Set(expanded))
++    const drive = roots.find(path => normKey(path) === 'd:/')
++    setExpanded(new Set(drive ? [normKey(drive)] : []))
++    if (drive) void loadDirectory(drive)
 +  }
 +
 +  const handleRefresh = async () => {
@@ -4737,11 +5080,6 @@ index 0000000..1e9e152
 +    if (autoReveal && currentPath) {
 +      await revealPath(currentPath)
 +    }
-+  }
-+
-+  const toggleAttachments = (checked: boolean) => {
-+    setShowAttachments(checked)
-+    localStorage.setItem('mdapp.explorerShowAttachments', checked ? '1' : '0')
 +  }
 +
 +  const onResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -4772,7 +5110,7 @@ index 0000000..1e9e152
 +  }
 +
 +  const normalizedCurrent = currentPath ? normKey(currentPath) : ''
-+  const q = query.trim().toLowerCase()
++  const q = query.trim()
 +
 +  const renderDirNode = (dirPath: string, label: string, depth: number, isRoot = false) => {
 +    const key = normKey(dirPath)
@@ -4791,9 +5129,7 @@ index 0000000..1e9e152
 +          onClick={() => toggleFolder(dirPath)}
 +        >
 +          <span className="md-explorer-chevron">{isOpen ? '▾' : '▸'}</span>
-+          <span className="md-explorer-icon" aria-hidden="true">
-+            {isRoot ? '💽' : '📁'}
-+          </span>
++          <SystemFileIcon path={dirPath} folder />
 +          <span className="md-explorer-folder-name">{label}</span>
 +        </button>
 +
@@ -4808,34 +5144,11 @@ index 0000000..1e9e152
 +              </div>
 +            ) : listing ? (
 +              <>
-+                {listing.folders
-+                  .filter((f) => !q || f.name.toLowerCase().includes(q) || expanded.has(normKey(f.path)))
-+                  .map((f) => renderDirNode(f.path, f.name, depth + 1, false))}
-+                {listing.files
-+                  .filter((f) => {
-+                    if (!showAttachments && !f.isMarkdown) return false
-+                    if (!q) return true
-+                    return f.name.toLowerCase().includes(q) || f.file.toLowerCase().includes(q)
-+                  })
-+                  .map((file) => {
-+                    const isCurrent = normKey(file.path) === normalizedCurrent
-+                    return (
-+                      <button
-+                        key={file.path}
-+                        type="button"
-+                        data-active-file={isCurrent ? '1' : undefined}
-+                        className={`md-explorer-item${isCurrent ? ' active' : ''}${file.isMarkdown ? '' : ' is-attachment'}`}
-+                        style={{ paddingLeft: `${22 + depth * 14}px` }}
-+                        title={file.path}
-+                        onClick={() => onOpen(file.path)}
-+                      >
-+                        <span className="md-explorer-icon" aria-hidden="true">
-+                          {fileIconFor(file.ext, file.isMarkdown)}
-+                        </span>
-+                        <span className="md-explorer-item-name">{file.name}</span>
-+                      </button>
-+                    )
-+                  })}
++                {listing.folders.map(f => renderDirNode(f.path, f.name, depth + 1))}
++                {listing.files.map(file => (
++                  <ExplorerFile key={file.path} path={file.path} onOpen={onOpen}
++                    active={normKey(file.path) === normalizedCurrent} indent={22 + depth * 14} />
++                ))}
 +              </>
 +            ) : null}
 +          </div>
@@ -4887,12 +5200,12 @@ index 0000000..1e9e152
 +          <button
 +            type="button"
 +            className="md-explorer-tool-btn"
-+            data-tip="모두접기/모두펴기"
-+            title="모두접기/모두펴기"
-+            aria-label="모두접기/모두펴기"
++            data-tip={savedExpansion ? "이전 펼침 상태 복원" : "모두 접기"}
++            title={savedExpansion ? "이전 펼침 상태 복원" : "모두 접기"}
++            aria-label={savedExpansion ? "이전 펼침 상태 복원" : "모두 접기"}
 +            onClick={() => void handleToggleAll()}
 +          >
-+            {hasExpanded ? (
++            {!savedExpansion ? (
 +              <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
 +                <path d="M7 10l5-5 5 5" />
 +                <path d="M7 14l5 5 5-5" />
@@ -4921,28 +5234,29 @@ index 0000000..1e9e152
 +      </div>
 +
 +      <div className="md-explorer-search">
-+        <input
-+          type="text"
-+          value={query}
-+          placeholder="열린 폴더 내 파일 필터..."
-+          onChange={(e) => setQuery(e.target.value)}
-+        />
-+        <label className="md-explorer-att-toggle" title="PDF·이미지 등 첨부파일도 함께 표시">
++        <span className="md-query-field" data-hint={SEARCH_HINT}>
 +          <input
-+            type="checkbox"
-+            checked={showAttachments}
-+            onChange={(e) => toggleAttachments(e.target.checked)}
++            type="text"
++            value={query}
++            aria-label="파일 이름 검색"
++            placeholder={SEARCH_HINT}
++            title={SEARCH_HINT}
++            onChange={(e) => setQuery(e.target.value)}
 +          />
-+          <span>첨부파일 표시</span>
-+        </label>
++        </span>
++        <button type="button" className={'md-search-opt-btn' + (caseSensitive ? ' active' : '')}
++          aria-label="대소문자 구분" title="대소문자 구분" aria-pressed={caseSensitive}
++          onClick={() => setCaseSensitive(value => !value)}>Aa</button>
 +      </div>
 +
 +      <div className="md-explorer-list" ref={listRef}>
-+        {roots.length === 0 ? (
-+          <div className="md-explorer-empty">드라이브 목록을 불러오는 중...</div>
-+        ) : (
-+          roots.map((root) => renderDirNode(root, root.replace(/\\$/, ''), 0, true))
-+        )}
++        {searchError ? <div className="md-explorer-empty">{searchError}</div> : q ? (
++          <FileNameResults key={JSON.stringify([q, caseSensitive])} query={q} caseSensitive={caseSensitive}
++            currentPath={currentPath} onOpen={onOpen} />
++        ) : <>
++          {shortcuts.map(item => renderDirNode(item.path, item.label, 0, true))}
++          {roots.map(root => renderDirNode(root, root.replace(/\\$/, ''), 0, true))}
++        </>}
 +      </div>
 +
 +      {onQuickOpen && (
@@ -4958,7 +5272,7 @@ index 0000000..1e9e152
 +}
 diff --git a/apps/markdown/src/renderer/components/LeftSidebarPane.tsx b/apps/markdown/src/renderer/components/LeftSidebarPane.tsx
 new file mode 100644
-index 0000000..60e6cd7
+index 0000000..4718516
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/LeftSidebarPane.tsx
 @@ -0,0 +1,152 @@
@@ -4989,7 +5303,7 @@ index 0000000..60e6cd7
 +
 +const TABS: ReadonlyArray<{ id: LeftSidebarTab; label: string }> = [
 +  { id: 'explorer', label: '파일 탐색' },
-+  { id: 'search', label: '검색' },
++  { id: 'search', label: '내용 검색' },
 +]
 +
 +/**
@@ -5644,10 +5958,11 @@ index 64585c2..73e130a 100644
  }
 diff --git a/apps/markdown/src/renderer/components/QuickOpenModal.tsx b/apps/markdown/src/renderer/components/QuickOpenModal.tsx
 new file mode 100644
-index 0000000..f5f8a70
+index 0000000..bfd9808
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/QuickOpenModal.tsx
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,130 @@
++import { SystemFileIcon } from './SystemFileIcon'
 +import { useEffect, useMemo, useRef, useState } from 'react'
 +import type { WikiNoteEntry } from '../../shared/ipc'
 +
@@ -5764,7 +6079,7 @@ index 0000000..f5f8a70
 +                  }}
 +                >
 +                  <span className="md-cmd-label">
-+                    {note.name}
++                    <SystemFileIcon path={note.path} /> {note.name}
 +                    {isCurrent ? ' (현재 문서)' : ''}
 +                  </span>
 +                  <span className="md-cmd-group">{note.relPath}</span>
@@ -5885,7 +6200,7 @@ index 0000000..efaa8b9
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..231735c 100644
+index 6a83202..606ed76 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -7527,7 +7842,7 @@ index 6a83202..231735c 100644
 +                      <span className="rb-small-icon">
 +                        <IconSearch size={14} />
 +                      </span>
-+                      <span>검색</span>
++                      <span>내용 검색</span>
 +                    </button>
 +                    <button
 +                      type="button"
@@ -8681,10 +8996,12 @@ index 0000000..8306232
 +}
 diff --git a/apps/markdown/src/renderer/components/SearchPane.tsx b/apps/markdown/src/renderer/components/SearchPane.tsx
 new file mode 100644
-index 0000000..bc3be72
+index 0000000..ffbb5a0
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/SearchPane.tsx
-@@ -0,0 +1,416 @@
+@@ -0,0 +1,434 @@
++import { compileSearch, SEARCH_HINT, termPattern } from '../../shared/search-expression'
++import { SystemFileIcon } from './SystemFileIcon'
 +import { useEffect, useMemo, useRef, useState } from 'react'
 +import type { Editor } from '@tiptap/core'
 +import { TextSelection } from '@tiptap/pm/state'
@@ -8734,19 +9051,23 @@ index 0000000..bc3be72
 +  caseSensitive: boolean,
 +): DocSearchMatch[] {
 +  if (!editor || !query) return []
-+  const needle = caseSensitive ? query : query.toLowerCase()
-+  const len = query.length
++  let terms: string[] | null
++  try {
++    terms = compileSearch(query, caseSensitive).matchingTerms(editor.state.doc.textBetween(0, editor.state.doc.content.size, '\n'))
++  } catch { return [] }
++  if (!terms) return []
++  const pattern = terms.length ? termPattern(terms, caseSensitive) : null
 +  const out: DocSearchMatch[] = []
 +
 +  editor.state.doc.descendants((node, pos) => {
-+    if (!node.isTextblock) return
++    if (!node.isTextblock || (!pattern && out.length)) return
 +    const text = node.textContent
 +    if (!text) return
-+    const haystack = caseSensitive ? text : text.toLowerCase()
-+    let idx = 0
-+    while (idx <= haystack.length - len) {
-+      const hit = haystack.indexOf(needle, idx)
-+      if (hit === -1) break
++    const ranges = pattern ? text.matchAll(pattern) : [/^.{1,64}/u.exec(text)]
++    for (const range of ranges) {
++      if (!range) continue
++      const hit = range.index!
++      const len = range[0].length
 +      let seen = 0
 +      let pmFrom = -1
 +      let pmTo = -1
@@ -8773,7 +9094,6 @@ index 0000000..bc3be72
 +          after: text.slice(hit + len, snippetEnd) + (snippetEnd < text.length ? '…' : ''),
 +        })
 +      }
-+      idx = hit + Math.max(1, len)
 +    }
 +  })
 +
@@ -8829,6 +9149,12 @@ index 0000000..bc3be72
 +    }
 +  }, [editor])
 +
++  const expression = useMemo(() => {
++    if (!query.trim()) return { literal: true, error: '' }
++    try { return { literal: compileSearch(query, caseSensitive).literal, error: '' } }
++    catch (error) { return { literal: false, error: error instanceof Error ? error.message : '검색식을 확인해 주세요.' } }
++  }, [query, caseSensitive])
++
 +  const matches = useMemo(
 +    () => (scope === 'current' ? findInDoc(editor, query, caseSensitive) : []),
 +    [scope, editor, query, caseSensitive, rev],
@@ -8850,7 +9176,7 @@ index 0000000..bc3be72
 +  useEffect(() => {
 +    if (scope !== 'all') return
 +    const q = query.trim()
-+    if (!q) {
++    if (!q || expression.error) {
 +      setVaultHits([])
 +      setSearchingAll(false)
 +      return
@@ -8874,7 +9200,7 @@ index 0000000..bc3be72
 +      cancelled = true
 +      window.clearTimeout(timer)
 +    }
-+  }, [scope, query, caseSensitive])
++  }, [scope, query, caseSensitive, expression.error])
 +
 +  useEffect(() => {
 +    if (matches.length === 0) setActiveIndex(0)
@@ -8890,7 +9216,7 @@ index 0000000..bc3be72
 +  }
 +
 +  const replaceCurrent = () => {
-+    if (!editor || matches.length === 0) return
++    if (!editor || !expression.literal || matches.length === 0) return
 +    const m = matches[activeIndex] ?? matches[0]
 +    const tr = editor.state.tr.insertText(replacement, m.from, m.to).scrollIntoView()
 +    editor.view.dispatch(tr)
@@ -8898,7 +9224,7 @@ index 0000000..bc3be72
 +  }
 +
 +  const replaceAll = () => {
-+    if (!editor || matches.length === 0) return
++    if (!editor || !expression.literal || matches.length === 0) return
 +    let tr = editor.state.tr
 +    for (let i = matches.length - 1; i >= 0; i--) {
 +      const m = matches[i]
@@ -8931,26 +9257,31 @@ index 0000000..bc3be72
 +        </div>
 +
 +        <div className="md-search-row">
-+          <input
-+            ref={inputRef}
-+            type="text"
-+            className="md-search-input"
-+            placeholder={scope === 'current' ? '현재 문서에서 검색...' : 'PC 전체 .md 본문 검색...'}
-+            value={query}
-+            onChange={(e) => {
-+              setQuery(e.target.value)
-+              setActiveIndex(0)
-+            }}
-+            onKeyDown={(e) => {
-+              if (e.key === 'Enter' && scope === 'current') {
-+                e.preventDefault()
-+                jumpTo(e.shiftKey ? activeIndex - 1 : activeIndex + 1)
-+              }
-+            }}
-+          />
++          <span className="md-query-field" data-hint={SEARCH_HINT}>
++            <input
++              ref={inputRef}
++              type="text"
++              className="md-search-input"
++              aria-label="내용 검색어"
++              placeholder={SEARCH_HINT}
++              title={SEARCH_HINT}
++              value={query}
++              onChange={(e) => {
++                setQuery(e.target.value)
++                setActiveIndex(0)
++              }}
++              onKeyDown={(e) => {
++                if (e.key === 'Enter' && scope === 'current') {
++                  e.preventDefault()
++                  jumpTo(e.shiftKey ? activeIndex - 1 : activeIndex + 1)
++                }
++              }}
++            />
++          </span>
 +          <button
 +            type="button"
 +            className={`md-search-opt-btn${caseSensitive ? ' active' : ''}`}
++            aria-pressed={caseSensitive}
 +            title="대소문자 구분"
 +            onClick={() => setCaseSensitive((v) => !v)}
 +          >
@@ -8998,6 +9329,7 @@ index 0000000..bc3be72
 +
 +            {showReplace && (
 +              <div className="md-search-replace-wrap">
++                {!expression.literal && <span className="md-search-count">바꾸려면 한 개의 검색어를 입력하세요.</span>}
 +                <input
 +                  type="text"
 +                  className="md-search-input"
@@ -9015,7 +9347,7 @@ index 0000000..bc3be72
 +                  <button
 +                    type="button"
 +                    className="md-search-action-btn"
-+                    disabled={matches.length === 0}
++                    disabled={!expression.literal || matches.length === 0}
 +                    onClick={replaceCurrent}
 +                  >
 +                    바꾸기
@@ -9023,7 +9355,7 @@ index 0000000..bc3be72
 +                  <button
 +                    type="button"
 +                    className="md-search-action-btn"
-+                    disabled={matches.length === 0}
++                    disabled={!expression.literal || matches.length === 0}
 +                    onClick={replaceAll}
 +                  >
 +                    모두 바꾸기 ({matches.length})
@@ -9046,7 +9378,7 @@ index 0000000..bc3be72
 +      </div>
 +
 +      <div className="md-search-results">
-+        {scope === 'current' ? (
++        {expression.error ? <div className="md-search-empty">{expression.error}</div> : scope === 'current' ? (
 +          !query ? (
 +            <div className="md-search-empty">검색어를 입력하면 현재 문서 내 일치 위치를 보여줍니다.</div>
 +          ) : matches.length === 0 ? (
@@ -9079,6 +9411,7 @@ index 0000000..bc3be72
 +          groups.map(([path, hits]) => (
 +            <details key={path} className="md-search-file-group" open>
 +              <summary title={path}>
++                <SystemFileIcon path={path} />
 +                <span className="md-search-file-name">{hits[0].fileName}</span>
 +                <span className="md-search-file-count">{hits.length}</span>
 +              </summary>
@@ -9662,6 +9995,72 @@ index 381fc6f..4e4aaeb 100644
  
    useEffect(() => {
      ref.current?.focus()
+diff --git a/apps/markdown/src/renderer/components/SystemFileIcon.tsx b/apps/markdown/src/renderer/components/SystemFileIcon.tsx
+new file mode 100644
+index 0000000..7406f4a
+--- /dev/null
++++ b/apps/markdown/src/renderer/components/SystemFileIcon.tsx
+@@ -0,0 +1,60 @@
++import { useEffect, useRef, useState } from 'react'
++
++const icons = new Map<string, Promise<string>>()
++const waiting = new WeakMap<Element, () => void>()
++let observer: IntersectionObserver | undefined
++
++function load(path: string) {
++  let icon = icons.get(path)
++  if (!icon) {
++    icon = window.markdownApi.fileIcon(path).catch(() => '')
++    if (icons.size >= 1024) icons.delete(icons.keys().next().value!)
++    icons.set(path, icon)
++  }
++  return icon
++}
++
++export function SystemFileIcon({ path, folder = false }: { path: string; folder?: boolean }) {
++  const ref = useRef<HTMLSpanElement>(null)
++  const [image, setImage] = useState({ path: '', url: '' })
++  useEffect(() => {
++    const element = ref.current
++    if (!element || !window.markdownApi?.fileIcon) return
++    let alive = true
++    const fetch = () =>
++      void load(path).then((url) => {
++        if (alive) setImage({ path, url })
++      })
++    if (typeof IntersectionObserver === 'undefined') fetch()
++    else {
++      observer ??= new IntersectionObserver(
++        (entries) => {
++          for (const entry of entries) {
++            if (!entry.isIntersecting) continue
++            observer!.unobserve(entry.target)
++            waiting.get(entry.target)?.()
++          }
++        },
++        { rootMargin: '32px' },
++      )
++      waiting.set(element, fetch)
++      observer.observe(element)
++    }
++    return () => {
++      alive = false
++      observer?.unobserve(element)
++      waiting.delete(element)
++    }
++  }, [path])
++  return (
++    <span ref={ref} className="md-system-icon" aria-hidden="true">
++      {image.path === path && image.url ? (
++        <img src={image.url} alt="" draggable={false} />
++      ) : (
++        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor">
++          <path d={folder ? 'M1 4h5l2 2h7v7H1z' : 'M4 1h6l3 3v11H4z M10 1v4h3'} />
++        </svg>
++      )}
++    </span>
++  )
++}
 diff --git a/apps/markdown/src/renderer/components/TableMenu.tsx b/apps/markdown/src/renderer/components/TableMenu.tsx
 index c72f053..b84fb30 100644
 --- a/apps/markdown/src/renderer/components/TableMenu.tsx
@@ -10169,6 +10568,24 @@ index c72f053..b84fb30 100644
      </div>
    )
  }
+diff --git a/apps/markdown/src/renderer/components/TagsPane.tsx b/apps/markdown/src/renderer/components/TagsPane.tsx
+index 269e4e4..8080152 100644
+--- a/apps/markdown/src/renderer/components/TagsPane.tsx
++++ b/apps/markdown/src/renderer/components/TagsPane.tsx
+@@ -1,3 +1,4 @@
++import { SystemFileIcon } from './SystemFileIcon'
+ import { useEffect, useState } from 'react'
+ import type { ReactElement } from 'react'
+ import { useI18n } from '../i18n/locale'
+@@ -82,7 +83,7 @@ export function TagsPane({ onOpen }: { onOpen: (path: string) => void }): ReactE
+                         title={file}
+                         onClick={() => onOpen(file)}
+                       >
+-                        <span className="md-backlinks-name">{name(file)}</span>
++                        <span className="md-backlinks-name"><SystemFileIcon path={file} /> {name(file)}</span>
+                       </button>
+                     </li>
+                   ))}
 diff --git a/apps/markdown/src/renderer/components/VersionHistoryModal.tsx b/apps/markdown/src/renderer/components/VersionHistoryModal.tsx
 new file mode 100644
 index 0000000..be691a5
@@ -10318,6 +10735,24 @@ index 0000000..be691a5
 +    </div>
 +  )
 +}
+diff --git a/apps/markdown/src/renderer/components/WikiSuggestMenu.tsx b/apps/markdown/src/renderer/components/WikiSuggestMenu.tsx
+index 13415b2..4421465 100644
+--- a/apps/markdown/src/renderer/components/WikiSuggestMenu.tsx
++++ b/apps/markdown/src/renderer/components/WikiSuggestMenu.tsx
+@@ -1,3 +1,4 @@
++import { SystemFileIcon } from './SystemFileIcon'
+ import { forwardRef, useEffect, useImperativeHandle, useState } from 'react'
+ import type { WikiSuggestState } from '../editor/wikiSuggest'
+ import { useI18n } from '../i18n/locale'
+@@ -94,7 +95,7 @@ export const WikiSuggestMenu = forwardRef<WikiSuggestMenuHandle, Props>(function
+                 onMouseEnter={() => setIndex(i)}
+                 onClick={() => state.command(item)}
+               >
+-                <span className="wiki-suggest-name">{row.name}</span>
++                <span className="wiki-suggest-name">{item.kind === 'note' && <SystemFileIcon path={item.entry.path} />} {row.name}</span>
+                 <span className="wiki-suggest-path">{row.path}</span>
+               </button>
+             )
 diff --git a/apps/markdown/src/renderer/editor/blockDragHandle.ts b/apps/markdown/src/renderer/editor/blockDragHandle.ts
 index 65ca4d7..f2346e4 100644
 --- a/apps/markdown/src/renderer/editor/blockDragHandle.ts
@@ -18507,7 +18942,7 @@ index 7a44d4a..a724424 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..ea44ced 100644
+index 3226442..4b276d6 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -18927,7 +19362,7 @@ index 3226442..ea44ced 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4523,3828 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4523,3854 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -22756,22 +23191,52 @@ index 3226442..ea44ced 100644
 +html.genoffice-popover-open .md-window-titlebar,
 +html.markdown-graph-open .md-window-titlebar,
 +body:has([role="dialog"]) .md-window-titlebar { -webkit-app-region: no-drag; }
++
++.md-explorer-search { display: flex; gap: 4px; align-items: center; }
++.md-explorer-search input[type="text"] { flex: 1; min-width: 0; }
++.md-explorer-search input::placeholder, .md-search-input::placeholder { color: var(--text-muted); opacity: .78; }
++.md-system-icon { display: inline-flex; vertical-align: middle; width: 16px; height: 16px; flex: none; }
++.md-system-icon img, .md-system-icon svg { width: 100%; height: 100%; object-fit: contain; }
++.md-explorer-item-name small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); }
++.md-doc-tab.drag-target { box-shadow: inset 0 -3px var(--accent); }
++.md-doc-tab-tooltip { pointer-events: none; }
++
++.md-query-field { display: grid; flex: 1; min-width: 0; }
++.md-query-field > input, .md-query-field::after { grid-area: 1 / 1; }
++.md-query-field:has(input:placeholder-shown)::after {
++  content: attr(data-hint);
++  align-self: center;
++  padding: 5px 8px;
++  color: var(--text-muted);
++  opacity: .8;
++  font-size: 11px;
++  line-height: 1.3;
++  pointer-events: none;
++}
++.md-query-field input:placeholder-shown::placeholder { color: transparent; }
++.md-explorer-search .md-query-field input, .md-query-field .md-search-input {
++  height: 100%; min-height: 27px; min-width: 0; width: 100%; box-sizing: border-box;
++}
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
-index 672ab54..833f2e9 100644
+index 672ab54..24c05e9 100644
 --- a/apps/markdown/src/shared/ipc.ts
 +++ b/apps/markdown/src/shared/ipc.ts
-@@ -17,6 +17,10 @@ export const MARKDOWN_CHANNELS = {
+@@ -17,6 +17,14 @@ export const MARKDOWN_CHANNELS = {
    /** main → renderer: texts are waiting for this note tab */
    noteAppendReady: 'markdown:note-append-ready',
    readFile: 'markdown:read-file',
 +  switchFile: 'markdown:switch-file',
 +  listDir: 'markdown:list-dir',
 +  listRoots: 'markdown:list-roots',
++  explorerShortcuts: 'markdown:explorer-shortcuts',
++  fileIcon: 'markdown:file-icon',
++  openAssociatedFile: 'markdown:open-associated-file',
++  searchFileNames: 'markdown:search-file-names',
 +  searchVault: 'markdown:search-vault',
    resolveWikiLinks: 'markdown:resolve-wiki-links',
    /** remember the `#fragment` of a wiki link, so the note opens on its heading */
    rememberWikiFragment: 'markdown:remember-wiki-fragment',
-@@ -52,6 +56,9 @@ export const MARKDOWN_CHANNELS = {
+@@ -52,6 +60,9 @@ export const MARKDOWN_CHANNELS = {
    saveImage: 'markdown:save-image',
    readImage: 'markdown:read-image',
    saveImageAs: 'markdown:save-image-as',
@@ -22781,7 +23246,7 @@ index 672ab54..833f2e9 100644
    getImageHost: 'markdown:get-image-host',
    setImageHost: 'markdown:set-image-host',
    getMarkdownTheme: 'markdown:get-theme',
-@@ -75,6 +82,7 @@ export const MARKDOWN_CHANNELS = {
+@@ -75,6 +86,7 @@ export const MARKDOWN_CHANNELS = {
    getLanguage: 'app:get-language',
    languageChanged: 'app:language-changed',
    getTheme: 'app:get-theme',
@@ -22789,7 +23254,7 @@ index 672ab54..833f2e9 100644
    themeChanged: 'app:theme-changed',
    getDocumentTheme: 'app:get-document-theme',
    documentThemeChanged: 'app:document-theme-changed',
-@@ -281,6 +289,8 @@ export interface SaveMarkdownRequest {
+@@ -281,6 +293,8 @@ export interface SaveMarkdownRequest {
     * Its presence also offers Word, ODT and page images in the dialog (`exportAs`).
     */
    pdfHtml?: string
@@ -22798,7 +23263,7 @@ index 672ab54..833f2e9 100644
  }
  
  /**
-@@ -404,6 +414,8 @@ export interface ExportPdfRequest {
+@@ -404,6 +418,8 @@ export interface ExportPdfRequest {
    suggestedName: string
    /** headless export mode only: write here instead of opening the save dialog */
    outPath?: string
@@ -22807,7 +23272,7 @@ index 672ab54..833f2e9 100644
  }
  
  /** The print preview asks for the very PDF the PDF export writes. */
-@@ -462,6 +474,23 @@ export interface ImageData {
+@@ -462,6 +478,30 @@ export interface ImageData {
  /** API exposed by preload to the renderer (window.markdownApi) */
  import type { MarkdownTheme } from './markdown-theme'
  import type { MarkdownPageRange, MarkdownPrintOptions } from './print-options'
@@ -22816,6 +23281,13 @@ index 672ab54..833f2e9 100644
 +  parentDir: string | null
 +  folders: Array<{ name: string; path: string }>
 +  files: Array<{ name: string; file: string; path: string; ext: string; isMarkdown: boolean }>
++}
++
++export interface FileSearchRequest {
++  id: string
++  query?: string
++  caseSensitive?: boolean
++  cancel?: boolean
 +}
 +
 +export interface VaultSearchHit {
@@ -22831,7 +23303,7 @@ index 672ab54..833f2e9 100644
  export interface MarkdownApi {
    /** Take the md path pending for this view (queued at tab creation); null = new untitled document */
    consumePending(): Promise<string | null>
-@@ -473,6 +502,16 @@ export interface MarkdownApi {
+@@ -473,6 +513,19 @@ export interface MarkdownApi {
    onNoteAppendReady?(handler: () => void): () => void
    /** open any shell-routed document path (an AI answer's filenav citation) */
    openSourcePath(path: string): Promise<void>
@@ -22843,12 +23315,15 @@ index 672ab54..833f2e9 100644
 +  listDir?(dirPath?: string): Promise<ExplorerDirListing | null>
 +  /** List filesystem root drives (e.g. C:\, D:\) for full-PC tree explorer */
 +  listRoots?(): Promise<string[]>
++  explorerShortcuts(): Promise<Array<{path: string; label: string}>>
++  fileIcon(path: string): Promise<string>
++  searchFileNames(request: FileSearchRequest): Promise<{paths: string[]; done: boolean}>
 +  /** Full-text search across Markdown files on the computer */
 +  searchVault?(request: { query: string; caseSensitive?: boolean }): Promise<VaultSearchHit[]>
    /**
     * Resolve every `[[target]]` in this document to a file. One walk for the
     * whole batch: a fifty-link document would otherwise pay fifty root
-@@ -600,6 +639,17 @@ export interface MarkdownApi {
+@@ -600,6 +653,17 @@ export interface MarkdownApi {
    readImage(src: string): Promise<ImageData | null>
    /** Save a displayed image (md-asset://, data: or remote URL) through a Save dialog */
    saveImageAs(src: string): Promise<{ ok: boolean; path?: string; error?: string }>
@@ -22866,7 +23341,7 @@ index 672ab54..833f2e9 100644
    /** Native context menu "View Image" → renderer opens the viewer */
    onViewImage(handler: (src: string) => void): () => void
    /** Shell menu export → renderer serializes and calls exportDocx/exportPdf */
-@@ -631,6 +681,7 @@ export interface MarkdownApi {
+@@ -631,6 +695,7 @@ export interface MarkdownApi {
    getLanguage(): Promise<Lang>
    onLanguageChanged(handler: (lang: Lang) => void): () => void
    getTheme(): Promise<UiTheme>
@@ -23030,6 +23505,130 @@ index 5a58906..3c337f6 100644
    }
  }
  
+diff --git a/apps/markdown/src/shared/search-expression.ts b/apps/markdown/src/shared/search-expression.ts
+new file mode 100644
+index 0000000..6748e4d
+--- /dev/null
++++ b/apps/markdown/src/shared/search-expression.ts
+@@ -0,0 +1,118 @@
++export const SEARCH_HINT = 'or(또는), &(그리고), !(제외)와 이를 조합한 탐색 가능'
++
++type Expression =
++  | { kind: 'term'; value: string }
++  | { kind: 'not'; child: Expression }
++  | { kind: 'and' | 'or'; left: Expression; right: Expression }
++
++type Token = { kind: 'term' | 'and' | 'or' | 'not' | '(' | ')'; value: string }
++
++/** Spaces within a term are literal. Quoted phrases can contain operator characters. */
++function tokenize(input: string): Token[] {
++  const tokens: Token[] = []
++  let phrase = ''
++  const flush = () => {
++    if (phrase.trim()) tokens.push({ kind: 'term', value: phrase.trim() })
++    phrase = ''
++  }
++  const special = /"([^"]*)"|[!&()" ]|\bor\b/gi
++  let end = 0
++  for (const match of input.matchAll(special)) {
++    phrase += input.slice(end, match.index)
++    end = match.index! + match[0].length
++    if (match[1] !== undefined) {
++      flush()
++      if (!match[1]) throw Error('빈 검색어')
++      tokens.push({ kind: 'term', value: match[1] })
++    } else if (match[0] === ' ') {
++      phrase += ' '
++    } else {
++      flush()
++      const op = match[0].toLowerCase()
++      if (op === '"') throw Error('따옴표를 닫아 주세요.')
++      const kind = op === '&' ? 'and' : op === '!' ? 'not' : op === 'or' ? 'or' : (op as '(' | ')')
++      tokens.push({ kind, value: op })
++    }
++  }
++  phrase += input.slice(end)
++  flush()
++  return tokens
++}
++
++function parse(input: string): Expression {
++  const tokens = tokenize(input)
++  if (tokens.length > 256) throw Error('검색 조건이 너무 많습니다.')
++  let index = 0
++  const consume = (kind: Token['kind']) => {
++    if (tokens[index]?.kind !== kind) return false
++    index++
++    return true
++  }
++  function unary(): Expression {
++    if (consume('not')) return { kind: 'not', child: unary() }
++    if (consume('(')) {
++      const child = union()
++      if (!consume(')')) throw Error('괄호를 닫아 주세요.')
++      return child
++    }
++    const token = tokens[index++]
++    if (token?.kind !== 'term') throw Error('검색어를 입력해 주세요.')
++    return { kind: 'term', value: token.value }
++  }
++  function intersection(): Expression {
++    let left = unary()
++    while (consume('and') || tokens[index]?.kind === 'not') {
++      left = { kind: 'and', left, right: unary() }
++    }
++    return left
++  }
++  function union(): Expression {
++    let left = intersection()
++    while (consume('or')) left = { kind: 'or', left, right: intersection() }
++    return left
++  }
++  const result = union()
++  if (index !== tokens.length) throw Error('검색어 사이에 or 또는 &를 입력해 주세요.')
++  return result
++}
++
++export function compileSearch(input: string, caseSensitive: boolean) {
++  const tree = parse(input)
++  const normalize = (text: string) => (caseSensitive ? text : text.toLowerCase())
++  function evaluate(node: Expression, text: string): boolean {
++    if (node.kind === 'term') return text.includes(normalize(node.value))
++    if (node.kind === 'not') return !evaluate(node.child, text)
++    if (node.kind === 'and') return evaluate(node.left, text) && evaluate(node.right, text)
++    return evaluate(node.left, text) || evaluate(node.right, text)
++  }
++  return {
++    literal: tree.kind === 'term',
++    test: (text: string) => evaluate(tree, normalize(text)),
++    /** Return null for a rejected document; an empty term list is a pure exclusion hit. */
++    matchingTerms(text: string): string[] | null {
++      const haystack = normalize(text)
++      if (!evaluate(tree, haystack)) return null
++      const terms = new Set<string>()
++      function collect(node: Expression, positive: boolean) {
++        if (evaluate(node, haystack) !== positive) return
++        if (node.kind === 'term') {
++          if (positive) terms.add(node.value)
++        } else if (node.kind === 'not') collect(node.child, !positive)
++        else {
++          collect(node.left, positive)
++          collect(node.right, positive)
++        }
++      }
++      collect(tree, true)
++      return [...terms]
++    },
++  }
++}
++
++export function termPattern(terms: string[], caseSensitive: boolean): RegExp {
++  const pattern = [...terms]
++    .sort((a, b) => b.length - a.length)
++    .map((term) => term.replace(/[.*+?^$()|[\]\\]/g, '\\$&'))
++    .join('|')
++  return new RegExp(pattern, caseSensitive ? 'gu' : 'giu')
++}
 diff --git a/apps/markdown/tests/asset-relocate.test.ts b/apps/markdown/tests/asset-relocate.test.ts
 new file mode 100644
 index 0000000..c5aa795
@@ -24119,6 +24718,46 @@ index 0000000..77b24f1
 +    expect(hits[0].match).toBe('MangoMD')
 +    editor.destroy()
 +  })
++})
+diff --git a/apps/markdown/tests/search-expression.test.ts b/apps/markdown/tests/search-expression.test.ts
+new file mode 100644
+index 0000000..fae8aa8
+--- /dev/null
++++ b/apps/markdown/tests/search-expression.test.ts
+@@ -0,0 +1,34 @@
++import { expect, it } from 'vitest'
++import { compileSearch, termPattern } from '../src/shared/search-expression'
++
++it('keeps file names, spaces, and quoted operators literal', () => {
++  expect(compileSearch('report 2026', false).test('REPORT 2026.docx')).toBe(true)
++  expect(compileSearch('"현황 (A&B)!"', true).test('현황 (A&B)!.pdf')).toBe(true)
++})
++
++it('applies exclusion before AND and AND before OR, including across paragraphs', () => {
++  const expr = compileSearch('기획 or 보고 & !초안', false)
++  expect(expr.test('기획 초안')).toBe(true)
++  expect(expr.test('보고서\n초안')).toBe(false)
++  expect(compileSearch('(기획 or 보고) !초안', false).test('기획 초안')).toBe(false)
++  expect(compileSearch('KEpt & 보고', true).test('kept\n보고')).toBe(false)
++  expect(compileSearch('KEpt & 보고', false).test('kept\n보고')).toBe(true)
++})
++
++it('highlights matching alternatives and treats punctuation as literal text', () => {
++  const expr = compileSearch('"a.b" or (a & x)', false)
++  const text = 'A.B a aXb'
++  expect(
++    [...text.matchAll(termPattern(expr.matchingTerms(text)!, false))].map((m) => m[0]),
++  ).toEqual(['A.B', 'a', 'a', 'X'])
++  expect(compileSearch('!초안', false).matchingTerms('확정')).toEqual([])
++  expect(compileSearch('word or (other & missing)', false).matchingTerms('word other')).toEqual([
++    'word',
++  ])
++})
++
++it('rejects incomplete expressions instead of scanning for everything', () => {
++  for (const query of ['a &', '!', '(a or b', 'a or or b', '""']) {
++    expect(() => compileSearch(query, false)).toThrow()
++  }
 +})
 diff --git a/apps/markdown/tests/table-sort-filter.test.ts b/apps/markdown/tests/table-sort-filter.test.ts
 new file mode 100644

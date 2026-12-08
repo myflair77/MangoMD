@@ -1,5 +1,6 @@
 const fs = require('node:fs')
 const os = require('node:os')
+const { execFileSync } = require('node:child_process')
 const path = require('node:path')
 
 const root = path.resolve(__dirname, '..')
@@ -30,7 +31,15 @@ fs.writeFileSync(
     upstreamNotice,
 )
 
+const shellIcons = path.join(root, '.build', 'ShellIcons.exe')
+const compiler = path.join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe')
+execFileSync(compiler, [
+  '/nologo', '/optimize+', '/reference:System.Drawing.dll', '/out:' + shellIcons,
+  path.join(root, 'tools', 'ShellIcons.cs'),
+], { windowsHide: true })
+
 const extras = [
+  { from: shellIcons, to: 'ShellIcons.exe' },
   { from: path.join(root, 'assets/MangoMD.ico'), to: `MangoMD-${pkg.version}.ico` },
   { from: path.join(root, 'assets/MangoMD.png'), to: 'MangoMD.png' },
   { from: notice, to: 'NOTICE.txt' },
