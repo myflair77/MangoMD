@@ -637,15 +637,16 @@ index 0000000..76f98d9
 +  })
 +}
 diff --git a/apps/markdown/src/main/markdown-main.ts b/apps/markdown/src/main/markdown-main.ts
-index 8b07137..bd3da45 100644
+index 8b07137..40f1583 100644
 --- a/apps/markdown/src/main/markdown-main.ts
 +++ b/apps/markdown/src/main/markdown-main.ts
 @@ -1,9 +1,13 @@
+-import { existsSync } from 'node:fs'
+-import { mkdir, readFile, writeFile } from 'node:fs/promises'
 +import { registerExplorer } from './explorer'
 +import { compileSearch, termPattern } from '../shared/search-expression'
 +// MangoMD Markdown main process
- import { existsSync } from 'node:fs'
--import { mkdir, readFile, writeFile } from 'node:fs/promises'
++import { existsSync, watch } from 'node:fs'
 +import { copyFile, mkdir, readdir, readFile, realpath, stat, writeFile } from 'node:fs/promises'
  import { basename, dirname, extname, join, relative, resolve } from 'node:path'
  import { pathToFileURL } from 'node:url'
@@ -1054,7 +1055,7 @@ index 8b07137..bd3da45 100644
 +    if (!docPath) return configuredDefaultSaveDir(app)
 +    let cur = dirname(resolve(docPath))
 +    const startDir = cur
-+    for (let depth = 0; depth < 6; depth++) {
++    while (true) {
 +      if (existsSync(join(cur, '.obsidian')) || existsSync(join(cur, '.git'))) {
 +        return cur
 +      }
@@ -1133,7 +1134,7 @@ index 8b07137..bd3da45 100644
      },
    )
  
-@@ -1299,25 +1595,33 @@ function registerMarkdownIpc(): void {
+@@ -1299,25 +1595,68 @@ function registerMarkdownIpc(): void {
        // saved path wins (Save As moved it), the opened path is the fallback
        const fromPath = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id) ?? ''
        const made = await createWikiNote(target, {
@@ -1169,6 +1170,41 @@ index 8b07137..bd3da45 100644
  
 -  ipcMain.handle(MARKDOWN_CHANNELS.wikiTags, (): Promise<{ tag: string; files: string[] }[]> =>
 -    wikiTags(configuredDefaultSaveDir(app), nodeVaultFs()),
++  const tagWatches = new Map<number, { root: string; close: () => void }>()
++  function watchTagFiles(sender: WebContents, root: string) {
++    if (tagWatches.get(sender.id)?.root === root) return
++    tagWatches.get(sender.id)?.close()
++    const id = sender.id
++    let timer: ReturnType<typeof setTimeout> | undefined
++    const notify = () => {
++      if (timer) return
++      timer = setTimeout(() => {
++        timer = undefined
++        if (!sender.isDestroyed()) sender.send('markdown:tag-files-changed')
++      }, 250)
++    }
++    const watcher = watch(root, { recursive: true, persistent: false }, (event, file) => {
++      if (file && file.split(/[\\/]/).some(segment => ['.git', '.obsidian', 'node_modules', '.trash'].includes(segment))) return
++      if (event === 'rename' || !file || /\.(md|markdown|txt)$/i.test(file)) notify()
++    })
++    const close = () => {
++      watcher.close()
++      clearTimeout(timer)
++      sender.removeListener('destroyed', close)
++      tagWatches.delete(id)
++    }
++    watcher.on('error', () => { close(); notify() })
++    sender.once('destroyed', close)
++    tagWatches.set(id, { root, close })
++  }
++  ipcMain.on('markdown:stop-tag-watch', e => tagWatches.get(e.sender.id)?.close())
++  ipcMain.handle('markdown:tag-snapshot', async (e, subscribe: boolean) => {
++    const root = vaultRootForDoc(savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id))
++    if (subscribe) {
++      try { watchTagFiles(e.sender, root) } catch { /* Focus and retry also refresh network folders. */ }
++    }
++    return { root, tags: await wikiTags(root, nodeVaultFs()) }
++  })
 +  ipcMain.handle(
 +    MARKDOWN_CHANNELS.wikiTags,
 +    (e): Promise<{ tag: string; files: string[] }[]> => {
@@ -1178,7 +1214,7 @@ index 8b07137..bd3da45 100644
    )
  
    ipcMain.handle(
-@@ -1378,7 +1682,10 @@ function registerMarkdownIpc(): void {
+@@ -1378,7 +1717,10 @@ function registerMarkdownIpc(): void {
            // the export menu writes). The document keeps its path, unsaved edits
            // and assets; nothing below is a save.
            try {
@@ -1190,7 +1226,7 @@ index 8b07137..bd3da45 100644
              await writeFile(target, pdf)
              openExportedPdf(target)
              return done({ ok: true, path: target, exported: 'pdf' })
-@@ -1454,6 +1761,7 @@ function registerMarkdownIpc(): void {
+@@ -1454,6 +1796,7 @@ function registerMarkdownIpc(): void {
            }
          }
          if (isNewPath) fileSavedHook?.(e.sender, target)
@@ -1198,7 +1234,7 @@ index 8b07137..bd3da45 100644
          return done({
            ok: true,
            path: target,
-@@ -1479,9 +1787,153 @@ function registerMarkdownIpc(): void {
+@@ -1479,9 +1822,153 @@ function registerMarkdownIpc(): void {
      })
      const source = picked.filePaths[0]
      if (picked.canceled || !source) return null
@@ -1353,7 +1389,7 @@ index 8b07137..bd3da45 100644
    ipcMain.handle(
      MARKDOWN_CHANNELS.saveImage,
      async (e, data: { base64?: unknown; ext?: unknown }): Promise<string | null> => {
-@@ -1490,38 +1942,9 @@ function registerMarkdownIpc(): void {
+@@ -1490,38 +1977,9 @@ function registerMarkdownIpc(): void {
        if (!docPath || typeof data?.base64 !== 'string' || !data.base64) return null
        if (!EXPORT_IMAGE_EXTS.includes(ext)) return null
        if (data.base64.length > Math.ceil(MAX_PASTED_IMAGE_BYTES / 3) * 4) return null
@@ -1395,7 +1431,7 @@ index 8b07137..bd3da45 100644
      },
    )
  
-@@ -1819,8 +2242,9 @@ function registerMarkdownIpc(): void {
+@@ -1819,8 +2277,9 @@ function registerMarkdownIpc(): void {
        const win =
          BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow() ?? undefined
        // Headless export has no dialog to authorize a path; the CLI already chose one.
@@ -1406,7 +1442,7 @@ index 8b07137..bd3da45 100644
            ? { canceled: false, filePath: request.outPath }
            : await showSaveDialogWithMemory(
                dialog,
-@@ -1833,9 +2257,12 @@ function registerMarkdownIpc(): void {
+@@ -1833,9 +2292,12 @@ function registerMarkdownIpc(): void {
              )
        if (picked.canceled || !picked.filePath) return { ok: true, canceled: true }
        try {
@@ -1421,7 +1457,7 @@ index 8b07137..bd3da45 100644
          return { ok: true, path: picked.filePath }
        } catch (err) {
          return { ok: false, error: err instanceof Error ? err.message : String(err) }
-@@ -1983,7 +2410,10 @@ function registerMarkdownIpc(): void {
+@@ -1983,7 +2445,10 @@ function registerMarkdownIpc(): void {
              String(request.suggestedName || tm('untitledFile')),
            )
          }
@@ -1433,7 +1469,7 @@ index 8b07137..bd3da45 100644
          if (e.sender.isDestroyed()) throw new Error('Document closed during export')
          return { ok: true, id, pdfBase64: pdf.toString('base64') }
        } catch (err) {
-@@ -2052,7 +2482,7 @@ function registerMarkdownIpc(): void {
+@@ -2052,7 +2517,7 @@ function registerMarkdownIpc(): void {
    ipcMain.handle(MARKDOWN_CHANNELS.getLanguage, () => getUiLang())
  }
  
@@ -1510,12 +1546,14 @@ index ff7e567..544915b 100644
      })
    } finally {
 diff --git a/apps/markdown/src/main/wiki-index.ts b/apps/markdown/src/main/wiki-index.ts
-index 93b86ad..9b3e3aa 100644
+index 93b86ad..60774d4 100644
 --- a/apps/markdown/src/main/wiki-index.ts
 +++ b/apps/markdown/src/main/wiki-index.ts
-@@ -10,9 +10,10 @@
+@@ -9,10 +9,12 @@
+  * tree once, re-reads only what changed, and the expensive half (resolving
   * every target to a file) runs just for those.
   */
++import { isMap, isScalar, isSeq, parseDocument } from 'yaml'
  import { readFile, stat } from 'node:fs/promises'
 -import { basename, extname, join, relative } from 'node:path'
 +import { basename, dirname, extname, join, relative } from 'node:path'
@@ -1525,7 +1563,49 @@ index 93b86ad..9b3e3aa 100644
  import type { WikiFs } from './wiki-resolve'
  
  /** note files the index walks; media joins the graph only as a link target */
-@@ -253,34 +254,43 @@ function chained<T>(root: string, work: () => Promise<T>): Promise<T> {
+@@ -96,8 +98,23 @@ const WIKI_TARGET_RE = /!?\[\[([^[|\n]+?)(?:\|[^[|\n]*)?\]\]/g
+ const TAG_RE = /(^|[^\w#/])#(\p{L}[\p{L}\p{N}/_-]*)/gu
+ 
+ export function extractTags(text: string): string[] {
+-  const out: string[] = []
+   const seen = new Set<string>()
++  const frontmatter = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)^(?:---|\.\.\.)[ \t]*\r?$(?:\n|$)/m
++  if (/^\uFEFF?---[ \t]*\r?\n/.test(text)) {
++    const block = frontmatter.exec(text)
++    if (block) {
++      const doc = parseDocument(block[1]!)
++      if (!doc.errors.length && isMap(doc.contents)) {
++        const value = doc.contents.get('tags', true)
++        for (const item of isSeq(value) ? value.items : [value]) {
++          if (!isScalar(item) || typeof item.value !== 'string') continue
++          const tag = item.value.trim().replace(/^#+/, '').trim()
++          if (tag) seen.add(tag)
++        }
++      }
++      text = text.slice(block[0].length)
++    }
++  }
+   let inFence = false
+   let fence = ''
+   for (const line of text.split('\n')) {
+@@ -120,14 +137,10 @@ export function extractTags(text: string): string[] {
+       .replace(/<[a-z][a-z0-9+.-]*:[^>\s]*>/gi, ' ')
+       .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, ' ')
+     for (const match of clean.matchAll(TAG_RE)) {
+-      const tag = match[2]!
+-      if (!seen.has(tag)) {
+-        seen.add(tag)
+-        out.push(tag)
+-      }
++      seen.add(match[2]!)
+     }
+   }
+-  return out
++  return [...seen]
+ }
+ 
+ export interface VaultFileEntry {
+@@ -253,34 +266,43 @@ function chained<T>(root: string, work: () => Promise<T>): Promise<T> {
  }
  
  /** Resolve every link in the vault to the note it lands on, memoised per file mtime. */
@@ -1588,7 +1668,7 @@ index 93b86ad..9b3e3aa 100644
  }
  
  export interface WikiBacklink {
-@@ -304,9 +314,10 @@ export async function wikiBacklinks(
+@@ -304,9 +326,10 @@ export async function wikiBacklinks(
    const edges = await refreshEdges(root, fs)
    const out: WikiBacklink[] = []
    const seen = new Set<string>()
@@ -1600,7 +1680,59 @@ index 93b86ad..9b3e3aa 100644
        const key = `${source}\u0000${edge.target}`
        if (seen.has(key)) continue
        seen.add(key)
-@@ -402,6 +413,101 @@ export async function wikiGraph(root: string, fs: VaultFs): Promise<WikiGraph> {
+@@ -322,14 +345,45 @@ export interface WikiTagEntry {
+   files: string[]
+ }
+ 
+-/**
+- * Every #tag in the vault with the notes that carry it, most-used first.
+- * Falls out of the same index the backlinks and graph read — no second walk.
+- */
++// Tag browsing covers the entire vault, including notes outside the graph walk budget.
++const tagCaches = new Map<string, Map<string, Pick<VaultFileEntry, 'mtimeMs' | 'tags'>>>()
++
+ export async function wikiTags(root: string, fs: VaultFs): Promise<WikiTagEntry[]> {
+-  const state = await chained(root, () => refreshFiles(root, fs))
++  const files = await chained(root, async () => {
++    const previous = tagCaches.get(root)
++    const graph = indexFor(root).files
++    const next = new Map<string, Pick<VaultFileEntry, 'mtimeMs' | 'tags'>>()
++    const directories = [root]
++    while (directories.length) {
++      const dir = directories.pop()!
++      let listing
++      try { listing = await fs.list(dir) } catch (error) {
++        if (dir === root) throw error
++        continue
++      }
++      for (const sub of listing.dirs) {
++        if (!SKIP_DIRS.has(sub)) directories.push(join(dir, sub))
++      }
++      const notes = listing.files.filter(file => NOTE_EXTS.has(extname(file).toLowerCase()))
++      for (let i = 0; i < notes.length; i += 24) {
++        await Promise.all(notes.slice(i, i + 24).map(async file => {
++          const path = join(dir, file)
++          try {
++            const mtimeMs = await fs.mtimeMs(path)
++            const known = previous?.get(path) ?? graph.get(path)
++            const tags = known && known.mtimeMs === mtimeMs ? known.tags : extractTags(await fs.read(path))
++            next.set(path, { mtimeMs, tags })
++          } catch { /* Deleted or inaccessible during this walk. */ }
++        }))
++      }
++    }
++    tagCaches.delete(root)
++    tagCaches.set(root, next)
++    if (tagCaches.size > 8) tagCaches.delete(tagCaches.keys().next().value!)
++    return next
++  })
+   const byTag = new Map<string, string[]>()
+-  for (const [path, entry] of state.files) {
++  for (const [path, entry] of files) {
+     for (const tag of entry.tags) {
+       const list = byTag.get(tag)
+       if (list) list.push(path)
+@@ -402,6 +456,101 @@ export async function wikiGraph(root: string, fs: VaultFs): Promise<WikiGraph> {
    return { nodes, edges: out, truncated: totalNotes > nodes.length, totalNotes }
  }
  
@@ -1751,7 +1883,7 @@ index 20ae7ca..2b1f54c 100644
      if (hit) out.set(item.raw, { path: hit, fragment: item.fragment, found: true })
      else remaining.push(item)
 diff --git a/apps/markdown/src/preload/index.ts b/apps/markdown/src/preload/index.ts
-index 9e79b3e..1d92db0 100644
+index 9e79b3e..3259b5b 100644
 --- a/apps/markdown/src/preload/index.ts
 +++ b/apps/markdown/src/preload/index.ts
 @@ -1,28 +1,13 @@
@@ -1896,9 +2028,19 @@ index 9e79b3e..1d92db0 100644
    resolveWikiLinks: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.resolveWikiLinks, request),
    rememberWikiFragment: (path, fragment) =>
      ipcRenderer.invoke(MARKDOWN_CHANNELS.rememberWikiFragment, path, fragment),
-@@ -124,7 +57,9 @@ const api: MarkdownApi = {
+@@ -123,8 +56,19 @@ const api: MarkdownApi = {
+   createWikiNote: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.createWikiNote, request),
    wikiHeads: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.wikiHeads, request),
    wikiBacklinks: (path: string) => ipcRenderer.invoke(MARKDOWN_CHANNELS.wikiBacklinks, path),
++  tagSnapshot: (watch = false) => ipcRenderer.invoke('markdown:tag-snapshot', watch),
++  onTagFilesChanged: (handler) => {
++    const listener = () => handler()
++    ipcRenderer.on('markdown:tag-files-changed', listener)
++    return () => {
++      ipcRenderer.removeListener('markdown:tag-files-changed', listener)
++      ipcRenderer.send('markdown:stop-tag-watch')
++    }
++  },
    wikiTags: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.wikiTags),
 -  wikiGraph: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.wikiGraph),
 +  wikiGraph: (nearby) => ipcRenderer.invoke(MARKDOWN_CHANNELS.wikiGraph, nearby),
@@ -1907,7 +2049,7 @@ index 9e79b3e..1d92db0 100644
    consumeHeadlessExport: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.consumeHeadlessExport),
    headlessExportDone: (result: { ok: boolean; error?: string }) =>
      ipcRenderer.send(MARKDOWN_CHANNELS.headlessExportDone, result),
-@@ -165,6 +100,11 @@ const api: MarkdownApi = {
+@@ -165,6 +109,11 @@ const api: MarkdownApi = {
    saveImage: (data) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImage, data),
    readImage: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.readImage, src),
    saveImageAs: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImageAs, src),
@@ -1919,7 +2061,7 @@ index 9e79b3e..1d92db0 100644
    getMarkdownTheme: async () => {
      const result: unknown = await ipcRenderer.invoke(MARKDOWN_CHANNELS.getMarkdownTheme)
      return normalizeMarkdownTheme(result)
-@@ -211,6 +151,7 @@ const api: MarkdownApi = {
+@@ -211,6 +160,7 @@ const api: MarkdownApi = {
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.languageChanged, listener)
    },
    getTheme: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.getTheme),
@@ -1927,7 +2069,7 @@ index 9e79b3e..1d92db0 100644
    onThemeChanged: (handler) => {
      const listener = (_e: Electron.IpcRendererEvent, theme: UiTheme) => handler(theme)
      ipcRenderer.on(MARKDOWN_CHANNELS.themeChanged, listener)
-@@ -231,73 +172,25 @@ const api: MarkdownApi = {
+@@ -231,73 +181,25 @@ const api: MarkdownApi = {
      ipcRenderer.on(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
    },
@@ -3720,6 +3862,90 @@ index 5f0a9cc..0bbdb8d 100644
      </aside>
    )
  }
+diff --git a/apps/markdown/src/renderer/components/ChildTagInput.tsx b/apps/markdown/src/renderer/components/ChildTagInput.tsx
+new file mode 100644
+index 0000000..d721b27
+--- /dev/null
++++ b/apps/markdown/src/renderer/components/ChildTagInput.tsx
+@@ -0,0 +1,78 @@
++import { useEffect, useId, useState } from 'react'
++import { nameOrder, naturalParent } from './tag-tree'
++
++export function ChildTagInput({ current, add }: { current: string[]; add: (tag: string) => void }) {
++  const listId = useId()
++  const [open, setOpen] = useState(false)
++  const [parents, setParents] = useState<string[]>([])
++  const [parent, setParent] = useState('')
++  const [child, setChild] = useState('')
++  useEffect(() => {
++    if (!open) return
++    let live = true
++    window.markdownApi
++      .tagSnapshot()
++      .then(({ tags }) => {
++        const names = new Set<string>()
++        for (const tag of tags)
++          for (let p = tag.tag; p && !names.has(p); p = naturalParent(p)) names.add(p)
++        if (live) setParents([...names].sort(nameOrder.compare))
++      })
++      .catch(() => {})
++    return () => {
++      live = false
++    }
++  }, [open])
++  const full = [parent.trim().replace(/^#+/, ''), child.trim()].join('/')
++  const valid = full.split('/').every((s) => s && !/[#\r\n]/.test(s)) && !current.includes(full)
++  if (!open)
++    return (
++      <button
++        type="button"
++        title="하위 태그 추가"
++        aria-label="하위 태그 추가"
++        onClick={() => setOpen(true)}
++      >
++        ↳
++      </button>
++    )
++  return (
++    <form
++      className="md-child-tag"
++      onSubmit={(e) => {
++        e.preventDefault()
++        if (!valid) return
++        add(full)
++        setOpen(false)
++        setChild('')
++      }}
++    >
++      <label>
++        상위 태그
++        <input
++          list={listId}
++          value={parent}
++          onChange={(e) => setParent(e.target.value)}
++          placeholder="선택 또는 입력"
++          autoFocus
++        />
++      </label>
++      <datalist id={listId}>
++        {[...new Set([...current, ...parents])].map((p) => (
++          <option key={p} value={p} />
++        ))}
++      </datalist>
++      <label>
++        하위 태그
++        <input value={child} placeholder="이름" onChange={(e) => setChild(e.target.value)} />
++      </label>
++      {valid && <small>{full}</small>}
++      <button type="submit" disabled={!valid}>
++        추가
++      </button>
++      <button type="button" onClick={() => setOpen(false)}>
++        취소
++      </button>
++    </form>
++  )
++}
 diff --git a/apps/markdown/src/renderer/components/CommandPalette.tsx b/apps/markdown/src/renderer/components/CommandPalette.tsx
 new file mode 100644
 index 0000000..6155f3f
@@ -6313,12 +6539,13 @@ index 0000000..e00ac66
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/FrontmatterPanel.tsx b/apps/markdown/src/renderer/components/FrontmatterPanel.tsx
-index c319018..4be91db 100644
+index c319018..8ae232b 100644
 --- a/apps/markdown/src/renderer/components/FrontmatterPanel.tsx
 +++ b/apps/markdown/src/renderer/components/FrontmatterPanel.tsx
-@@ -1,32 +1,507 @@
+@@ -1,32 +1,514 @@
 -import { useI18n } from '../i18n/locale'
 +import { useEffect, useId, useMemo, useState } from 'react'
++import { ChildTagInput } from './ChildTagInput'
 +import { isMap, isNode, isScalar, isSeq, parseDocument, stringify } from 'yaml'
 +
 +const labels = {
@@ -6729,6 +6956,12 @@ index c319018..4be91db 100644
 +                                commitItem()
 +                              }
 +                            }}
++                          />
++                        )}
++                        {tags && !readOnly && (
++                          <ChildTagInput
++                            current={list.map(String)}
++                            add={(tag) => update(name, [...list, tag])}
 +                          />
 +                        )}
 +                      </div>
@@ -10824,7 +11057,7 @@ index 6a83202..039437a 100644
        <RibbonCollapseButton state={collapse} label={t('ribbonCollapse')} />
 diff --git a/apps/markdown/src/renderer/components/RightInspectorPane.tsx b/apps/markdown/src/renderer/components/RightInspectorPane.tsx
 new file mode 100644
-index 0000000..1a73630
+index 0000000..cf02e07
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/RightInspectorPane.tsx
 @@ -0,0 +1,254 @@
@@ -11063,7 +11296,7 @@ index 0000000..1a73630
 +            <FrontmatterPanel key={filePath ?? ''} path={filePath} value={fmText} onChange={onFrontmatterChange} />
 +          </div>
 +        )}
-+        {activeTab === 'tags' && <TagsPane onOpen={onOpenNote} />}
++        {activeTab === 'tags' && <TagsPane key={filePath} onOpen={onOpenNote} />}
 +        {activeTab === 'outline' && (
 +          <OutlinePane items={outlineItems} onJump={onJumpOutline} onResize={() => {}} embedded />
 +        )}
@@ -12657,23 +12890,535 @@ index c72f053..b84fb30 100644
    )
  }
 diff --git a/apps/markdown/src/renderer/components/TagsPane.tsx b/apps/markdown/src/renderer/components/TagsPane.tsx
-index 269e4e4..8080152 100644
+index 269e4e4..37d0957 100644
 --- a/apps/markdown/src/renderer/components/TagsPane.tsx
 +++ b/apps/markdown/src/renderer/components/TagsPane.tsx
-@@ -1,3 +1,4 @@
+@@ -1,97 +1,442 @@
+-import { useEffect, useState } from 'react'
+-import type { ReactElement } from 'react'
+-import { useI18n } from '../i18n/locale'
++import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 +import { SystemFileIcon } from './SystemFileIcon'
- import { useEffect, useState } from 'react'
- import type { ReactElement } from 'react'
- import { useI18n } from '../i18n/locale'
-@@ -82,7 +83,7 @@ export function TagsPane({ onOpen }: { onOpen: (path: string) => void }): ReactE
-                         title={file}
-                         onClick={() => onOpen(file)}
-                       >
++import { nameOrder, naturalParent, tagTree, type TagEntry, type TagNode } from './tag-tree'
+ 
+-/**
+- * The tags sidebar: every #tag in the vault with the notes carrying it, most
+- * used first. The index is derived — nothing is stored in the vault — so the
+- * list is exactly what the files' own text says. A tag expands to its notes;
+- * a note row opens it.
+- */
+-export function TagsPane({ onOpen }: { onOpen: (path: string) => void }): ReactElement {
+-  const { t } = useI18n()
+-  const [tags, setTags] = useState<{ tag: string; files: string[] }[] | null>(null)
+-  const [openTag, setOpenTag] = useState<string | null>(null)
+-  const [reload, setReload] = useState(0)
++type Snapshot = { root: string; tags: TagEntry[] }
++type Browse = {
++  query: string
++  finding: boolean
++  expanded: string[]
++  folded: string[] | null
++  selected: string
++}
++const sessions = new Map<string, Browse>()
++const scrolls = new Map<string, number>()
++const defaults: Browse = { query: '', finding: false, expanded: [], folded: null, selected: '' }
++const orders = {
++  frequent: '문서 수 많은 순',
++  rare: '문서 수 적은 순',
++  name: '이름 오름차순',
++  reverse: '이름 내림차순',
++}
++type Sort = keyof typeof orders
++const icons = {
++  sort: 'M4 5h15M4 10h10M4 15h5m7-3v8m-3-3 3 3 3-3',
++  tree: 'M5 3v14h5M5 7h5m1-3h9v6h-9zm0 10h9v6h-9z',
++  fold: 'm7 9 5-5 5 5m-10 6 5 5 5-5',
++  search: 'M16 10a6 6 0 1 0-12 0 6 6 0 0 0 12 0Zm-1.5 4.5L21 21',
++  setup: 'M3 6h8m4 0h6M3 17h3m4 0h11M11 3h4v6h-4zM6 14h4v6H6z',
++}
++function Tool({
++  icon,
++  label,
++  click,
++  pressed,
++  disabled,
++}: {
++  icon: keyof typeof icons
++  label: string
++  click: () => void
++  pressed?: boolean
++  disabled?: boolean
++}) {
++  return (
++    <button
++      type="button"
++      className="md-tag-tool"
++      aria-label={label}
++      title={label}
++      data-tip={label}
++      aria-pressed={pressed}
++      disabled={disabled}
++      onClick={click}
++    >
++      <svg
++        aria-hidden
++        width="16"
++        height="16"
++        viewBox="0 0 24 24"
++        fill="none"
++        stroke="currentColor"
++        strokeWidth="1.7"
++        strokeLinecap="round"
++        strokeLinejoin="round"
++      >
++        <path d={icons[icon]} />
++      </svg>
++    </button>
++  )
++}
+ 
++export function TagsPane({ onOpen }: { onOpen: (path: string) => void }) {
++  const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
++  const [error, setError] = useState(false)
++  const [retry, setRetry] = useState(0)
+   useEffect(() => {
+-    let cancelled = false
+-    setTags(null)
+-    // The browser test harness has no Electron channel; an absent API is an
+-    // empty list, not a failed pane.
+-    if (typeof window.markdownApi?.wikiTags !== 'function') {
+-      setTags([])
+-      return
++    let live = true,
++      busy = false,
++      queued = false
++    async function refresh() {
++      if (busy) {
++        queued = true
++        return
++      }
++      busy = true
++      try {
++        const data = await window.markdownApi.tagSnapshot(true)
++        if (live) {
++          setSnapshot(data)
++          setError(false)
++        }
++      } catch {
++        if (live) setError(true)
++      } finally {
++        busy = false
++        if (live && queued) {
++          queued = false
++          void refresh()
++        }
++      }
+     }
+-    window.markdownApi
+-      .wikiTags()
+-      .then((result) => {
+-        if (!cancelled) setTags(result)
+-      })
+-      .catch(() => {
+-        if (!cancelled) setTags([])
+-      })
++    const stop = window.markdownApi.onTagFilesChanged?.(refresh)
++    window.addEventListener('focus', refresh)
++    void refresh()
+     return () => {
+-      cancelled = true
++      live = false
++      stop?.()
++      window.removeEventListener('focus', refresh)
+     }
+-  }, [reload])
++  }, [retry])
++  return (
++    <aside className="md-vault-tags" aria-label="보관함 태그">
++      {error && (
++        <p role="status">
++          태그 목록을 읽지 못했습니다.{' '}
++          <button onClick={() => setRetry((n) => n + 1)}>다시 시도</button>
++        </p>
++      )}
++      {snapshot ? (
++        <Browser key={snapshot.root} data={snapshot} onOpen={onOpen} />
++      ) : (
++        !error && <p role="status">태그를 불러오는 중…</p>
++      )}
++    </aside>
++  )
++}
+ 
+-  const name = (source: string): string => {
+-    const file = source.replaceAll('\\', '/').split('/').pop() ?? source
+-    const dot = file.lastIndexOf('.')
+-    return dot > 0 ? file.slice(0, dot) : file
++function Browser({ data, onOpen }: { data: Snapshot; onOpen: (path: string) => void }) {
++  const root = data.root.toLowerCase()
++  const key = 'mdapp.tagParents.' + root
++  function readParents(): Map<string, string> {
++    try {
++      return new Map(JSON.parse(localStorage.getItem(key) || '[]'))
++    } catch {
++      return new Map()
++    }
++  }
++  const [parents, setParents] = useState(readParents)
++  const [state, setState] = useState(() => sessions.get(root) ?? defaults)
++  const [tree, setTree] = useState(() => localStorage.getItem('mdapp.tagTree') === '1')
++  const [sort, setSort] = useState<Sort>(() => {
++    const saved = localStorage.getItem('mdapp.tagSort')
++    return saved && Object.hasOwn(orders, saved) ? (saved as Sort) : 'frequent'
++  })
++  const [tools, setTools] = useState<'' | 'sort' | 'setup'>('')
++  const [target, setTarget] = useState('')
++  const [parent, setParent] = useState('')
++  const scroll = useRef<HTMLDivElement>(null)
++  function change(delta: Partial<Browse>) {
++    setState((prev) => {
++      const next = { ...prev, ...delta }
++      sessions.set(root, next)
++      return next
++    })
++  }
++  useEffect(() => {
++    const update = (e: StorageEvent) => {
++      if (e.key === key) setParents(readParents())
++    }
++    window.addEventListener('storage', update)
++    return () => window.removeEventListener('storage', update)
++  }, [key])
++  const model = useMemo(() => tagTree(data.tags, parents), [data.tags, parents])
++  const choices = useMemo(() => [...model.nodes.keys()].sort(nameOrder.compare), [model])
++  const selected = model.nodes.get(state.selected)
++  const count = (node: TagNode) => (tree ? node.files.size : node.direct.size)
++  const compare = (a: TagNode, b: TagNode) => {
++    const byName =
++      nameOrder.compare(tree ? a.name : a.tag, tree ? b.name : b.tag) ||
++      nameOrder.compare(a.tag, b.tag)
++    if (sort === 'name' || sort === 'reverse') return sort === 'name' ? byName : -byName
++    return (sort === 'frequent' ? count(b) - count(a) : count(a) - count(b)) || byName
++  }
++  const query = state.query.trim().replace(/^#/, '').toLocaleLowerCase()
++  const shown = new Set<string>()
++  if (query) {
++    for (const node of model.nodes.values()) {
++      const path = [node.name]
++      if (tree)
++        for (let p = model.nodes.get(node.parent); p; p = model.nodes.get(p.parent))
++          path.unshift(p.name)
++      if (![node.tag, path.join('/')].some((s) => s.toLocaleLowerCase().includes(query))) continue
++      for (let p: TagNode | undefined = node; p && !shown.has(p.tag); p = model.nodes.get(p.parent))
++        shown.add(p.tag)
++    }
++  }
++  const list: { node: TagNode; depth: number; open: boolean }[] = []
++  function append(nodes: TagNode[], depth: number) {
++    for (const node of [...nodes].sort(compare)) {
++      if (!node.files.size) continue
++      if (query && (tree ? !shown.has(node.tag) : !node.tag.toLocaleLowerCase().includes(query)))
++        continue
++      const open = tree && (query ? true : state.expanded.includes(node.tag))
++      list.push({ node, depth, open })
++      if (open) append(node.children, depth + 1)
++    }
++  }
++  append(tree ? model.roots : [...model.nodes.values()].filter((n) => n.direct.size), 0)
++  const scrollKey = JSON.stringify([root, tree, selected?.tag || '', query])
++  useLayoutEffect(() => {
++    if (scroll.current) scroll.current.scrollTop = scrolls.get(scrollKey) || 0
++  }, [scrollKey])
++  function choose(tag: string) {
++    setTarget(tag)
++    setParent(model.nodes.get(tag)?.parent || '')
++  }
++  function saveParent(value: string) {
++    const next = readParents()
++    if (value === naturalParent(target)) next.delete(target)
++    else next.set(target, value)
++    localStorage.setItem(key, JSON.stringify([...next]))
++    setParents(next)
++    setTools('')
++    setTree(true)
++    localStorage.setItem('mdapp.tagTree', '1')
++    const updated = tagTree(data.tags, next)
++    const expanded = new Set(state.expanded)
++    for (let p = updated.nodes.get(target)?.parent; p; p = updated.nodes.get(p)?.parent)
++      expanded.add(p)
++    change({ expanded: [...expanded], folded: null, selected: '', query: '' })
+   }
+-
+   return (
+-    <aside className="md-backlinks" aria-label={t('tags')}>
+-      <div className="md-backlinks-head">
+-        <span className="md-backlinks-title">{t('tags')}</span>
+-        <button
+-          type="button"
+-          className="md-backlinks-refresh"
+-          aria-label={t('backlinksRefresh')}
+-          title={t('backlinksRefresh')}
+-          onClick={() => setReload((v) => v + 1)}
+-        >
+-          ⟳
+-        </button>
++    <>
++      <div className="md-tag-tools" role="group" aria-label="태그 도구">
++        <Tool
++          icon="sort"
++          label="태그 정렬"
++          pressed={tools === 'sort'}
++          click={() => setTools(tools === 'sort' ? '' : 'sort')}
++        />
++        <Tool
++          icon="tree"
++          label="계층 보기"
++          pressed={tree}
++          click={() => {
++            setTree(!tree)
++            localStorage.setItem('mdapp.tagTree', tree ? '0' : '1')
++            change({ selected: '' })
++          }}
++        />
++        <Tool
++          icon="fold"
++          label={state.folded ? '접기 전 상태 복원' : '모두 접기'}
++          disabled={!tree || !!query || !!selected || (!state.expanded.length && !state.folded)}
++          click={() =>
++            change(
++              state.folded
++                ? { expanded: state.folded, folded: null }
++                : { folded: state.expanded, expanded: [] },
++            )
++          }
++        />
++        <Tool
++          icon="search"
++          label="태그 찾기"
++          pressed={state.finding}
++          click={() => change({ finding: !state.finding, query: '', selected: '' })}
++        />
++        <Tool
++          icon="setup"
++          label="태그 계층 설정"
++          pressed={tools === 'setup'}
++          disabled={!choices.length}
++          click={() => {
++            choose(selected?.tag || choices[0]!)
++            setTools(tools === 'setup' ? '' : 'setup')
++          }}
++        />
+       </div>
+-      {tags === null ? (
+-        <div className="md-backlinks-empty">{t('loading')}</div>
+-      ) : tags.length === 0 ? (
+-        <div className="md-backlinks-empty">{t('tagsEmpty')}</div>
+-      ) : (
+-        <ul className="md-backlinks-list">
+-          {tags.map(({ tag, files }) => (
+-            <li key={tag}>
+-              <button
+-                type="button"
+-                className="md-backlinks-item"
+-                onClick={() => setOpenTag((v) => (v === tag ? null : tag))}
+-              >
+-                <span className="md-backlinks-name">#{tag}</span>
+-                <span className="md-backlinks-target">{files.length}</span>
+-              </button>
+-              {openTag === tag && (
+-                <ul className="md-backlinks-list md-tags-notes">
+-                  {files.map((file) => (
+-                    <li key={file}>
+-                      <button
+-                        type="button"
+-                        className="md-backlinks-item"
+-                        title={file}
+-                        onClick={() => onOpen(file)}
+-                      >
 -                        <span className="md-backlinks-name">{name(file)}</span>
-+                        <span className="md-backlinks-name"><SystemFileIcon path={file} /> {name(file)}</span>
-                       </button>
-                     </li>
-                   ))}
+-                      </button>
+-                    </li>
+-                  ))}
+-                </ul>
+-              )}
+-            </li>
++      {tools === 'sort' && (
++        <div className="md-tag-sort" aria-label="태그 정렬 기준">
++          {(Object.keys(orders) as Sort[]).map((k) => (
++            <button
++              key={k}
++              aria-pressed={sort === k}
++              onClick={() => {
++                setSort(k)
++                localStorage.setItem('mdapp.tagSort', k)
++                setTools('')
++              }}
++            >
++              {orders[k]}
++            </button>
+           ))}
+-        </ul>
++        </div>
+       )}
+-    </aside>
++      {tools === 'setup' && (
++        <form
++          className="md-tag-setup"
++          onSubmit={(e) => {
++            e.preventDefault()
++            if (target && model.allowed(target, parent)) saveParent(parent)
++          }}
++        >
++          <strong>태그 계층 설정</strong>
++          <label>
++            대상 태그
++            <select value={target} onChange={(e) => choose(e.target.value)}>
++              {choices.map((t) => (
++                <option key={t}>{t}</option>
++              ))}
++            </select>
++          </label>
++          <label>
++            상위 태그
++            <select value={parent} onChange={(e) => setParent(e.target.value)}>
++              <option value="">최상위</option>
++              {choices
++                .filter((t) => model.allowed(target, t))
++                .map((t) => (
++                  <option key={t}>{t}</option>
++                ))}
++            </select>
++          </label>
++          <small>
++            기본 계층은 태그 이름의 /로 정해집니다. 여기서 바꾼 배치는 이 PC의 보관함에 기억합니다.
++          </small>
++          <div>
++            <button
++              type="submit"
++              disabled={!model.nodes.has(target) || !model.allowed(target, parent)}
++            >
++              적용
++            </button>{' '}
++            <button
++              type="button"
++              disabled={!parents.has(target) || !model.allowed(target, naturalParent(target))}
++              onClick={() => saveParent(naturalParent(target))}
++            >
++              기본 계층 복원
++            </button>{' '}
++            <button type="button" onClick={() => setTools('')}>
++              닫기
++            </button>
++          </div>
++        </form>
++      )}
++      {state.finding && !selected && (
++        <input
++          className="md-tag-find"
++          type="search"
++          autoFocus
++          aria-label="태그 이름 검색"
++          placeholder="태그 이름 검색"
++          value={state.query}
++          onChange={(e) => change({ query: e.target.value })}
++          onKeyDown={(e) => {
++            if (e.key === 'Escape') change({ query: '', finding: false })
++          }}
++        />
++      )}
++      {selected && (
++        <div className="md-tag-detail">
++          <button
++            title="태그 목록으로"
++            aria-label="태그 목록으로"
++            onClick={() => change({ selected: '' })}
++          >
++            ←
++          </button>
++          <strong>#{selected.tag}</strong>
++          <span>{count(selected)}개 문서</span>
++        </div>
++      )}
++      <div
++        className="md-tag-scroll"
++        ref={scroll}
++        onScroll={(e) => scrolls.set(scrollKey, e.currentTarget.scrollTop)}
++      >
++        {selected
++          ? [...(tree ? selected.files : selected.direct)].sort(nameOrder.compare).map((path) => {
++              const full = path.replaceAll('\\', '/'),
++                rel = full.slice(data.root.replace(/[\\/]+$/, '').length + 1)
++              const file = full.split('/').pop()!,
++                folder = rel.slice(0, Math.max(0, rel.lastIndexOf('/')))
++              return (
++                <button
++                  className="md-tag-document"
++                  key={path}
++                  title={path}
++                  onClick={() => onOpen(path)}
++                >
++                  <SystemFileIcon path={path} />
++                  <span>
++                    {file}
++                    {folder && <small>{folder}</small>}
++                  </span>
++                </button>
++              )
++            })
++          : list.map(({ node, depth, open }) => (
++              <div
++                key={node.tag}
++                className="md-tag-row"
++                style={{ paddingInlineStart: Math.min(depth, 8) * 12 }}
++              >
++                {tree &&
++                  (node.children.length ? (
++                    <button
++                      className="md-tag-branch"
++                      aria-expanded={open}
++                      aria-label={node.tag + (open ? ' 접기' : ' 펼치기')}
++                      disabled={!!query}
++                      onClick={() =>
++                        change({
++                          expanded: open
++                            ? state.expanded.filter((t) => t !== node.tag)
++                            : [...state.expanded, node.tag],
++                          folded: null,
++                        })
++                      }
++                    >
++                      {open ? '▾' : '▸'}
++                    </button>
++                  ) : (
++                    <span className="md-tag-branch" />
++                  ))}
++                <button
++                  className="md-tag-label"
++                  title={node.tag}
++                  onClick={() => {
++                    change({ selected: node.tag })
++                    setTools('')
++                  }}
++                >
++                  <span>{tree ? node.name : node.tag}</span>
++                  <small
++                    title={
++                      (tree ? '하위 태그 포함 문서 ' : '직접 사용한 문서 ') + count(node) + '개'
++                    }
++                  >
++                    {count(node)}
++                  </small>
++                </button>
++              </div>
++            ))}
++        {!selected && !list.length && (
++          <p>{query ? '일치하는 태그가 없습니다.' : '이 보관함에 태그가 없습니다.'}</p>
++        )}
++      </div>
++    </>
+   )
+ }
 diff --git a/apps/markdown/src/renderer/components/VersionHistoryModal.tsx b/apps/markdown/src/renderer/components/VersionHistoryModal.tsx
 new file mode 100644
 index 0000000..be691a5
@@ -12900,6 +13645,75 @@ index a23d52f..254b61f 100644
        const p = pos.get(node.path)!
        p.x = Math.min(width - MARGIN / 2, Math.max(MARGIN / 2, p.x + (vx.get(node.path) ?? 0)))
        p.y = Math.min(height - MARGIN / 2, Math.max(MARGIN / 2, p.y + (vy.get(node.path) ?? 0)))
+diff --git a/apps/markdown/src/renderer/components/tag-tree.ts b/apps/markdown/src/renderer/components/tag-tree.ts
+new file mode 100644
+index 0000000..a875955
+--- /dev/null
++++ b/apps/markdown/src/renderer/components/tag-tree.ts
+@@ -0,0 +1,63 @@
++export type TagEntry = { tag: string; files: string[] }
++export type TagNode = {
++  tag: string
++  name: string
++  parent: string
++  direct: Set<string>
++  files: Set<string>
++  children: TagNode[]
++}
++export const nameOrder = new Intl.Collator('ko', { numeric: true })
++export const naturalParent = (tag: string) => tag.slice(0, Math.max(0, tag.lastIndexOf('/')))
++
++export function tagTree(entries: TagEntry[], overrides: Map<string, string>) {
++  const nodes = new Map<string, TagNode>()
++  function ensure(tag: string): TagNode {
++    let node = nodes.get(tag)
++    if (!node) {
++      node = {
++        tag,
++        name: tag.split('/').pop() || tag,
++        parent: naturalParent(tag),
++        direct: new Set(),
++        files: new Set(),
++        children: [],
++      }
++      nodes.set(tag, node)
++      if (node.parent) ensure(node.parent)
++    }
++    return node
++  }
++  for (const { tag, files } of entries) ensure(tag).direct = new Set(files)
++  function allowed(tag: string, parent: string) {
++    if (parent && !nodes.has(parent)) return false
++    for (let p = parent; p; p = nodes.get(p)?.parent || '') if (p === tag) return false
++    return true
++  }
++  // Apply all saved moves together, even when a former child now owns its parent.
++  for (const [tag, parent] of overrides) {
++    const node = nodes.get(tag)
++    if (node && (!parent || nodes.has(parent))) node.parent = parent
++  }
++  const checked = new Set<string>()
++  for (const node of nodes.values()) {
++    const chain = new Set<string>()
++    for (let p: TagNode | undefined = node; p && !checked.has(p.tag); p = nodes.get(p.parent)) {
++      if (chain.has(p.tag)) {
++        p.parent = ''
++        break
++      }
++      chain.add(p.tag)
++    }
++    for (const tag of chain) checked.add(tag)
++  }
++  const roots: TagNode[] = []
++  for (const node of nodes.values()) {
++    const parent = nodes.get(node.parent)
++    ;(parent ? parent.children : roots).push(node)
++    for (let p: TagNode | undefined = node; p; p = nodes.get(p.parent)) {
++      for (const file of node.direct) p.files.add(file)
++    }
++  }
++  return { nodes, roots, allowed }
++}
 diff --git a/apps/markdown/src/renderer/editor/blockDragHandle.ts b/apps/markdown/src/renderer/editor/blockDragHandle.ts
 index 65ca4d7..f2346e4 100644
 --- a/apps/markdown/src/renderer/editor/blockDragHandle.ts
@@ -21230,7 +22044,7 @@ index 7a44d4a..bfb205c 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..48c9b80 100644
+index 3226442..97143eb 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -21650,7 +22464,7 @@ index 3226442..48c9b80 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4523,3925 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4523,3952 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -25576,8 +26390,35 @@ index 3226442..48c9b80 100644
 +.md-prop-chips input { width:75px; max-width:100%; }
 +.md-properties .md-add-property { margin-top:6px; color:var(--text-secondary); }
 +.md-properties form > input { flex:1 1 80px; }
++
++.md-vault-tags { display:flex; flex-direction:column; flex:1; min-height:0; overflow:hidden; padding:8px; color:var(--text); }
++.md-vault-tags button { font:inherit; color:inherit; cursor:pointer; background:transparent; border:0; border-radius:4px; }
++.md-vault-tags button:disabled { opacity:.45; cursor:default; }
++.md-vault-tags button:not(:disabled):hover,.md-vault-tags button:focus-visible { background:var(--surface-subtle); }
++.md-tag-tools { display:flex; gap:3px; border-bottom:1px solid var(--border); padding-bottom:6px; margin-bottom:4px; }
++.md-tag-tool { position:relative; width:30px; height:28px; display:grid; place-items:center; }
++.md-tag-tool:focus-visible::after { content:attr(aria-label); position:absolute; top:100%; z-index:2; padding:2px 4px; background:var(--surface); color:var(--text); white-space:nowrap; border:1px solid var(--border); }
++.md-vault-tags button[aria-pressed=true] { color:var(--accent); background:var(--surface-subtle); }
++.md-tag-sort,.md-tag-setup { display:grid; gap:5px; padding:7px; border:1px solid var(--border); border-radius:6px; margin:3px 0; }
++.md-tag-sort button { text-align:start; padding:4px 8px; }
++.md-tag-setup label,.md-properties .md-child-tag label { display:grid; gap:2px; min-width:0; }
++.md-tag-setup select,.md-tag-find { width:100%; min-width:0; box-sizing:border-box; background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:4px; padding:4px; }
++.md-tag-find { margin:4px 0; }
++.md-tag-scroll { flex:1; min-height:0; overflow:auto; }
++.md-tag-row,.md-tag-label,.md-tag-detail,.md-tag-document { display:flex; align-items:center; gap:4px; }
++.md-tag-label,.md-tag-document { width:100%; min-width:0; text-align:start; padding:5px 7px; }
++.md-tag-label span,.md-tag-detail strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
++.md-tag-label small,.md-tag-detail span { margin-left:auto; white-space:nowrap; color:var(--text-muted); font-variant-numeric:tabular-nums; }
++.md-tag-branch { width:20px; flex:none; padding:2px; }
++.md-tag-detail { padding:5px 0; }
++.md-tag-document span { overflow-wrap:anywhere; }
++.md-tag-document small { display:block; color:var(--text-muted); }
++.md-tag-setup small,.md-vault-tags p,.md-child-tag small { color:var(--text-muted); }
++.md-properties .md-child-tag { flex-basis:100%; align-items:end; }
++.md-properties .md-child-tag label { flex:1 1 80px; }
++.md-properties .md-child-tag small { flex-basis:100%; overflow-wrap:anywhere; }
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
-index 672ab54..8b37c71 100644
+index 672ab54..58f65f0 100644
 --- a/apps/markdown/src/shared/ipc.ts
 +++ b/apps/markdown/src/shared/ipc.ts
 @@ -17,6 +17,19 @@ export const MARKDOWN_CHANNELS = {
@@ -25720,8 +26561,12 @@ index 672ab54..8b37c71 100644
    /**
     * Resolve every `[[target]]` in this document to a file. One walk for the
     * whole batch: a fifty-link document would otherwise pay fifty root
-@@ -514,7 +590,9 @@ export interface MarkdownApi {
+@@ -512,9 +588,13 @@ export interface MarkdownApi {
+   wikiHeads(request: WikiHeadsRequest): Promise<WikiHeadEntry[]>
+   /** Notes whose links resolve to `path` (the backlinks panel); '' answers []. */
    wikiBacklinks(path: string): Promise<WikiBacklink[]>
++  tagSnapshot(watch?: boolean): Promise<{ root: string; tags: { tag: string; files: string[] }[] }>
++  onTagFilesChanged(handler: () => void): () => void
    wikiTags(): Promise<{ tag: string; files: string[] }[]>
    /** The vault's link graph, notes as nodes and resolved links as edges. */
 -  wikiGraph(): Promise<WikiGraph>
@@ -25731,7 +26576,7 @@ index 672ab54..8b37c71 100644
    /** Headless export mode: the PDF path this hidden renderer must export to, null in normal use */
    consumeHeadlessExport(): Promise<string | null>
    /** Headless export mode: report the export outcome so the main process can quit */
-@@ -600,6 +678,17 @@ export interface MarkdownApi {
+@@ -600,6 +680,17 @@ export interface MarkdownApi {
    readImage(src: string): Promise<ImageData | null>
    /** Save a displayed image (md-asset://, data: or remote URL) through a Save dialog */
    saveImageAs(src: string): Promise<{ ok: boolean; path?: string; error?: string }>
@@ -25749,7 +26594,7 @@ index 672ab54..8b37c71 100644
    /** Native context menu "View Image" → renderer opens the viewer */
    onViewImage(handler: (src: string) => void): () => void
    /** Shell menu export → renderer serializes and calls exportDocx/exportPdf */
-@@ -631,6 +720,7 @@ export interface MarkdownApi {
+@@ -631,6 +722,7 @@ export interface MarkdownApi {
    getLanguage(): Promise<Lang>
    onLanguageChanged(handler: (lang: Lang) => void): () => void
    getTheme(): Promise<UiTheme>
@@ -27417,6 +28262,63 @@ index 478d467..1985f7a 100644
  describe('wikiGraph', () => {
    it('a vault inside the node cap is not reported as truncated', async () => {
      const graph = await wikiGraph(vault({ 'A.md': 'x', 'B.md': 'y' }), nodeVaultFs())
+diff --git a/apps/markdown/tests/wiki-tags.test.ts b/apps/markdown/tests/wiki-tags.test.ts
+index e664e3c..452f095 100644
+--- a/apps/markdown/tests/wiki-tags.test.ts
++++ b/apps/markdown/tests/wiki-tags.test.ts
+@@ -1,3 +1,5 @@
++import { join } from 'node:path'
++import { tagTree } from '../src/renderer/components/tag-tree'
+ import { afterEach, describe, expect, it, vi } from 'vitest'
+ import { extractTags, wikiTags } from '../src/main/wiki-index'
+ import type { VaultFs } from '../src/main/wiki-index'
+@@ -31,7 +33,7 @@ const memFs = (files: Record<string, string>): VaultFs => ({
+     files: Object.keys(files).map((f) => f.split('/').pop()!),
+     dirs: [],
+   }),
+-  read: async (path) => files[path] ?? '',
++  read: async (path) => files[path.split(String.fromCharCode(92)).join('/')] ?? '',
+   mtimeMs: async () => 1,
+   statKind: async () => 'note',
+ })
+@@ -44,7 +46,36 @@ describe('wikiTags', () => {
+       '/vault/C.md': 'no tags here',
+     })
+     const tags = await wikiTags('/vault', fs)
+-    expect(tags[0]).toEqual({ tag: 'work', files: ['/vault/A.md', '/vault/B.md'] })
++    expect(tags[0]).toEqual({
++      tag: 'work',
++      files: [join('/vault', 'A.md'), join('/vault', 'B.md')],
++    })
+     expect(tags[1]!.tag).toBe('urgent')
+   })
+ })
++
++it('combines YAML and prose once per note and excludes other YAML fields', () => {
++  expect(
++    extractTags('---\r\ntags: ["#업무/예산", 정산]\r\nowner: "#이름"\r\n---\r\n#업무/예산 #현장'),
++  ).toEqual(['업무/예산', '정산', '현장'])
++  expect(extractTags('---\ntags: 업무/예산\n---\n')).toEqual(['업무/예산'])
++})
++it('unions descendant files and applies custom parents independently of entry order', () => {
++  const tags = [
++    { tag: 'A', files: ['1'] },
++    { tag: 'A/B', files: ['1', '2'] },
++    { tag: 'C', files: ['3'] },
++  ]
++  const initial = tagTree(tags, new Map())
++  expect([...initial.nodes.get('A')!.files].sort()).toEqual(['1', '2'])
++  expect(initial.allowed('A', 'A/B')).toBe(false)
++  const moved = tagTree(
++    tags,
++    new Map([
++      ['A', 'A/B'],
++      ['A/B', 'C'],
++    ]),
++  )
++  expect(moved.nodes.get('A')!.parent).toBe('A/B')
++  expect([...moved.nodes.get('C')!.files].sort()).toEqual(['1', '2', '3'])
++})
 diff --git a/apps/shell/mango.config.ts b/apps/shell/mango.config.ts
 new file mode 100644
 index 0000000..9d42730
