@@ -22584,7 +22584,7 @@ index 7a44d4a..bfb205c 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..bf24252 100644
+index 3226442..d1604dc 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -22904,7 +22904,27 @@ index 3226442..bf24252 100644
  /* inline toolbar button + suite-wide states (ink/hover/neutral selected
   * plate, no brand color) — same metrics as the docs/slides .rb-icon
   * (28px min box, 30px tall, 3px radius, 15px letterform glyphs) */
-@@ -2842,6 +3031,99 @@ html.markdown-graph-open .ribbon-tabs {
+@@ -2515,6 +2704,11 @@ html.markdown-graph-open .ribbon-tabs {
+   flex-direction: column;
+ }
+ 
++.md-outline-item,
++.md-vault-tags {
++  font-size: 12.5px;
++}
++
+ .md-outline-item {
+   display: block;
+   width: 100%;
+@@ -2524,7 +2718,6 @@ html.markdown-graph-open .ribbon-tabs {
+   padding-top: 5px;
+   padding-bottom: 5px;
+   padding-right: 8px;
+-  font-size: 12.5px;
+   line-height: 1.35;
+   color: var(--text);
+   border-radius: 4px;
+@@ -2842,6 +3035,99 @@ html.markdown-graph-open .ribbon-tabs {
    display: flex;
    align-items: center;
    gap: 0;
@@ -23004,7 +23024,7 @@ index 3226442..bf24252 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4523,3960 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4527,3961 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -26933,6 +26953,7 @@ index 3226442..bf24252 100644
 +
 +.md-vault-tags { display:flex; flex-direction:column; flex:1; min-height:0; overflow:hidden; padding:8px; color:var(--text); }
 +.md-vault-tags button { font:inherit; color:inherit; cursor:pointer; background:transparent; border:0; border-radius:4px; }
++.md-vault-tags :is(input,select) { font:inherit; }
 +.md-vault-tags button:disabled { opacity:.45; cursor:default; }
 +.md-vault-tags button:not(:disabled):hover,.md-vault-tags button:focus-visible { background:var(--surface-subtle); }
 +.md-tag-tools { display:flex; gap:3px; border-bottom:1px solid var(--border); padding-bottom:6px; margin-bottom:4px; }
