@@ -2013,7 +2013,7 @@ index 9e79b3e..1d92db0 100644
 +    .catch(() => window.alert('연결 프로그램에서 파일을 열 수 없습니다.'))
 +})
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..25c5b6e 100644
+index a202798..940b045 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -55,7 +55,7 @@ import { readSourceText, writeSourceText, type SourceTextFormat } from '../share
@@ -3266,7 +3266,7 @@ index a202798..25c5b6e 100644
 +                      })}
 +                    </div>
 +                  )}
-+                  {docFmOpen && <FrontmatterPanel key={filePath ?? ''} path={filePath}
++                  {docFmOpen && <FrontmatterPanel collapsible key={filePath ?? ''} path={filePath}
 +                    value={fmText} onChange={onFrontmatterChange}
 +                    inlineTags={inlineDocTags} onOpenTags={() => selectRightTab('tags')} />}
                    <EditorContent editor={editor} />
@@ -6313,12 +6313,12 @@ index 0000000..e00ac66
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/FrontmatterPanel.tsx b/apps/markdown/src/renderer/components/FrontmatterPanel.tsx
-index c319018..1936598 100644
+index c319018..4be91db 100644
 --- a/apps/markdown/src/renderer/components/FrontmatterPanel.tsx
 +++ b/apps/markdown/src/renderer/components/FrontmatterPanel.tsx
-@@ -1,32 +1,459 @@
+@@ -1,32 +1,507 @@
 -import { useI18n } from '../i18n/locale'
-+import { useEffect, useMemo, useState } from 'react'
++import { useEffect, useId, useMemo, useState } from 'react'
 +import { isMap, isNode, isScalar, isSeq, parseDocument, stringify } from 'yaml'
 +
 +const labels = {
@@ -6388,6 +6388,7 @@ index c319018..1936598 100644
    onChange: (value: string) => void
    readOnly?: boolean
 +  path?: string | null
++  collapsible?: boolean
 +  inlineTags?: string[]
 +  onOpenTags?: () => void
  }
@@ -6405,9 +6406,22 @@ index c319018..1936598 100644
 +  onChange,
 +  path,
 +  readOnly,
++  collapsible = false,
 +  inlineTags = [],
 +  onOpenTags,
 +}: Props) {
++  const contentId = useId()
++  const foldKey = collapsible && path ? 'mdapp.foldedProperties.' + path.toLowerCase() : null
++  const [folded, setFolded] = useState(() => !!foldKey && sessionStorage.getItem(foldKey) === '1')
++  function toggleFold() {
++    const next = !folded
++    setFolded(next)
++    setMenu(null)
++    if (foldKey) {
++      if (next) sessionStorage.setItem(foldKey, '1')
++      else sessionStorage.removeItem(foldKey)
++    }
++  }
 +  const parsed = useMemo(() => parseDocument(value), [value])
 +  const valid =
 +    !parsed.errors.length &&
@@ -6579,222 +6593,256 @@ index c319018..1936598 100644
 -        onChange={(e) => onChange(e.target.value)}
 -      />
 -    </div>
-+    <section className="fm-panel md-properties" aria-label="문서 속성">
++    <section
++      className="fm-panel md-properties"
++      data-folded={folded || undefined}
++      aria-label="문서 속성"
++    >
 +      <header>
-+        <strong>문서 속성</strong>
-+        <button type="button" className="md-yaml-toggle" onClick={() => setRaw(!raw)}>
++        {collapsible ? (
++          <button
++            type="button"
++            className="md-properties-disclosure"
++            aria-expanded={!folded}
++            aria-controls={contentId}
++            onClick={toggleFold}
++          >
++            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none">
++              <path
++                d="m6 3 5 5-5 5"
++                stroke="currentColor"
++                strokeWidth="1.7"
++                strokeLinecap="round"
++                strokeLinejoin="round"
++              />
++            </svg>
++            문서 속성
++          </button>
++        ) : (
++          <strong>문서 속성</strong>
++        )}
++        <button
++          hidden={folded}
++          type="button"
++          className="md-yaml-toggle"
++          onClick={() => setRaw(!raw)}
++        >
 +          {raw ? '속성 보기' : 'YAML'}
 +        </button>
 +      </header>
-+      {raw || !valid ? (
-+        <>
-+          {!valid && <small>이 속성 블록은 YAML로 편집할 수 있습니다.</small>}
-+          <textarea
-+            aria-label="속성 YAML"
-+            className="fm-textarea"
-+            value={value}
-+            readOnly={readOnly}
-+            rows={Math.min(15, Math.max(3, value.split('\n').length))}
-+            onChange={(e) => onChange(e.target.value)}
-+          />
-+        </>
-+      ) : (
-+        <>
-+          {rows.map(({ name, val }) => {
-+            const tags = name === 'tags'
-+            const pref = savedKind(name)
-+            const kind = tags ? 'list' : pref === 'auto' ? infer(val ?? null) : pref
-+            const list = Array.isArray(val) ? val : val == null || val === '' ? [] : [val]
-+            const toggle = () => setMenu(menu === name ? null : name)
-+            const commitItem = () => {
-+              const item = (Object.hasOwn(draft, name) ? draft[name]! : '').trim()
-+              if (item && (!tags || !list.includes(item))) update(name, [...list, item])
-+              setDraft((d) => ({ ...d, [name]: '' }))
-+            }
-+            return (
-+              <div key={name} className="md-prop-entry">
-+                <div
-+                  className="md-prop-row"
-+                  onContextMenu={(e) => {
-+                    if (!readOnly) {
-+                      e.preventDefault()
-+                      setMenu(name)
-+                    }
-+                  }}
-+                >
-+                  <button
-+                    type="button"
-+                    className="md-prop-name"
-+                    title={name + ' 속성 설정'}
-+                    disabled={readOnly}
-+                    onClick={toggle}
++      <div id={contentId} hidden={folded}>
++        {raw || !valid ? (
++          <>
++            {!valid && <small>이 속성 블록은 YAML로 편집할 수 있습니다.</small>}
++            <textarea
++              aria-label="속성 YAML"
++              className="fm-textarea"
++              value={value}
++              readOnly={readOnly}
++              rows={Math.min(15, Math.max(3, value.split('\n').length))}
++              onChange={(e) => onChange(e.target.value)}
++            />
++          </>
++        ) : (
++          <>
++            {rows.map(({ name, val }) => {
++              const tags = name === 'tags'
++              const pref = savedKind(name)
++              const kind = tags ? 'list' : pref === 'auto' ? infer(val ?? null) : pref
++              const list = Array.isArray(val) ? val : val == null || val === '' ? [] : [val]
++              const toggle = () => setMenu(menu === name ? null : name)
++              const commitItem = () => {
++                const item = (Object.hasOwn(draft, name) ? draft[name]! : '').trim()
++                if (item && (!tags || !list.includes(item))) update(name, [...list, item])
++                setDraft((d) => ({ ...d, [name]: '' }))
++              }
++              return (
++                <div key={name} className="md-prop-entry">
++                  <div
++                    className="md-prop-row"
++                    onContextMenu={(e) => {
++                      if (!readOnly) {
++                        e.preventDefault()
++                        setMenu(name)
++                      }
++                    }}
 +                  >
-+                    <span aria-hidden="true">{tags ? '♯' : glyph[kind]}</span>
-+                    {name}
-+                  </button>
-+                  {val === undefined ? (
-+                    <button type="button" onClick={() => setRaw(true)}>
-+                      YAML에서 편집
-+                    </button>
-+                  ) : kind === 'list' ? (
-+                    <div className="md-prop-chips">
-+                      {list.map((item, i) => (
-+                        <span className="md-prop-chip" key={i}>
-+                          {String(item)}
-+                          {!readOnly && (
-+                            <button
-+                              type="button"
-+                              aria-label={String(item) + ' 제거'}
-+                              onClick={() =>
-+                                update(
-+                                  name,
-+                                  list.filter((_, j) => j !== i),
-+                                )
-+                              }
-+                            >
-+                              ×
-+                            </button>
-+                          )}
-+                        </span>
-+                      ))}
-+                      {tags &&
-+                        inlineTags
-+                          .filter((t) => !list.includes(t))
-+                          .map((t) => (
-+                            <button
-+                              className="md-inline-tag"
-+                              key={t}
-+                              type="button"
-+                              title="본문 태그"
-+                              onClick={onOpenTags}
-+                            >
-+                              #{t}
-+                            </button>
-+                          ))}
-+                      {!readOnly && (
-+                        <input
-+                          aria-label={name + ' 항목 추가'}
-+                          placeholder={tags ? '+ 태그' : '+ 항목'}
-+                          value={Object.hasOwn(draft, name) ? draft[name]! : ''}
-+                          onChange={(e) => setDraft({ ...draft, [name]: e.target.value })}
-+                          onBlur={commitItem}
-+                          onKeyDown={(e) => {
-+                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-+                              e.preventDefault()
-+                              commitItem()
-+                            }
-+                          }}
-+                        />
-+                      )}
-+                    </div>
-+                  ) : kind === 'checkbox' ? (
-+                    <input
-+                      type="checkbox"
-+                      aria-label={name}
++                    <button
++                      type="button"
++                      className="md-prop-name"
++                      title={name + ' 속성 설정'}
 +                      disabled={readOnly}
-+                      checked={val === true}
-+                      onChange={(e) => update(name, e.target.checked)}
-+                    />
-+                  ) : (
-+                    <input
-+                      aria-label={name}
-+                      readOnly={readOnly}
-+                      placeholder="값 없음"
-+                      type={
-+                        kind === 'datetime' ? 'datetime-local' : kind === 'auto' ? 'text' : kind
-+                      }
-+                      step={kind === 'number' ? 'any' : kind === 'datetime' ? '1' : undefined}
-+                      value={String(val ?? '')}
-+                      onChange={(e) =>
-+                        update(
-+                          name,
-+                          kind === 'number'
-+                            ? e.target.value === ''
-+                              ? null
-+                              : e.target.valueAsNumber
-+                            : e.target.value,
-+                        )
-+                      }
-+                    />
++                      onClick={toggle}
++                    >
++                      <span aria-hidden="true">{tags ? '♯' : glyph[kind]}</span>
++                      {name}
++                    </button>
++                    {val === undefined ? (
++                      <button type="button" onClick={() => setRaw(true)}>
++                        YAML에서 편집
++                      </button>
++                    ) : kind === 'list' ? (
++                      <div className="md-prop-chips">
++                        {list.map((item, i) => (
++                          <span className="md-prop-chip" key={i}>
++                            {String(item)}
++                            {!readOnly && (
++                              <button
++                                type="button"
++                                aria-label={String(item) + ' 제거'}
++                                onClick={() =>
++                                  update(
++                                    name,
++                                    list.filter((_, j) => j !== i),
++                                  )
++                                }
++                              >
++                                ×
++                              </button>
++                            )}
++                          </span>
++                        ))}
++                        {tags &&
++                          inlineTags
++                            .filter((t) => !list.includes(t))
++                            .map((t) => (
++                              <button
++                                className="md-inline-tag"
++                                key={t}
++                                type="button"
++                                title="본문 태그"
++                                onClick={onOpenTags}
++                              >
++                                #{t}
++                              </button>
++                            ))}
++                        {!readOnly && (
++                          <input
++                            aria-label={name + ' 항목 추가'}
++                            placeholder={tags ? '+ 태그' : '+ 항목'}
++                            value={Object.hasOwn(draft, name) ? draft[name]! : ''}
++                            onChange={(e) => setDraft({ ...draft, [name]: e.target.value })}
++                            onBlur={commitItem}
++                            onKeyDown={(e) => {
++                              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
++                                e.preventDefault()
++                                commitItem()
++                              }
++                            }}
++                          />
++                        )}
++                      </div>
++                    ) : kind === 'checkbox' ? (
++                      <input
++                        type="checkbox"
++                        aria-label={name}
++                        disabled={readOnly}
++                        checked={val === true}
++                        onChange={(e) => update(name, e.target.checked)}
++                      />
++                    ) : (
++                      <input
++                        aria-label={name}
++                        readOnly={readOnly}
++                        placeholder="값 없음"
++                        type={
++                          kind === 'datetime' ? 'datetime-local' : kind === 'auto' ? 'text' : kind
++                        }
++                        step={kind === 'number' ? 'any' : kind === 'datetime' ? '1' : undefined}
++                        value={String(val ?? '')}
++                        onChange={(e) =>
++                          update(
++                            name,
++                            kind === 'number'
++                              ? e.target.value === ''
++                                ? null
++                                : e.target.valueAsNumber
++                              : e.target.value,
++                          )
++                        }
++                      />
++                    )}
++                  </div>
++                  {menu === name && (
++                    <div className="md-property-options">
++                      {!tags && val !== undefined && (
++                        <label>
++                          속성 유형{' '}
++                          <select
++                            aria-label={name + ' 속성 유형'}
++                            value={pref}
++                            onChange={(e) => changeKind(name, val, e.target.value as Kind)}
++                          >
++                            {Object.entries(labels).map(([k, label]) => (
++                              <option key={k} value={k}>
++                                {label}
++                              </option>
++                            ))}
++                          </select>
++                        </label>
++                      )}
++                      {val !== undefined && (
++                        <>
++                          <button onClick={() => void clipboardAction(name, 'cut')}>
++                            잘라내기
++                          </button>
++                          <button onClick={() => void clipboardAction(name, 'copy')}>복사</button>
++                        </>
++                      )}
++                      <button onClick={() => void clipboardAction(name, 'paste')}>붙여넣기</button>
++                      <button
++                        onClick={() => {
++                          update(name, undefined)
++                          setMenu(null)
++                        }}
++                      >
++                        삭제
++                      </button>
++                    </div>
 +                  )}
 +                </div>
-+                {menu === name && (
-+                  <div className="md-property-options">
-+                    {!tags && val !== undefined && (
-+                      <label>
-+                        속성 유형{' '}
-+                        <select
-+                          aria-label={name + ' 속성 유형'}
-+                          value={pref}
-+                          onChange={(e) => changeKind(name, val, e.target.value as Kind)}
-+                        >
-+                          {Object.entries(labels).map(([k, label]) => (
-+                            <option key={k} value={k}>
-+                              {label}
-+                            </option>
-+                          ))}
-+                        </select>
-+                      </label>
-+                    )}
-+                    {val !== undefined && (
-+                      <>
-+                        <button onClick={() => void clipboardAction(name, 'cut')}>잘라내기</button>
-+                        <button onClick={() => void clipboardAction(name, 'copy')}>복사</button>
-+                      </>
-+                    )}
-+                    <button onClick={() => void clipboardAction(name, 'paste')}>붙여넣기</button>
-+                    <button
-+                      onClick={() => {
-+                        update(name, undefined)
-+                        setMenu(null)
-+                      }}
-+                    >
-+                      삭제
-+                    </button>
-+                  </div>
-+                )}
-+              </div>
-+            )
-+          })}
-+          {!readOnly &&
-+            (adding ? (
-+              <form
-+                onSubmit={(e) => {
-+                  e.preventDefault()
-+                  add()
-+                }}
-+              >
-+                <input
-+                  aria-label="새 속성 이름"
-+                  autoFocus
-+                  placeholder="속성 이름"
-+                  value={newName}
-+                  onChange={(e) => setNewName(e.target.value)}
-+                />
-+                <select
-+                  aria-label="새 속성 유형"
-+                  value={newKind}
-+                  onChange={(e) => setNewKind(e.target.value as Kind)}
++              )
++            })}
++            {!readOnly &&
++              (adding ? (
++                <form
++                  onSubmit={(e) => {
++                    e.preventDefault()
++                    add()
++                  }}
 +                >
-+                  {Object.entries(labels).map(([k, label]) => (
-+                    <option key={k} value={k}>
-+                      {label}
-+                    </option>
-+                  ))}
-+                </select>
-+                <button type="submit">추가</button>
-+                <button type="button" onClick={() => setAdding(false)}>
-+                  취소
++                  <input
++                    aria-label="새 속성 이름"
++                    autoFocus
++                    placeholder="속성 이름"
++                    value={newName}
++                    onChange={(e) => setNewName(e.target.value)}
++                  />
++                  <select
++                    aria-label="새 속성 유형"
++                    value={newKind}
++                    onChange={(e) => setNewKind(e.target.value as Kind)}
++                  >
++                    {Object.entries(labels).map(([k, label]) => (
++                      <option key={k} value={k}>
++                        {label}
++                      </option>
++                    ))}
++                  </select>
++                  <button type="submit">추가</button>
++                  <button type="button" onClick={() => setAdding(false)}>
++                    취소
++                  </button>
++                </form>
++              ) : (
++                <button type="button" className="md-add-property" onClick={() => setAdding(true)}>
++                  ＋ 속성 추가
 +                </button>
-+              </form>
-+            ) : (
-+              <button type="button" className="md-add-property" onClick={() => setAdding(true)}>
-+                ＋ 속성 추가
-+              </button>
-+            ))}
-+        </>
-+      )}
-+      {message && <small role="status">{message}</small>}
++              ))}
++          </>
++        )}
++        {message && <small role="status">{message}</small>}
++      </div>
 +    </section>
    )
  }
@@ -21182,7 +21230,7 @@ index 7a44d4a..bfb205c 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..e14f7d6 100644
+index 3226442..48c9b80 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -21602,7 +21650,7 @@ index 3226442..e14f7d6 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4523,3920 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4523,3925 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -25506,6 +25554,11 @@ index 3226442..e14f7d6 100644
 +.md-properties header { justify-content:space-between; margin-bottom:5px; }
 +.md-properties button { background:transparent; color:inherit; border:0; cursor:pointer; font:inherit; }
 +.md-properties button:hover { background:var(--surface-subtle); }
++.md-properties .md-properties-disclosure { display:inline-flex; align-items:center; gap:6px; padding:3px 5px; border-radius:4px; font-weight:600; }
++.md-properties-disclosure svg { color:var(--accent); }
++.md-properties-disclosure[aria-expanded=true] svg { transform:rotate(90deg); }
++.md-properties[data-folded] { margin-block:4px 8px; padding:2px 6px; border-color:transparent; background:transparent; }
++.md-properties[data-folded] header { margin:0; }
 +.md-properties .md-yaml-toggle { color:var(--text-muted); font-size:11px; }
 +.md-prop-row { display:grid; grid-template-columns:minmax(72px,28%) minmax(0,1fr); gap:8px; align-items:center; min-height:29px; }
 +.md-prop-entry + .md-prop-entry { border-top:1px solid color-mix(in srgb,var(--border) 45%,transparent); }
