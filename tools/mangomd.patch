@@ -638,7 +638,7 @@ index 0000000..76f98d9
 +  })
 +}
 diff --git a/apps/markdown/src/main/markdown-main.ts b/apps/markdown/src/main/markdown-main.ts
-index 8b07137..a4a0204 100644
+index 8b07137..e50134a 100644
 --- a/apps/markdown/src/main/markdown-main.ts
 +++ b/apps/markdown/src/main/markdown-main.ts
 @@ -1,9 +1,15 @@
@@ -701,7 +701,7 @@ index 8b07137..a4a0204 100644
  import { createWikiNote } from './wiki-create'
  import { wikiHeads } from './wiki-heads'
 -import { nodeVaultFs, warmWikiIndex, wikiBacklinks, wikiGraph, wikiTags } from './wiki-index'
-+import { nodeVaultFs, warmWikiIndex, wikiBacklinks, nearbyWikiGraph, localWikiGraph, wikiTags } from './wiki-index'
++import { restoreTagCache, extractTags, nodeVaultFs, warmWikiIndex, wikiBacklinks, nearbyWikiGraph, localWikiGraph, wikiTags } from './wiki-index'
  import { rememberWikiFragment, takeWikiFragment } from './wiki-fragment'
  import { isImageHostUsable, normalizeImageHostConfig, uploadImageToHost } from './image-host'
  import {
@@ -1140,7 +1140,7 @@ index 8b07137..a4a0204 100644
      },
    )
  
-@@ -1299,25 +1599,112 @@ function registerMarkdownIpc(): void {
+@@ -1299,25 +1599,127 @@ function registerMarkdownIpc(): void {
        // saved path wins (Save As moved it), the opened path is the fallback
        const fromPath = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id) ?? ''
        const made = await createWikiNote(target, {
@@ -1248,12 +1248,27 @@ index 8b07137..a4a0204 100644
 +    tagWatches.set(id, { root, close })
 +  }
 +  ipcMain.on('markdown:stop-tag-watch', e => tagWatches.get(e.sender.id)?.close())
-+  ipcMain.handle('markdown:tag-snapshot', async (e, subscribe: boolean) => {
-+    const root = vaultRootForDoc(savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id))
++  ipcMain.handle('markdown:tag-snapshot', async (e, subscribe: boolean, preview: boolean) => {
++    const path = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id)
++    const root = vaultRootForDoc(path)
 +    if (subscribe) {
 +      try { watchTagFiles(e.sender, root) } catch { /* Focus and retry also refresh network folders. */ }
 +    }
-+    return { root, tags: await wikiTags(root, nodeVaultFs()) }
++    const directory = join(app.getPath('userData'),'tag-index')
++    const cached = await restoreTagCache(root,directory)
++    const publish = (tags: {tag:string;files:string[]}[]) => {
++      if (!e.sender.isDestroyed()) e.sender.send('markdown:tag-preview',path ?? null,{root,tags})
++    }
++    let needsFirstBatch = preview && subscribe
++    if (needsFirstBatch) {
++      let initial = cached
++      if (!initial && path) {
++        const text = await readFile(path,'utf8').catch(() => '')
++        initial = extractTags(text).map(tag => ({tag,files:[path]}))
++      }
++      if (initial?.length) { publish(initial); needsFirstBatch = false }
++    }
++    return { root, tags: await wikiTags(root, nodeVaultFs(), { directory,firstBatch:needsFirstBatch ? publish : undefined }) }
 +  })
 +  ipcMain.handle(
 +    MARKDOWN_CHANNELS.wikiTags,
@@ -1264,7 +1279,7 @@ index 8b07137..a4a0204 100644
    )
  
    ipcMain.handle(
-@@ -1325,6 +1712,9 @@ function registerMarkdownIpc(): void {
+@@ -1325,6 +1727,9 @@ function registerMarkdownIpc(): void {
      async (e, request: SaveMarkdownRequest): Promise<SaveMarkdownResult> => {
        const waiter = saveWaiters.get(e.sender.id)
        saveWaiters.delete(e.sender.id)
@@ -1274,7 +1289,7 @@ index 8b07137..a4a0204 100644
        const done = (result: SaveMarkdownResult): SaveMarkdownResult => {
          waiter?.(result.ok && !('canceled' in result))
          return result
-@@ -1339,6 +1729,11 @@ function registerMarkdownIpc(): void {
+@@ -1339,6 +1744,11 @@ function registerMarkdownIpc(): void {
        ) {
          return done({ ok: false, error: 'markdown: bad image references' })
        }
@@ -1286,7 +1301,7 @@ index 8b07137..a4a0204 100644
        const mode: SaveMode = request.mode === 'saveAs' ? 'saveAs' : 'save'
        // Request input is untrusted: only an explicit automatic-save flag counts
        const auto = (request as { auto?: unknown } | null)?.auto === true
-@@ -1378,7 +1773,10 @@ function registerMarkdownIpc(): void {
+@@ -1378,7 +1788,10 @@ function registerMarkdownIpc(): void {
            // the export menu writes). The document keeps its path, unsaved edits
            // and assets; nothing below is a save.
            try {
@@ -1298,7 +1313,7 @@ index 8b07137..a4a0204 100644
              await writeFile(target, pdf)
              openExportedPdf(target)
              return done({ ok: true, path: target, exported: 'pdf' })
-@@ -1454,6 +1852,7 @@ function registerMarkdownIpc(): void {
+@@ -1454,6 +1867,7 @@ function registerMarkdownIpc(): void {
            }
          }
          if (isNewPath) fileSavedHook?.(e.sender, target)
@@ -1306,7 +1321,7 @@ index 8b07137..a4a0204 100644
          return done({
            ok: true,
            path: target,
-@@ -1464,6 +1863,7 @@ function registerMarkdownIpc(): void {
+@@ -1464,6 +1878,7 @@ function registerMarkdownIpc(): void {
        } catch (err) {
          return done({ ok: false, error: err instanceof Error ? err.message : String(err) })
        }
@@ -1314,7 +1329,7 @@ index 8b07137..a4a0204 100644
      },
    )
  
-@@ -1479,9 +1879,153 @@ function registerMarkdownIpc(): void {
+@@ -1479,9 +1894,153 @@ function registerMarkdownIpc(): void {
      })
      const source = picked.filePaths[0]
      if (picked.canceled || !source) return null
@@ -1469,7 +1484,7 @@ index 8b07137..a4a0204 100644
    ipcMain.handle(
      MARKDOWN_CHANNELS.saveImage,
      async (e, data: { base64?: unknown; ext?: unknown }): Promise<string | null> => {
-@@ -1490,38 +2034,9 @@ function registerMarkdownIpc(): void {
+@@ -1490,38 +2049,9 @@ function registerMarkdownIpc(): void {
        if (!docPath || typeof data?.base64 !== 'string' || !data.base64) return null
        if (!EXPORT_IMAGE_EXTS.includes(ext)) return null
        if (data.base64.length > Math.ceil(MAX_PASTED_IMAGE_BYTES / 3) * 4) return null
@@ -1511,7 +1526,7 @@ index 8b07137..a4a0204 100644
      },
    )
  
-@@ -1819,8 +2334,9 @@ function registerMarkdownIpc(): void {
+@@ -1819,8 +2349,9 @@ function registerMarkdownIpc(): void {
        const win =
          BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow() ?? undefined
        // Headless export has no dialog to authorize a path; the CLI already chose one.
@@ -1522,7 +1537,7 @@ index 8b07137..a4a0204 100644
            ? { canceled: false, filePath: request.outPath }
            : await showSaveDialogWithMemory(
                dialog,
-@@ -1833,9 +2349,12 @@ function registerMarkdownIpc(): void {
+@@ -1833,9 +2364,12 @@ function registerMarkdownIpc(): void {
              )
        if (picked.canceled || !picked.filePath) return { ok: true, canceled: true }
        try {
@@ -1537,7 +1552,7 @@ index 8b07137..a4a0204 100644
          return { ok: true, path: picked.filePath }
        } catch (err) {
          return { ok: false, error: err instanceof Error ? err.message : String(err) }
-@@ -1983,7 +2502,10 @@ function registerMarkdownIpc(): void {
+@@ -1983,7 +2517,10 @@ function registerMarkdownIpc(): void {
              String(request.suggestedName || tm('untitledFile')),
            )
          }
@@ -1549,7 +1564,7 @@ index 8b07137..a4a0204 100644
          if (e.sender.isDestroyed()) throw new Error('Document closed during export')
          return { ok: true, id, pdfBase64: pdf.toString('base64') }
        } catch (err) {
-@@ -2052,8 +2574,10 @@ function registerMarkdownIpc(): void {
+@@ -2052,8 +2589,10 @@ function registerMarkdownIpc(): void {
    ipcMain.handle(MARKDOWN_CHANNELS.getLanguage, () => getUiLang())
  }
  
@@ -1561,7 +1576,7 @@ index 8b07137..a4a0204 100644
    if (openPath && existsSync(openPath)) {
      openPathByWc.set(wcId, openPath)
      savePathByWc.set(wcId, openPath)
-@@ -2071,6 +2595,8 @@ function grantAndTrack(wc: WebContents, openPath?: string | null): void {
+@@ -2071,6 +2610,8 @@ function grantAndTrack(wc: WebContents, openPath?: string | null): void {
        .catch((err) => console.warn('[markdown] image export cleanup:', err))
      // before the dirty flag goes: a clean close drops the copy, an unsaved or crashed one keeps it
      recovery.forget(wcId)
@@ -1717,25 +1732,28 @@ index ff7e567..544915b 100644
      })
    } finally {
 diff --git a/apps/markdown/src/main/wiki-index.ts b/apps/markdown/src/main/wiki-index.ts
-index 93b86ad..3f72c38 100644
+index 93b86ad..c7cf0f7 100644
 --- a/apps/markdown/src/main/wiki-index.ts
 +++ b/apps/markdown/src/main/wiki-index.ts
-@@ -9,10 +9,13 @@
+@@ -9,10 +9,15 @@
   * tree once, re-reads only what changed, and the expensive half (resolving
   * every target to a file) runs just for those.
   */
+-import { readFile, stat } from 'node:fs/promises'
+-import { basename, extname, join, relative } from 'node:path'
 +import { extractTags } from '../shared/tag-source'
 +export { extractTags } from '../shared/tag-source'
- import { readFile, stat } from 'node:fs/promises'
--import { basename, extname, join, relative } from 'node:path'
-+import { basename, dirname, extname, join, relative } from 'node:path'
++import { createHash } from 'node:crypto'
++import { mkdir, readFile, stat } from 'node:fs/promises'
++import { atomicWriteFile } from './atomic-write'
++import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path'
  
  import { MAX_DEPTH, SKIP_DIRS, nodeFs, resolveWikiLinks } from './wiki-resolve'
 +import type { WikiGraph as LocalGraph } from '../shared/ipc'
  import type { WikiFs } from './wiki-resolve'
  
  /** note files the index walks; media joins the graph only as a link target */
-@@ -86,50 +89,6 @@ export function extractWikiTargets(text: string): string[] {
+@@ -86,50 +91,6 @@ export function extractWikiTargets(text: string): string[] {
  
  const WIKI_TARGET_RE = /!?\[\[([^[|\n]+?)(?:\|[^[|\n]*)?\]\]/g
  
@@ -1786,7 +1804,7 @@ index 93b86ad..3f72c38 100644
  export interface VaultFileEntry {
    path: string
    mtimeMs: number
-@@ -253,34 +212,43 @@ function chained<T>(root: string, work: () => Promise<T>): Promise<T> {
+@@ -253,34 +214,43 @@ function chained<T>(root: string, work: () => Promise<T>): Promise<T> {
  }
  
  /** Resolve every link in the vault to the note it lands on, memoised per file mtime. */
@@ -1849,7 +1867,7 @@ index 93b86ad..3f72c38 100644
  }
  
  export interface WikiBacklink {
-@@ -304,9 +272,10 @@ export async function wikiBacklinks(
+@@ -304,9 +274,10 @@ export async function wikiBacklinks(
    const edges = await refreshEdges(root, fs)
    const out: WikiBacklink[] = []
    const seen = new Set<string>()
@@ -1861,7 +1879,7 @@ index 93b86ad..3f72c38 100644
        const key = `${source}\u0000${edge.target}`
        if (seen.has(key)) continue
        seen.add(key)
-@@ -322,14 +291,45 @@ export interface WikiTagEntry {
+@@ -322,23 +293,109 @@ export interface WikiTagEntry {
    files: string[]
  }
  
@@ -1869,15 +1887,50 @@ index 93b86ad..3f72c38 100644
 - * Every #tag in the vault with the notes that carry it, most-used first.
 - * Falls out of the same index the backlinks and graph read — no second walk.
 - */
-+// Tag browsing covers the entire vault, including notes outside the graph walk budget.
-+const tagCaches = new Map<string, Map<string, Pick<VaultFileEntry, 'mtimeMs' | 'tags'>>>()
-+
- export async function wikiTags(root: string, fs: VaultFs): Promise<WikiTagEntry[]> {
+-export async function wikiTags(root: string, fs: VaultFs): Promise<WikiTagEntry[]> {
 -  const state = await chained(root, () => refreshFiles(root, fs))
-+  const files = await chained(root, async () => {
++// Tag browsing covers the entire vault, including notes outside the graph walk budget.
++type TagFiles = Map<string, Pick<VaultFileEntry, 'mtimeMs' | 'tags'>>
++const tagCaches = new Map<string, TagFiles>()
++const tagLists = new WeakMap<TagFiles, WikiTagEntry[]>()
++
++function cachePath(directory: string, root: string) {
++  const name = createHash('sha256').update(root).digest('hex')
++  return join(directory, 'v1-' + name + '.json')
++}
++
++export async function restoreTagCache(root: string, directory: string) {
++  if (!tagCaches.has(root)) {
++    try {
++      const rows: unknown = JSON.parse(await readFile(cachePath(directory,root),'utf8'))
++      if (!Array.isArray(rows)) return
++      const files: TagFiles = new Map()
++      for (const row of rows) {
++        if (!Array.isArray(row) || row.length !== 3) return
++        const [path,mtimeMs,tags] = row
++        if (typeof path !== 'string' || !path || isAbsolute(path) || path.split(/[\\/]/).includes('..') || typeof mtimeMs !== 'number' || !Array.isArray(tags) || !tags.every(t => typeof t === 'string')) return
++        files.set(join(root,path), {mtimeMs,tags})
++      }
++      if (!tagCaches.has(root)) tagCaches.set(root,files)
++    } catch { /* First use, or an obsolete cache: rebuild from the notes. */ }
++  }
++  const files = tagCaches.get(root)
++  if (files) return tagsByFile(files)
++}
++
++interface TagScanOptions {
++  directory?: string
++  firstBatch?: (tags: WikiTagEntry[]) => void
++}
++
++export async function wikiTags(root: string, fs: VaultFs, options: TagScanOptions = {}): Promise<WikiTagEntry[]> {
++  // Link resolution can be expensive and is independent of the tag directory walk.
++  const files = await chained('tags\0'+root, async () => {
 +    const previous = tagCaches.get(root)
++    let firstBatch = options.firstBatch
++    let changed = !previous
 +    const graph = indexFor(root).files
-+    const next = new Map<string, Pick<VaultFileEntry, 'mtimeMs' | 'tags'>>()
++    const next: TagFiles = new Map()
 +    const directories = [root]
 +    while (directories.length) {
 +      const dir = directories.pop()!
@@ -1895,25 +1948,56 @@ index 93b86ad..3f72c38 100644
 +          const path = join(dir, file)
 +          try {
 +            const mtimeMs = await fs.mtimeMs(path)
-+            const known = previous?.get(path) ?? graph.get(path)
++            if (previous?.get(path)?.mtimeMs !== mtimeMs) changed = true
++            const known = previous?.get(path)?.mtimeMs === mtimeMs ? previous.get(path) : graph.get(path)
 +            const tags = known && known.mtimeMs === mtimeMs ? known.tags : extractTags(await fs.read(path))
 +            next.set(path, { mtimeMs, tags })
 +          } catch { /* Deleted or inaccessible during this walk. */ }
 +        }))
++        if (firstBatch && notes.slice(i,i+24).some(file => next.get(join(dir,file))?.tags.length)) {
++          firstBatch(tagsByFile(new Map(next)))
++          firstBatch = undefined
++        }
 +      }
 +    }
++    if (!changed && previous && previous.size === next.size) return previous
 +    tagCaches.delete(root)
 +    tagCaches.set(root, next)
 +    if (tagCaches.size > 8) tagCaches.delete(tagCaches.keys().next().value!)
++    if (options.directory) {
++      try {
++        await mkdir(options.directory,{recursive:true})
++        const rows = Array.from(next, ([path,v]) => [relative(root,path),v.mtimeMs,v.tags])
++        await atomicWriteFile(cachePath(options.directory,root),Buffer.from(JSON.stringify(rows)))
++      } catch { /* A read-only profile can still browse the live vault. */ }
++    }
 +    return next
 +  })
++  return tagsByFile(files)
++}
++
++function tagsByFile(files: TagFiles) {
++  const cached = tagLists.get(files)
++  if (cached) return cached
    const byTag = new Map<string, string[]>()
 -  for (const [path, entry] of state.files) {
 +  for (const [path, entry] of files) {
      for (const tag of entry.tags) {
        const list = byTag.get(tag)
        if (list) list.push(path)
-@@ -402,6 +402,101 @@ export async function wikiGraph(root: string, fs: VaultFs): Promise<WikiGraph> {
+       else byTag.set(tag, [path])
+     }
+   }
+-  return [...byTag.entries()]
++  const result = [...byTag.entries()]
+     .map(([tag, files]) => ({ tag, files: files.sort() }))
+     .sort((a, b) => b.files.length - a.files.length || (a.tag < b.tag ? -1 : 1))
++  tagLists.set(files,result)
++  return result
+ }
+ 
+ export interface WikiGraphNode {
+@@ -402,6 +459,101 @@ export async function wikiGraph(root: string, fs: VaultFs): Promise<WikiGraph> {
    return { nodes, edges: out, truncated: totalNotes > nodes.length, totalNotes }
  }
  
@@ -2064,7 +2148,7 @@ index 20ae7ca..2b1f54c 100644
      if (hit) out.set(item.raw, { path: hit, fragment: item.fragment, found: true })
      else remaining.push(item)
 diff --git a/apps/markdown/src/preload/index.ts b/apps/markdown/src/preload/index.ts
-index 9e79b3e..74f2ab5 100644
+index 9e79b3e..8694ab4 100644
 --- a/apps/markdown/src/preload/index.ts
 +++ b/apps/markdown/src/preload/index.ts
 @@ -1,28 +1,14 @@
@@ -2210,7 +2294,7 @@ index 9e79b3e..74f2ab5 100644
    resolveWikiLinks: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.resolveWikiLinks, request),
    rememberWikiFragment: (path, fragment) =>
      ipcRenderer.invoke(MARKDOWN_CHANNELS.rememberWikiFragment, path, fragment),
-@@ -123,8 +57,28 @@ const api: MarkdownApi = {
+@@ -123,8 +57,33 @@ const api: MarkdownApi = {
    createWikiNote: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.createWikiNote, request),
    wikiHeads: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.wikiHeads, request),
    wikiBacklinks: (path: string) => ipcRenderer.invoke(MARKDOWN_CHANNELS.wikiBacklinks, path),
@@ -2223,7 +2307,12 @@ index 9e79b3e..74f2ab5 100644
 +    ipcRenderer.on('markdown:tag-moved',listener)
 +    return () => { ipcRenderer.removeListener('markdown:tag-moved',listener) }
 +  },
-+  tagSnapshot: (watch = false) => ipcRenderer.invoke('markdown:tag-snapshot', watch),
++  tagSnapshot: (watch = false, preview = false) => ipcRenderer.invoke('markdown:tag-snapshot', watch,preview),
++  onTagPreview: handler => {
++    const listener = (_event: Electron.IpcRendererEvent, ...args: Parameters<typeof handler>) => handler(...args)
++    ipcRenderer.on('markdown:tag-preview',listener)
++    return () => { ipcRenderer.removeListener('markdown:tag-preview',listener) }
++  },
 +  onTagFilesChanged: (handler) => {
 +    const listener = () => handler()
 +    ipcRenderer.on('markdown:tag-files-changed', listener)
@@ -2240,7 +2329,7 @@ index 9e79b3e..74f2ab5 100644
    consumeHeadlessExport: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.consumeHeadlessExport),
    headlessExportDone: (result: { ok: boolean; error?: string }) =>
      ipcRenderer.send(MARKDOWN_CHANNELS.headlessExportDone, result),
-@@ -165,6 +119,11 @@ const api: MarkdownApi = {
+@@ -165,6 +124,11 @@ const api: MarkdownApi = {
    saveImage: (data) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImage, data),
    readImage: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.readImage, src),
    saveImageAs: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImageAs, src),
@@ -2252,7 +2341,7 @@ index 9e79b3e..74f2ab5 100644
    getMarkdownTheme: async () => {
      const result: unknown = await ipcRenderer.invoke(MARKDOWN_CHANNELS.getMarkdownTheme)
      return normalizeMarkdownTheme(result)
-@@ -211,6 +170,7 @@ const api: MarkdownApi = {
+@@ -211,6 +175,7 @@ const api: MarkdownApi = {
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.languageChanged, listener)
    },
    getTheme: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.getTheme),
@@ -2260,7 +2349,7 @@ index 9e79b3e..74f2ab5 100644
    onThemeChanged: (handler) => {
      const listener = (_e: Electron.IpcRendererEvent, theme: UiTheme) => handler(theme)
      ipcRenderer.on(MARKDOWN_CHANNELS.themeChanged, listener)
-@@ -231,73 +191,25 @@ const api: MarkdownApi = {
+@@ -231,73 +196,25 @@ const api: MarkdownApi = {
      ipcRenderer.on(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
    },
@@ -2346,10 +2435,10 @@ index 9e79b3e..74f2ab5 100644
 +    .catch(() => window.alert('연결 프로그램에서 파일을 열 수 없습니다.'))
 +})
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..f341117 100644
+index a202798..74ff4c1 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
-@@ -51,11 +51,12 @@ import { applySourceText } from './markdown/sourceView'
+@@ -51,11 +51,13 @@ import { applySourceText } from './markdown/sourceView'
  import { isSourceViewKey } from './source-view-key'
  import { isSourceMode, textModeForPath, type TextMode } from '../shared/text-mode'
  import { renameAction } from '../shared/rename-mode'
@@ -2360,10 +2449,11 @@ index a202798..f341117 100644
  import { buildExtensions } from './editor/extensions'
 -import { tiptapFindTarget } from './editor/findTarget'
 +import { textareaFindTarget, tiptapFindTarget } from './editor/findTarget'
++import { revealOutlineHeading } from './editor/headingFold'
  import { collectOutline, type OutlineItem } from './editor/outline'
  import { buildSlashItems } from './editor/slashCommand'
  import type { SlashController, SlashMenuState } from './editor/slashCommand'
-@@ -68,18 +69,24 @@ import type { MarkdownTheme } from '../shared/markdown-theme'
+@@ -68,18 +70,24 @@ import type { MarkdownTheme } from '../shared/markdown-theme'
  import { applyEditorFont, rememberEditorFont, storedEditorFont } from './editor-font'
  import { ImageHostDialog } from './components/ImageHostDialog'
  import { RedactMenu } from './components/RedactMenu'
@@ -2393,7 +2483,7 @@ index a202798..f341117 100644
  import { AiAskPopover } from './components/AiAskPopover'
  import { useAiVisible } from './ai-visibility'
  import { AiPanel, type AiPreset, type MarkdownAiDeps } from './ai/AiPanel'
-@@ -95,7 +102,29 @@ import type { DiagramLanguage } from './editor/diagrams'
+@@ -95,7 +103,29 @@ import type { DiagramLanguage } from './editor/diagrams'
  import type { ExportFormat, SaveMode } from '../shared/ipc'
  import { uiOp } from './editor/ops'
  import { hasRedactionIn } from './editor/Redaction'
@@ -2423,7 +2513,7 @@ index a202798..f341117 100644
  
  type LoadStatus = 'loading' | 'ready' | 'error'
  type SaveState = 'idle' | 'saving' | 'saved' | 'failed'
-@@ -175,6 +204,21 @@ export function exportBaseName(path: string | null, editor: Editor): string {
+@@ -175,6 +205,21 @@ export function exportBaseName(path: string | null, editor: Editor): string {
    )
  }
  
@@ -2445,7 +2535,7 @@ index a202798..f341117 100644
  export default function App() {
    const { lang, t } = useI18n()
    // Fallback focus ping: the shell is told whenever this window gains focus
-@@ -195,6 +239,11 @@ export default function App() {
+@@ -195,6 +240,11 @@ export default function App() {
    const [sourceRev, setSourceRev] = useState(0)
  
    const [dirty, setDirty] = useState(false)
@@ -2457,7 +2547,7 @@ index a202798..f341117 100644
    const [saveState, setSaveState] = useState<SaveState>('idle')
    const exportingImagesRef = useRef(false)
    /** Save As hands Word/ODT/page-image targets to the export code defined below it */
-@@ -207,8 +256,43 @@ export default function App() {
+@@ -207,8 +257,43 @@ export default function App() {
    } | null>(null)
    const [slashState, setSlashState] = useState<SlashMenuState | null>(null)
    const [wikiSuggestState, setWikiSuggestState] = useState<WikiSuggestState | null>(null)
@@ -2502,7 +2592,7 @@ index a202798..f341117 100644
    // Persisted so a closed AI panel stays closed on next launch (docs/slides parity)
    const [aiOpen, setAiOpen] = useState(() => aiPanelInitiallyOpen('mdapp.showAi'))
    // In a split, a secondary pane's panel is forced to the rail; the focus pane keeps its own state
-@@ -227,17 +311,115 @@ export default function App() {
+@@ -227,17 +312,115 @@ export default function App() {
    const [autoSave, setAutoSave] = useAutoSavePref('mdapp.autoSave', window.markdownApi)
    const [showFind, setShowFind] = useState(false)
    const [findFocus, setFindFocus] = useState<FindFocusRequest>({ field: 'find', nonce: 0 })
@@ -2534,21 +2624,21 @@ index a202798..f341117 100644
 +      else selectLeftTab(tab)
 +    },
 +    [leftPanelOpen, leftPanelTab, closeLeftPanel, selectLeftTab],
-+  )
+   )
+-  const [outlineWidth, setOutlineWidth] = useState(
+-    () => Number(localStorage.getItem('mdapp.outlineWidth')) || undefined,
 +  const toggleExplorer = useCallback(() => toggleLeftTab('explorer'), [toggleLeftTab])
 +  const [quickOpenOpen, setQuickOpenOpen] = useState(false)
 +  const [historyOpen, setHistoryOpen] = useState(false)
 +  const [focusMode, setFocusMode] = useState(
 +    () => localStorage.getItem('mdapp.focusMode') === '1',
    )
--  const [outlineWidth, setOutlineWidth] = useState(
--    () => Number(localStorage.getItem('mdapp.outlineWidth')) || undefined,
-+  const [typewriterMode, setTypewriterMode] = useState(
-+    () => localStorage.getItem('mdapp.typewriterMode') === '1',
-   )
 -  const [backlinksOpen, setBacklinksOpen] = useState(false)
 -  const [tagsOpen, setTagsOpen] = useState(false)
 -  const [graphOpen, setGraphOpen] = useState(false)
++  const [typewriterMode, setTypewriterMode] = useState(
++    () => localStorage.getItem('mdapp.typewriterMode') === '1',
++  )
 +  const [formatSnap, setFormatSnap] = useState<FormatSnapshot | null>(null)
 +  const toggleFocusMode = useCallback(() => {
 +    setFocusMode((prev) => {
@@ -2625,7 +2715,7 @@ index a202798..f341117 100644
    const sourceViewOpenRef = useRef(false)
    const pendingSourceRef = useRef<string | null>(null)
    const sourceApplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-@@ -332,6 +514,20 @@ export default function App() {
+@@ -332,6 +515,20 @@ export default function App() {
      })()
    }, [])
  
@@ -2646,7 +2736,7 @@ index a202798..f341117 100644
    /**
     * Land on the heading a wiki link pointed at. The fragment waited in main
     * for this path — the shell activates an open tab without waking anything —
-@@ -372,7 +568,7 @@ export default function App() {
+@@ -372,7 +569,7 @@ export default function App() {
            return
          }
          void window.markdownApi.rememberWikiFragment(result.path, result.fragment)
@@ -2655,7 +2745,7 @@ index a202798..f341117 100644
          // a link into the note already on screen opens no tab; jump here
          if (filePathRef.current === result.path) jumpToWikiFragment(result.path)
        })
-@@ -396,13 +592,35 @@ export default function App() {
+@@ -396,13 +593,35 @@ export default function App() {
      return buildExtensions({
        slashController: controller,
        slashItems: () =>
@@ -2693,7 +2783,7 @@ index a202798..f341117 100644
            // a link into the note already on screen opens no tab; jump here
            if (filePathRef.current === path) jumpToWikiFragment(path)
          },
-@@ -423,8 +641,28 @@ export default function App() {
+@@ -423,8 +642,28 @@ export default function App() {
          onCopied: (link) => showToast(translate('blockLinkCopied', { link })),
          onNothing: () => showToast(translate('blockLinkNone'), 'error'),
        },
@@ -2723,7 +2813,7 @@ index a202798..f341117 100644
  
    // status-bar text statistics: Word's CJK counting rule (asian chars count
    // one by one, non-asian words by whitespace) shared with the docs status bar
-@@ -457,20 +695,55 @@ export default function App() {
+@@ -457,20 +696,55 @@ export default function App() {
      })
    }, [editor, spellcheck])
  
@@ -2787,7 +2877,7 @@ index a202798..f341117 100644
    /**
     * Read `path` and put it on the surface its extension calls for. Shared by
     * the initial load and by a rename that crossed surfaces, so a file cannot
-@@ -495,7 +768,6 @@ export default function App() {
+@@ -495,7 +769,6 @@ export default function App() {
          setDocStats(statsOf(text))
          setFilePath(path)
          setFmText('')
@@ -2795,7 +2885,7 @@ index a202798..f341117 100644
          setOutlineItems([])
          return
        }
-@@ -523,7 +795,6 @@ export default function App() {
+@@ -523,7 +796,6 @@ export default function App() {
        setFilePath(path)
        const inner = frontmatterInner(envelope.frontmatter)
        setFmText(inner)
@@ -2803,7 +2893,7 @@ index a202798..f341117 100644
      },
      [editor, roundTripEnabled],
    )
-@@ -539,8 +810,12 @@ export default function App() {
+@@ -539,8 +811,12 @@ export default function App() {
          // any content loads; the original path stays the save target
          const recovered = (await window.markdownApi.recoveryOpen?.()) ?? null
          if (cancelled) return
@@ -2817,7 +2907,7 @@ index a202798..f341117 100644
            if (cancelled) return
            loadFromPath(path, raw)
            jumpToWikiFragment(path)
-@@ -564,7 +839,11 @@ export default function App() {
+@@ -564,7 +840,11 @@ export default function App() {
          statusRef.current = 'ready'
          setStatus('ready')
          // a restored copy is unsaved work: the file on disk is untouched
@@ -2830,7 +2920,7 @@ index a202798..f341117 100644
        } catch (err) {
          console.error('[markdown] load failed:', err)
          if (!cancelled) {
-@@ -664,15 +943,11 @@ export default function App() {
+@@ -664,15 +944,11 @@ export default function App() {
      pendingSourceRef.current = null
      const current = editorRef.current
      if (!current || statusRef.current !== 'ready') return
@@ -2846,7 +2936,7 @@ index a202798..f341117 100644
    }, [])
  
    const closeSource = useCallback(() => {
-@@ -745,15 +1020,18 @@ export default function App() {
+@@ -745,15 +1021,18 @@ export default function App() {
    // re-parse is debounced; the pane itself updates immediately.
    const onSourceChange = useCallback(
      (text: string) => {
@@ -2865,7 +2955,7 @@ index a202798..f341117 100644
  
    const onSourceFocusChange = useCallback(() => {
      flushSource()
-@@ -827,9 +1105,14 @@ export default function App() {
+@@ -827,9 +1106,14 @@ export default function App() {
          const imageSources = imageSourcesFromEditor(current)
          // Save As can write the rendered document as a PDF instead; the HTML
          // comes from what is on screen (pending edits included)
@@ -2881,7 +2971,7 @@ index a202798..f341117 100644
              : undefined
          const result = await window.markdownApi.save({
            text,
-@@ -837,7 +1120,7 @@ export default function App() {
+@@ -837,7 +1121,7 @@ export default function App() {
            mode,
            suggestedName,
            auto,
@@ -2890,7 +2980,7 @@ index a202798..f341117 100644
          })
          if (result.ok && 'path' in result) {
            // A PDF target is an export of this document: its path, unsaved edits
-@@ -851,6 +1134,10 @@ export default function App() {
+@@ -851,6 +1135,10 @@ export default function App() {
            // keeps its path and unsaved edits like the PDF answer above
            if (result.exportAs) {
              setSaveState('idle')
@@ -2901,7 +2991,7 @@ index a202798..f341117 100644
              void runExportRef.current(result.exportAs, undefined, result.path)
              return true
            }
-@@ -950,11 +1237,13 @@ export default function App() {
+@@ -950,11 +1238,13 @@ export default function App() {
                ),
              ].map((image) => image.decode().catch(() => {})),
            )
@@ -2916,7 +3006,7 @@ index a202798..f341117 100644
            )
            if (!result.ok) throw new Error(result.error)
            if ('canceled' in result) {
-@@ -978,10 +1267,12 @@ export default function App() {
+@@ -978,10 +1268,12 @@ export default function App() {
        }
        try {
          if (format === 'pdf') {
@@ -2930,7 +3020,7 @@ index a202798..f341117 100644
              ...(outPath ? { outPath } : {}),
            })
            if (!result.ok) console.error('[markdown] pdf export failed:', result.error)
-@@ -1099,9 +1390,10 @@ export default function App() {
+@@ -1099,9 +1391,10 @@ export default function App() {
      } else {
        selectionRoot = selectionPrintRoot(current.view)
      }
@@ -2943,7 +3033,7 @@ index a202798..f341117 100644
        title,
      }
    }, [sourceMode])
-@@ -1126,7 +1418,7 @@ export default function App() {
+@@ -1126,7 +1419,7 @@ export default function App() {
          editor: {
            html: snap.html,
            pages: null,
@@ -2952,7 +3042,7 @@ index a202798..f341117 100644
            name: snap.title,
          },
          job: { deviceName: '', copies: 1, collate: true, duplex: 'simplex' },
-@@ -1148,7 +1440,7 @@ export default function App() {
+@@ -1148,7 +1441,7 @@ export default function App() {
      try {
        const res = await window.markdownApi.renderPrintPreview({
          html: snap.html,
@@ -2961,7 +3051,7 @@ index a202798..f341117 100644
        })
        if (!res.ok) return null
        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-@@ -1170,11 +1462,120 @@ export default function App() {
+@@ -1170,11 +1463,120 @@ export default function App() {
      }
    }, [runExport, printDoc])
  
@@ -3087,7 +3177,7 @@ index a202798..f341117 100644
  
    useEffect(() => {
      const offSave = window.markdownApi.onSaveRequest((mode) => {
-@@ -1276,7 +1677,7 @@ export default function App() {
+@@ -1276,7 +1678,7 @@ export default function App() {
        } else if (key === 'o' && event.shiftKey) {
          // VS Code's document-symbol shortcut: the heading outline
          event.preventDefault()
@@ -3096,7 +3186,38 @@ index a202798..f341117 100644
        } else if (key === '=' || key === '+') {
          event.preventDefault()
          zoomIn()
-@@ -1428,7 +1829,6 @@ export default function App() {
+@@ -1408,14 +1810,25 @@ export default function App() {
+     current.view.dispatch(current.state.tr.setSelection(selection).scrollIntoView())
+     current.view.focus()
+   }, [])
+-  /** outline click: move the cursor into the heading and scroll it into view */
+   const jumpToOutline = useCallback((pos: number): void => {
+     const current = editorRef.current
+     if (!current) return
+-    const selection = TextSelection.near(current.state.doc.resolve(pos))
+-    current.view.dispatch(current.state.tr.setSelection(selection).scrollIntoView())
+-    current.view.focus()
+-  }, [])
++    if (sourceViewOpenRef.current && !splitViewOpen) closeSource()
++    const positionHeading = () => {
++      const scroller = scrollRef.current
++      if (!scroller || current.isDestroyed || current.state.doc.nodeAt(pos)?.type.name !== 'heading') return
++      revealOutlineHeading(current,pos)
++      const selection = TextSelection.near(current.state.doc.resolve(pos + 1))
++      current.view.dispatch(current.state.tr.setSelection(selection))
++      current.view.focus()
++      const heading = current.view.nodeDOM(pos)
++      if (!(heading instanceof Element)) return
++      const offset = heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top - scroller.clientTop
++      // The browser clamps scrollTop at both ends, including short documents.
++      scroller.scrollTop += offset - scroller.clientHeight * 0.2
++    }
++    requestAnimationFrame(positionHeading)
++  }, [closeSource,splitViewOpen])
+   const askSendNow = useCallback((text: string): void => {
+     setAiOpen(true)
+     setAiPreset((prev) => ({ text, nonce: (prev?.nonce ?? 0) + 1 }))
+@@ -1428,7 +1841,6 @@ export default function App() {
      getFrontmatter: () => frontmatterInner(envelopeRef.current.frontmatter),
      setFrontmatter: (inner) => {
        onFrontmatterChange(inner)
@@ -3104,7 +3225,7 @@ index a202798..f341117 100644
      },
      // snapshots carry body + the raw frontmatter block (structured, no
      // file-text round-trip) so a rollback also reverts set_frontmatter and
-@@ -1443,7 +1843,6 @@ export default function App() {
+@@ -1443,7 +1855,6 @@ export default function App() {
        envelopeRef.current.frontmatter = snapshot.frontmatter
        const inner = frontmatterInner(snapshot.frontmatter)
        setFmText(inner)
@@ -3112,7 +3233,7 @@ index a202798..f341117 100644
        current.commands.setContent(snapshot.body, { contentType: 'markdown' })
        sourceMapRef.current = buildSourceMap(current, current.state.doc, snapshot.body)
        markDirty()
-@@ -1456,7 +1855,255 @@ export default function App() {
+@@ -1456,7 +1867,255 @@ export default function App() {
      },
    }
  
@@ -3368,7 +3489,7 @@ index a202798..f341117 100644
    /**
     * The document as a skill's template (spec 5.7): a .md, .markdown or .txt
     * file, or a new one, as a save would write it now. A redaction mark the
-@@ -1514,9 +2161,14 @@ export default function App() {
+@@ -1514,9 +2173,14 @@ export default function App() {
      replaceAll: t('replaceAll'),
    }
  
@@ -3383,7 +3504,7 @@ index a202798..f341117 100644
          <div className="center-note">{t('loadError')}</div>
        </div>
      )
-@@ -1525,12 +2177,14 @@ export default function App() {
+@@ -1525,12 +2189,14 @@ export default function App() {
    return (
      <div className={`app${presenting ? ' md-presenting' : ''}`}>
        <Ribbon
@@ -3398,7 +3519,7 @@ index a202798..f341117 100644
          autoSave={autoSave}
          onToggleAutoSave={setAutoSave}
          imageEnabled={Boolean(filePath)}
-@@ -1539,18 +2193,39 @@ export default function App() {
+@@ -1539,18 +2205,39 @@ export default function App() {
          editorFont={editorFont}
          onEditorFont={pickEditorFont}
          onInsertImage={insertImage}
@@ -3448,7 +3569,7 @@ index a202798..f341117 100644
          onCopyBlockLink={() => editor?.commands.copyBlockLink()}
          spellcheck={spellcheck}
          onToggleSpellcheck={() => setSpellcheck((v) => !v)}
-@@ -1573,9 +2248,14 @@ export default function App() {
+@@ -1573,9 +2260,14 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -3464,7 +3585,7 @@ index a202798..f341117 100644
          {aiOn && (
            <div
              className={`ai-dock${aiPanelOpen ? '' : ' collapsed'}${
-@@ -1611,24 +2291,45 @@ export default function App() {
+@@ -1611,24 +2303,45 @@ export default function App() {
              )}
            </div>
          )}
@@ -3474,12 +3595,6 @@ index a202798..f341117 100644
 -            onJump={jumpToOutline}
 -            width={outlineWidth}
 -            onResize={setOutlineWidth}
--          />
--        )}
--        {backlinksOpen && !sourceMode && (
--          <BacklinksPane
--            path={filePath}
--            onOpen={(path) => void window.markdownApi.openSourcePath(path)}
 +        {!sourceMode && !presenting && <PanelToggle side="left" open={leftPanelOpen} onToggle={toggleLeftPanel} />}
 +        {leftPanelOpen && !sourceMode && (
 +          <LeftSidebarPane
@@ -3495,6 +3610,12 @@ index a202798..f341117 100644
 +            searchShowReplace={searchShowReplace}
            />
          )}
+-        {backlinksOpen && !sourceMode && (
+-          <BacklinksPane
+-            path={filePath}
+-            onOpen={(path) => void window.markdownApi.openSourcePath(path)}
+-          />
+-        )}
 -        {tagsOpen && !sourceMode && (
 -          <TagsPane onOpen={(path) => void window.markdownApi.openSourcePath(path)} />
 -        )}
@@ -3525,7 +3646,7 @@ index a202798..f341117 100644
            {showFind && findTarget && (
              <FindPanel
                target={findTarget}
-@@ -1643,6 +2344,17 @@ export default function App() {
+@@ -1643,6 +2356,17 @@ export default function App() {
                editor still owns a live ProseMirror view, and unmounting
                EditorContent tears it down, so the canvas stays mounted and only
                hidden while SourcePane sits beside it. */}
@@ -3543,7 +3664,7 @@ index a202798..f341117 100644
            {sourceMode ? (
              <div className="source-editor">
                <PlainTextEditor
-@@ -1658,25 +2370,121 @@ export default function App() {
+@@ -1658,25 +2382,121 @@ export default function App() {
                />
              </div>
            ) : (
@@ -3671,7 +3792,7 @@ index a202798..f341117 100644
            <footer className="status-bar">
              <div className="status-left">
                {quickPrintNotice && (
-@@ -1696,6 +2504,16 @@ export default function App() {
+@@ -1696,6 +2516,16 @@ export default function App() {
                    {t('statusChars', {
                      n: docStats.chars,
                    })}
@@ -3688,7 +3809,7 @@ index a202798..f341117 100644
                  </span>
                )}
              </div>
-@@ -1735,6 +2553,20 @@ export default function App() {
+@@ -1735,6 +2565,20 @@ export default function App() {
              </div>
            </footer>
          </div>
@@ -3709,7 +3830,7 @@ index a202798..f341117 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1748,16 +2580,6 @@ export default function App() {
+@@ -1748,16 +2592,6 @@ export default function App() {
        )}
        <RedactMenu editor={editor} enabled={redactEnabled && aiOn} />
        <ToastHost />
@@ -3726,7 +3847,7 @@ index a202798..f341117 100644
        {imageHostOpen && (
          <ImageHostDialog onClose={() => setImageHostOpen(false)} onSaved={() => {}} />
        )}
-@@ -1781,6 +2603,74 @@ export default function App() {
+@@ -1781,6 +2615,74 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -3801,7 +3922,7 @@ index a202798..f341117 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2688,7 @@ export default function App() {
+@@ -1798,6 +2700,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -11273,11 +11394,11 @@ index 6a83202..039437a 100644
        <RibbonCollapseButton state={collapse} label={t('ribbonCollapse')} />
 diff --git a/apps/markdown/src/renderer/components/RightInspectorPane.tsx b/apps/markdown/src/renderer/components/RightInspectorPane.tsx
 new file mode 100644
-index 0000000..cf02e07
+index 0000000..ac67576
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/RightInspectorPane.tsx
-@@ -0,0 +1,254 @@
-+import { useState } from 'react'
+@@ -0,0 +1,266 @@
++import { useEffect, useRef, useState } from 'react'
 +import type { Editor } from '@tiptap/core'
 +import type { OutlineItem } from '../editor/outline'
 +import { FrontmatterPanel } from './FrontmatterPanel'
@@ -11398,6 +11519,9 @@ index 0000000..cf02e07
 +      : DEFAULT_WIDTH
 +  })
 +  const [resizing, setResizing] = useState(false)
++  const panel = useRef<HTMLElement>(null)
++  const stopResize = useRef<(() => void) | null>(null)
++  useEffect(() => () => stopResize.current?.(), [])
 +
 +  const onResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
 +    if (e.button !== 0) return
@@ -11405,22 +11529,31 @@ index 0000000..cf02e07
 +    const startX = e.clientX
 +    const startWidth = width
 +    let latest = startWidth
++    let frame = 0
 +    setResizing(true)
 +    document.body.classList.add('md-is-resizing-h')
 +
 +    const onMove = (ev: PointerEvent) => {
 +      ev.preventDefault()
 +      latest = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, Math.round(startWidth + (startX - ev.clientX))))
-+      setWidth(latest)
++      if (!frame) frame = requestAnimationFrame(() => {
++        frame = 0
++        if (panel.current) panel.current.style.width = latest + 'px'
++      })
 +    }
 +    const onUp = () => {
 +      window.removeEventListener('pointermove', onMove, true)
 +      window.removeEventListener('pointerup', onUp, true)
 +      window.removeEventListener('pointercancel', onUp, true)
 +      document.body.classList.remove('md-is-resizing-h')
++      stopResize.current = null
++      cancelAnimationFrame(frame)
++      if (panel.current) panel.current.style.width = latest + 'px'
++      setWidth(latest)
 +      setResizing(false)
 +      localStorage.setItem('mdapp.rightPanelWidth', String(latest))
 +    }
++    stopResize.current = onUp
 +    window.addEventListener('pointermove', onMove, true)
 +    window.addEventListener('pointerup', onUp, true)
 +    window.addEventListener('pointercancel', onUp, true)
@@ -11444,7 +11577,7 @@ index 0000000..cf02e07
 +  }
 +
 +  return (
-+    <aside id="md-panel-right"
++    <aside ref={panel} id="md-panel-right"
 +      className={`md-right-inspector${resizing ? ' is-resizing' : ''}`}
 +      style={{ width: `${width}px` }}
 +      aria-label="오른쪽 문서 정보 패널"
@@ -11512,7 +11645,7 @@ index 0000000..cf02e07
 +            <FrontmatterPanel key={filePath ?? ''} path={filePath} value={fmText} onChange={onFrontmatterChange} />
 +          </div>
 +        )}
-+        {activeTab === 'tags' && <TagsPane key={filePath} onOpen={onOpenNote} />}
++        {activeTab === 'tags' && <TagsPane key={filePath} filePath={filePath} onOpen={onOpenNote} />}
 +        {activeTab === 'outline' && (
 +          <OutlinePane items={outlineItems} onJump={onJumpOutline} onResize={() => {}} embedded />
 +        )}
@@ -13106,10 +13239,10 @@ index c72f053..b84fb30 100644
    )
  }
 diff --git a/apps/markdown/src/renderer/components/TagsPane.tsx b/apps/markdown/src/renderer/components/TagsPane.tsx
-index 269e4e4..250b2f6 100644
+index 269e4e4..2825b6d 100644
 --- a/apps/markdown/src/renderer/components/TagsPane.tsx
 +++ b/apps/markdown/src/renderer/components/TagsPane.tsx
-@@ -1,97 +1,516 @@
+@@ -1,97 +1,608 @@
 -import { useEffect, useState } from 'react'
 -import type { ReactElement } from 'react'
 -import { useI18n } from '../i18n/locale'
@@ -13195,8 +13328,15 @@ index 269e4e4..250b2f6 100644
 +  )
 +}
  
-+export function TagsPane({ onOpen }: { onOpen: (path: string) => void }) {
++export function TagsPane({
++  filePath,
++  onOpen,
++}: {
++  filePath: string | null
++  onOpen: (path: string) => void
++}) {
 +  const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
++  const [verifying, setVerifying] = useState(false)
 +  const [error, setError] = useState(false)
 +  const [retry, setRetry] = useState(0)
    useEffect(() => {
@@ -13210,6 +13350,13 @@ index 269e4e4..250b2f6 100644
 +    let live = true,
 +      busy = false,
 +      queued = false
++    let initial = true
++    const stopPreview = window.markdownApi.onTagPreview?.((path, data) => {
++      if (live && path === filePath) {
++        setSnapshot(data)
++        setVerifying(true)
++      }
++    })
 +    async function refresh() {
 +      if (busy) {
 +        queued = true
@@ -13217,13 +13364,18 @@ index 269e4e4..250b2f6 100644
 +      }
 +      busy = true
 +      try {
-+        const data = await window.markdownApi.tagSnapshot(true)
++        const data = await window.markdownApi.tagSnapshot(true, initial)
 +        if (live) {
++          initial = false
++          setVerifying(false)
 +          setSnapshot(data)
 +          setError(false)
 +        }
 +      } catch {
-+        if (live) setError(true)
++        if (live) {
++          setVerifying(false)
++          setError(true)
++        }
 +      } finally {
 +        busy = false
 +        if (live && queued) {
@@ -13246,13 +13398,15 @@ index 269e4e4..250b2f6 100644
      return () => {
 -      cancelled = true
 +      live = false
++      stopPreview?.()
 +      stop?.()
 +      window.removeEventListener('focus', refresh)
      }
 -  }, [reload])
-+  }, [retry])
++  }, [retry, filePath])
 +  return (
 +    <aside className="md-vault-tags" aria-label="보관함 태그">
++      {verifying && <small role="status">보관함 태그 확인 중…</small>}
 +      {error && (
 +        <p role="status">
 +          태그 목록을 읽지 못했습니다.{' '}
@@ -13296,7 +13450,6 @@ index 269e4e4..250b2f6 100644
 +  const [drop, setDrop] = useState('')
 +  const [moving, setMoving] = useState(false)
 +  const [message, setMessage] = useState('')
-+  const scroll = useRef<HTMLDivElement>(null)
 +  function change(delta: Partial<Browse>) {
 +    setState((prev) => {
 +      const next = { ...prev, ...delta }
@@ -13347,10 +13500,11 @@ index 269e4e4..250b2f6 100644
 +    }
 +  }
 +  append(tree ? model.roots : [...model.nodes.values()].filter((n) => n.direct.size), 0)
++  const documents = useMemo(
++    () => (selected ? [...(tree ? selected.files : selected.direct)].sort(nameOrder.compare) : []),
++    [selected, tree],
++  )
 +  const scrollKey = JSON.stringify([root, tree, selected?.tag || '', query])
-+  useLayoutEffect(() => {
-+    if (scroll.current) scroll.current.scrollTop = scrolls.get(scrollKey) || 0
-+  }, [scrollKey])
 +  function canDrop(parent: string) {
 +    return (
 +      !!drag &&
@@ -13475,31 +13629,6 @@ index 269e4e4..250b2f6 100644
 -        <ul className="md-backlinks-list">
 -          {tags.map(({ tag, files }) => (
 -            <li key={tag}>
--              <button
--                type="button"
--                className="md-backlinks-item"
--                onClick={() => setOpenTag((v) => (v === tag ? null : tag))}
--              >
--                <span className="md-backlinks-name">#{tag}</span>
--                <span className="md-backlinks-target">{files.length}</span>
--              </button>
--              {openTag === tag && (
--                <ul className="md-backlinks-list md-tags-notes">
--                  {files.map((file) => (
--                    <li key={file}>
--                      <button
--                        type="button"
--                        className="md-backlinks-item"
--                        title={file}
--                        onClick={() => onOpen(file)}
--                      >
--                        <span className="md-backlinks-name">{name(file)}</span>
--                      </button>
--                    </li>
--                  ))}
--                </ul>
--              )}
--            </li>
 +      {(moving || message) && (
 +        <div className="md-tag-move-notice" role="status">
 +          {moving ? '태그 이동 중…' : message}
@@ -13519,11 +13648,9 @@ index 269e4e4..250b2f6 100644
 +            >
 +              {orders[k]}
 +            </button>
-           ))}
--        </ul>
++          ))}
 +        </div>
-       )}
--    </aside>
++      )}
 +      {tools === 'setup' && (
 +        <form
 +          className="md-tag-setup"
@@ -13602,111 +13729,207 @@ index 269e4e4..250b2f6 100644
 +          <span>{count(selected)}개 문서</span>
 +        </div>
 +      )}
-+      <div
-+        className="md-tag-scroll"
-+        ref={scroll}
-+        onScroll={(e) => scrolls.set(scrollKey, e.currentTarget.scrollTop)}
-+      >
-+        {selected
-+          ? [...(tree ? selected.files : selected.direct)].sort(nameOrder.compare).map((path) => {
-+              const full = path.replaceAll('\\', '/'),
-+                rel = full.slice(data.root.replace(/[\\/]+$/, '').length + 1)
-+              const file = full.split('/').pop()!,
-+                folder = rel.slice(0, Math.max(0, rel.lastIndexOf('/')))
-+              return (
-+                <button
-+                  className="md-tag-document"
-+                  key={path}
-+                  title={path}
-+                  onClick={() => onOpen(path)}
-+                >
-+                  <SystemFileIcon path={path} />
-+                  <span>
-+                    {file}
-+                    {folder && <small>{folder}</small>}
-+                  </span>
-+                </button>
-+              )
-+            })
-+          : list.map(({ node, depth, open }) => (
-+              <div
-+                key={node.tag}
-+                className={'md-tag-row' + (drop === node.tag ? ' md-tag-drop-target' : '')}
-+                onDragOver={(e) => {
-+                  if (!canDrop(node.tag)) return
-+                  e.preventDefault()
-+                  e.stopPropagation()
-+                  e.dataTransfer.dropEffect = 'move'
-+                  setDrop(node.tag)
-+                }}
-+                onDragLeave={(e) => {
-+                  if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop('')
-+                }}
-+                onDrop={(e) => {
-+                  if (!canDrop(node.tag)) return
-+                  e.preventDefault()
-+                  e.stopPropagation()
-+                  void move(drag, node.tag)
-+                }}
-+                style={{ paddingInlineStart: Math.min(depth, 8) * 12 }}
-+              >
-+                {tree &&
-+                  (node.children.length ? (
-+                    <button
-+                      className="md-tag-branch"
-+                      aria-expanded={open}
-+                      aria-label={node.tag + (open ? ' 접기' : ' 펼치기')}
-+                      disabled={!!query}
-+                      onClick={() =>
-+                        change({
-+                          expanded: open
-+                            ? state.expanded.filter((t) => t !== node.tag)
-+                            : [...state.expanded, node.tag],
-+                          folded: null,
-+                        })
-+                      }
-+                    >
-+                      {open ? '▾' : '▸'}
-+                    </button>
-+                  ) : (
-+                    <span className="md-tag-branch" />
-+                  ))}
-+                <button
-+                  className="md-tag-label"
-+                  draggable={!moving}
-+                  onDragStart={(e) => {
-+                    e.stopPropagation()
-+                    e.dataTransfer.effectAllowed = 'move'
-+                    e.dataTransfer.setData('application/x-mangomd-tag', node.tag)
-+                    setDrag(node.tag)
-+                    setMessage('')
-+                  }}
-+                  onDragEnd={() => {
-+                    setDrag('')
-+                    setDrop('')
-+                  }}
-+                  title={node.tag}
-+                  onClick={() => {
-+                    change({ selected: node.tag })
-+                    setTools('')
-+                  }}
-+                >
-+                  <span>{tree ? node.name : node.tag}</span>
-+                  <small
-+                    title={
-+                      (tree ? '하위 태그 포함 문서 ' : '직접 사용한 문서 ') + count(node) + '개'
++      <TagViewport
++        scrollKey={scrollKey}
++        count={selected ? documents.length : list.length}
++        height={selected ? 44 : 28}
++        pinned={drag ? list.findIndex((row) => row.node.tag === drag) : -1}
++        row={(index) => {
++          if (selected) {
++            const path = documents[index]!
++            const full = path.replaceAll('\\', '/'),
++              rel = full.slice(data.root.replace(/[\\/]+$/, '').length + 1)
++            const file = full.split('/').pop()!,
++              folder = rel.slice(0, Math.max(0, rel.lastIndexOf('/')))
++            return (
+               <button
+-                type="button"
+-                className="md-backlinks-item"
+-                onClick={() => setOpenTag((v) => (v === tag ? null : tag))}
++                className="md-tag-document"
++                key={path}
++                title={path}
++                onClick={() => onOpen(path)}
+               >
+-                <span className="md-backlinks-name">#{tag}</span>
+-                <span className="md-backlinks-target">{files.length}</span>
++                <SystemFileIcon path={path} />
++                <span>
++                  {file}
++                  {folder && <small>{folder}</small>}
++                </span>
+               </button>
+-              {openTag === tag && (
+-                <ul className="md-backlinks-list md-tags-notes">
+-                  {files.map((file) => (
+-                    <li key={file}>
+-                      <button
+-                        type="button"
+-                        className="md-backlinks-item"
+-                        title={file}
+-                        onClick={() => onOpen(file)}
+-                      >
+-                        <span className="md-backlinks-name">{name(file)}</span>
+-                      </button>
+-                    </li>
+-                  ))}
+-                </ul>
+-              )}
+-            </li>
+-          ))}
+-        </ul>
++            )
++          }
++          const { node, depth, open } = list[index]!
++          return (
++            <div
++              key={node.tag}
++              className={'md-tag-row' + (drop === node.tag ? ' md-tag-drop-target' : '')}
++              onDragOver={(e) => {
++                if (!canDrop(node.tag)) return
++                e.preventDefault()
++                e.stopPropagation()
++                e.dataTransfer.dropEffect = 'move'
++                setDrop(node.tag)
++              }}
++              onDragLeave={(e) => {
++                if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop('')
++              }}
++              onDrop={(e) => {
++                if (!canDrop(node.tag)) return
++                e.preventDefault()
++                e.stopPropagation()
++                void move(drag, node.tag)
++              }}
++              style={{ paddingInlineStart: Math.min(depth, 8) * 12 }}
++            >
++              {tree &&
++                (node.children.length ? (
++                  <button
++                    className="md-tag-branch"
++                    aria-expanded={open}
++                    aria-label={node.tag + (open ? ' 접기' : ' 펼치기')}
++                    disabled={!!query}
++                    onClick={() =>
++                      change({
++                        expanded: open
++                          ? state.expanded.filter((t) => t !== node.tag)
++                          : [...state.expanded, node.tag],
++                        folded: null,
++                      })
 +                    }
 +                  >
-+                    {count(node)}
-+                  </small>
-+                </button>
-+              </div>
-+            ))}
-+        {!selected && !list.length && (
-+          <p>{query ? '일치하는 태그가 없습니다.' : '이 보관함에 태그가 없습니다.'}</p>
-+        )}
-+      </div>
++                    {open ? '▾' : '▸'}
++                  </button>
++                ) : (
++                  <span className="md-tag-branch" />
++                ))}
++              <button
++                className="md-tag-label"
++                draggable={!moving}
++                onDragStart={(e) => {
++                  e.stopPropagation()
++                  e.dataTransfer.effectAllowed = 'move'
++                  e.dataTransfer.setData('application/x-mangomd-tag', node.tag)
++                  setDrag(node.tag)
++                  setMessage('')
++                }}
++                onDragEnd={() => {
++                  setDrag('')
++                  setDrop('')
++                }}
++                title={node.tag}
++                onClick={() => {
++                  change({ selected: node.tag })
++                  setTools('')
++                }}
++              >
++                <span>{tree ? node.name : node.tag}</span>
++                <small
++                  title={(tree ? '하위 태그 포함 문서 ' : '직접 사용한 문서 ') + count(node) + '개'}
++                >
++                  {count(node)}
++                </small>
++              </button>
++            </div>
++          )
++        }}
++      />
++      {!selected && !list.length && (
++        <p>{query ? '일치하는 태그가 없습니다.' : '이 보관함에 태그가 없습니다.'}</p>
+       )}
+-    </aside>
 +    </>
++  )
++}
++
++function TagViewport({
++  scrollKey,
++  count,
++  height,
++  pinned,
++  row,
++}: {
++  scrollKey: string
++  count: number
++  height: number
++  pinned: number
++  row: (index: number) => React.ReactNode
++}) {
++  const viewport = useRef<HTMLDivElement>(null)
++  const [windowRange, setWindowRange] = useState({ start: 0, end: 40 })
++  const [focus, setFocus] = useState(-1)
++  const virtual = count > 100
++  useLayoutEffect(() => {
++    const el = viewport.current!
++    el.scrollTop = scrolls.get(scrollKey) ?? 0
++    setFocus(-1)
++    const measure = () => {
++      if (!virtual) return
++      const start = Math.max(0, Math.floor(el.scrollTop / height) - 8)
++      const end = Math.ceil((el.scrollTop + el.clientHeight) / height) + 8
++      setWindowRange((prev) => (prev.start === start && prev.end === end ? prev : { start, end }))
++    }
++    const onScroll = () => {
++      scrolls.set(scrollKey, el.scrollTop)
++      measure()
++    }
++    measure()
++    const observer = new ResizeObserver(measure)
++    observer.observe(el)
++    el.addEventListener('scroll', onScroll)
++    return () => {
++      observer.disconnect()
++      el.removeEventListener('scroll', onScroll)
++    }
++  }, [scrollKey, height, virtual])
++  const indices: number[] = []
++  for (
++    let i = virtual ? windowRange.start : 0;
++    i < Math.min(count, virtual ? windowRange.end : count);
++    i++
++  )
++    indices.push(i)
++  if (virtual) {
++    for (const i of [focus, pinned])
++      if (i >= 0 && i < count && !indices.includes(i)) indices.push(i)
++    indices.sort((a, b) => a - b)
++  }
++  return (
++    <div className="md-tag-scroll" ref={viewport}>
++      <div style={virtual ? { height: count * height, position: 'relative' } : undefined}>
++        {indices.map((i) => (
++          <div
++            key={i}
++            className={virtual ? 'md-tag-window-row' : undefined}
++            onFocusCapture={() => setFocus(i)}
++            style={virtual ? { top: i * height, height } : undefined}
++          >
++            {row(i)}
++          </div>
++        ))}
++      </div>
++    </div>
    )
  }
 diff --git a/apps/markdown/src/renderer/components/VersionHistoryModal.tsx b/apps/markdown/src/renderer/components/VersionHistoryModal.tsx
@@ -17734,10 +17957,10 @@ index 3dd6c34..e928952 100644
    code: 'Mod-Shift-e',
 diff --git a/apps/markdown/src/renderer/editor/headingFold.ts b/apps/markdown/src/renderer/editor/headingFold.ts
 new file mode 100644
-index 0000000..b9df09b
+index 0000000..5ed0a8f
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/headingFold.ts
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,180 @@
 +import { Extension, type Editor } from '@tiptap/core'
 +import { Plugin, PluginKey } from '@tiptap/pm/state'
 +import { Decoration, DecorationSet } from '@tiptap/pm/view'
@@ -17747,8 +17970,12 @@ index 0000000..b9df09b
 +type FoldAction =
 +  | { type: 'toggle'; pos: number }
 +  | { type: 'setAll'; foldAll: boolean }
++  | { type: 'reveal'; ancestors: number[] }
 +
-+function buildFoldDecorations(doc: Parameters<typeof DecorationSet.create>[0], folded: Set<number>) {
++function buildFoldDecorations(
++  doc: Parameters<typeof DecorationSet.create>[0],
++  folded: Set<number>,
++) {
 +  const decos: Decoration[] = []
 +  let activeFoldLevel = 0
 +  let foldedCount = 0
@@ -17865,6 +18092,9 @@ index 0000000..b9df09b
 +            } else {
 +              for (const pos of prev) next.add(pos)
 +            }
++            if (action?.type === 'reveal') {
++              for (const pos of action.ancestors) next.delete(pos)
++            }
 +            if (action?.type === 'toggle') {
 +              if (next.has(action.pos)) next.delete(action.pos)
 +              else next.add(action.pos)
@@ -17890,6 +18120,26 @@ index 0000000..b9df09b
 +      .setMeta('uiOnly', true),
 +  )
 +  return true
++}
++
++// A nested heading can be hidden by several folded sections.
++export function revealOutlineHeading(editor: Editor, pos: number) {
++  const folded = headingFoldKey.getState(editor.state)
++  if (!folded?.size) return
++  const parents: { level: number; pos: number }[] = []
++  editor.state.doc.forEach((node, offset) => {
++    if (offset > pos || node.type.name !== 'heading') return
++    const level = Number(node.attrs.level)
++    while (parents.length && parents[parents.length - 1]!.level >= level) parents.pop()
++    if (offset < pos) parents.push({ level, pos: offset })
++  })
++  const ancestors = parents.map((p) => p.pos).filter((p) => folded.has(p))
++  if (ancestors.length)
++    editor.view.dispatch(
++      editor.state.tr
++        .setMeta(headingFoldKey, { type: 'reveal', ancestors } satisfies FoldAction)
++        .setMeta('uiOnly', true),
++    )
 +}
 diff --git a/apps/markdown/src/renderer/editor/highlight.ts b/apps/markdown/src/renderer/editor/highlight.ts
 index 74a06f7..c83e143 100644
@@ -22334,7 +22584,7 @@ index 7a44d4a..bfb205c 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..294ea06 100644
+index 3226442..bf24252 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -22754,7 +23004,7 @@ index 3226442..294ea06 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4523,3956 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4523,3960 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -26711,8 +26961,12 @@ index 3226442..294ea06 100644
 +.md-tag-label[draggable=true] { cursor:grab; }
 +.md-tag-row.md-tag-drop-target { outline:2px solid var(--accent); outline-offset:-2px; background:var(--surface-subtle); border-radius:4px; }
 +.md-tag-move-notice { font-size:12px; padding:5px 7px; overflow-wrap:anywhere; }
++
++.md-tag-window-row { position:absolute; inset-inline:0; overflow:hidden; }
++.md-tag-window-row > :is(.md-tag-row,.md-tag-document) { height:100%; box-sizing:border-box; }
++.md-tag-window-row .md-tag-document span,.md-tag-window-row .md-tag-document small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
-index 672ab54..98e75e8 100644
+index 672ab54..2f10bab 100644
 --- a/apps/markdown/src/shared/ipc.ts
 +++ b/apps/markdown/src/shared/ipc.ts
 @@ -17,6 +17,19 @@ export const MARKDOWN_CHANNELS = {
@@ -26861,13 +27115,14 @@ index 672ab54..98e75e8 100644
    /**
     * Resolve every `[[target]]` in this document to a file. One walk for the
     * whole batch: a fifty-link document would otherwise pay fifty root
-@@ -512,9 +594,15 @@ export interface MarkdownApi {
+@@ -512,9 +594,16 @@ export interface MarkdownApi {
    wikiHeads(request: WikiHeadsRequest): Promise<WikiHeadEntry[]>
    /** Notes whose links resolve to `path` (the backlinks panel); '' answers []. */
    wikiBacklinks(path: string): Promise<WikiBacklink[]>
 +  moveVaultTag(root: string, source: string, parent: string): Promise<{ count: number; dest: string } | null>
 +  onVaultTagMoved(handler: (notice: TagMoveNotice) => void): () => void
-+  tagSnapshot(watch?: boolean): Promise<{ root: string; tags: { tag: string; files: string[] }[] }>
++  onTagPreview(handler: (path: string | null, snapshot: { root:string; tags:{tag:string;files:string[]}[] }) => void): () => void
++  tagSnapshot(watch?: boolean, preview?: boolean): Promise<{ root: string; tags: { tag: string; files: string[] }[] }>
 +  onTagFilesChanged(handler: () => void): () => void
    wikiTags(): Promise<{ tag: string; files: string[] }[]>
    /** The vault's link graph, notes as nodes and resolved links as edges. */
@@ -26878,7 +27133,7 @@ index 672ab54..98e75e8 100644
    /** Headless export mode: the PDF path this hidden renderer must export to, null in normal use */
    consumeHeadlessExport(): Promise<string | null>
    /** Headless export mode: report the export outcome so the main process can quit */
-@@ -600,6 +688,17 @@ export interface MarkdownApi {
+@@ -600,6 +689,17 @@ export interface MarkdownApi {
    readImage(src: string): Promise<ImageData | null>
    /** Save a displayed image (md-asset://, data: or remote URL) through a Save dialog */
    saveImageAs(src: string): Promise<{ ok: boolean; path?: string; error?: string }>
@@ -26896,7 +27151,7 @@ index 672ab54..98e75e8 100644
    /** Native context menu "View Image" → renderer opens the viewer */
    onViewImage(handler: (src: string) => void): () => void
    /** Shell menu export → renderer serializes and calls exportDocx/exportPdf */
-@@ -631,6 +730,7 @@ export interface MarkdownApi {
+@@ -631,6 +731,7 @@ export interface MarkdownApi {
    getLanguage(): Promise<Lang>
    onLanguageChanged(handler: (lang: Lang) => void): () => void
    getTheme(): Promise<UiTheme>
@@ -27186,7 +27441,7 @@ index 0000000..6748e4d
 +}
 diff --git a/apps/markdown/src/shared/tag-source.ts b/apps/markdown/src/shared/tag-source.ts
 new file mode 100644
-index 0000000..a0b92f4
+index 0000000..48b9aa4
 --- /dev/null
 +++ b/apps/markdown/src/shared/tag-source.ts
 @@ -0,0 +1,87 @@
@@ -27227,7 +27482,7 @@ index 0000000..a0b92f4
 +  }
 +  if (source.charCodeAt(start) === 0xfeff) start++ // Markdown offsets exclude an initial BOM.
 +  const body = source.slice(start)
-+  if (!body.includes('#')) return
++  if (!/#\p{L}/u.test(body)) return // Headings alone do not require a Markdown syntax tree.
 +  function walk(node: RootContent) {
 +    if (node.type === 'text' && node.position) {
 +      const offset = node.position.start.offset!
@@ -28658,10 +28913,10 @@ index 478d467..1985f7a 100644
    it('a vault inside the node cap is not reported as truncated', async () => {
      const graph = await wikiGraph(vault({ 'A.md': 'x', 'B.md': 'y' }), nodeVaultFs())
 diff --git a/apps/markdown/tests/wiki-tags.test.ts b/apps/markdown/tests/wiki-tags.test.ts
-index e664e3c..7e3545b 100644
+index e664e3c..939af44 100644
 --- a/apps/markdown/tests/wiki-tags.test.ts
 +++ b/apps/markdown/tests/wiki-tags.test.ts
-@@ -1,3 +1,9 @@
+@@ -1,5 +1,11 @@
 +import { rewriteTags } from '../src/shared/tag-source'
 +import { applyTagMove } from '../src/main/move-vault-tag'
 +import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
@@ -28669,8 +28924,11 @@ index e664e3c..7e3545b 100644
 +import { join } from 'node:path'
 +import { tagTree } from '../src/renderer/components/tag-tree'
  import { afterEach, describe, expect, it, vi } from 'vitest'
- import { extractTags, wikiTags } from '../src/main/wiki-index'
+-import { extractTags, wikiTags } from '../src/main/wiki-index'
++import { extractTags, wikiTags, nodeVaultFs } from '../src/main/wiki-index'
  import type { VaultFs } from '../src/main/wiki-index'
+ 
+ afterEach(() => vi.restoreAllMocks())
 @@ -31,7 +37,7 @@ const memFs = (files: Record<string, string>): VaultFs => ({
      files: Object.keys(files).map((f) => f.split('/').pop()!),
      dirs: [],
@@ -28680,7 +28938,7 @@ index e664e3c..7e3545b 100644
    mtimeMs: async () => 1,
    statKind: async () => 'note',
  })
-@@ -44,7 +50,75 @@ describe('wikiTags', () => {
+@@ -44,7 +50,95 @@ describe('wikiTags', () => {
        '/vault/C.md': 'no tags here',
      })
      const tags = await wikiTags('/vault', fs)
@@ -28756,6 +29014,26 @@ index e664e3c..7e3545b 100644
 +  await expect(applyTagMove(edits)).rejects.toThrow('문서가 바뀌었습니다')
 +  expect(await readFile(a, 'utf8')).toBe('#old')
 +  expect(await readFile(b, 'utf8')).toBe('external edit')
++})
++
++it('publishes an early batch and then revalidates only changed tag files', async () => {
++  const root = await mkdtemp(join(tmpdir(), 'mango-tags-progress-'))
++  await Promise.all(
++    Array.from({ length: 36 }, (_, i) => writeFile(join(root, i + '.md'), '#group' + i)),
++  )
++  const fs = nodeVaultFs()
++  const firstBatch = vi.fn()
++  const read = vi.spyOn(fs, 'read')
++  const complete = await wikiTags(root, fs, { firstBatch })
++  expect(complete).toHaveLength(36)
++  expect(firstBatch).toHaveBeenCalledTimes(1)
++  expect(firstBatch.mock.calls[0]![0].length).toBeLessThan(complete.length)
++  read.mockClear()
++  const updated = join(root, '10.md')
++  await writeFile(updated, '#changed')
++  const tags = await wikiTags(root, fs)
++  expect(read.mock.calls).toEqual([[updated]])
++  expect(tags.find((t) => t.tag === 'changed')?.files).toEqual([updated])
 +})
 diff --git a/apps/shell/mango.config.ts b/apps/shell/mango.config.ts
 new file mode 100644
