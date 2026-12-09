@@ -1,5 +1,5 @@
 diff --git a/apps/markdown/package.json b/apps/markdown/package.json
-index c312050..8ffdb74 100644
+index c312050..8785da5 100644
 --- a/apps/markdown/package.json
 +++ b/apps/markdown/package.json
 @@ -26,8 +26,8 @@
@@ -24,7 +24,7 @@ index c312050..8ffdb74 100644
      "electron": "^43.8.10",
      "electron-vite": "^5.0.0",
      "jsdom": "^28.0.0",
-@@ -63,13 +65,14 @@
+@@ -63,13 +65,15 @@
    },
    "author": "GenOffice",
    "dependencies": {
@@ -34,6 +34,7 @@ index c312050..8ffdb74 100644
 -    "katex": "^0.18.2",
      "json5": "^2.2.3",
 +    "katex": "^0.18.2",
++    "mdast-util-from-markdown": "^2.1.0",
      "mermaid": "^11.17.2",
 -    "wavedrom": "^3.7.0",
      "pdfjs-dist": "^6.2.108",
@@ -637,12 +638,14 @@ index 0000000..76f98d9
 +  })
 +}
 diff --git a/apps/markdown/src/main/markdown-main.ts b/apps/markdown/src/main/markdown-main.ts
-index 8b07137..40f1583 100644
+index 8b07137..a4a0204 100644
 --- a/apps/markdown/src/main/markdown-main.ts
 +++ b/apps/markdown/src/main/markdown-main.ts
-@@ -1,9 +1,13 @@
+@@ -1,9 +1,15 @@
 -import { existsSync } from 'node:fs'
 -import { mkdir, readFile, writeFile } from 'node:fs/promises'
++import { planTagMove, applyTagMove } from './move-vault-tag'
++import { rewriteTags } from '../shared/tag-source'
 +import { registerExplorer } from './explorer'
 +import { compileSearch, termPattern } from '../shared/search-expression'
 +// MangoMD Markdown main process
@@ -656,7 +659,7 @@ index 8b07137..40f1583 100644
    WebContentsView,
    app,
    dialog,
-@@ -44,15 +48,6 @@ import {
+@@ -44,15 +50,6 @@ import {
  } from '@genoffice/electron-utils/print-arranged'
  import { askBeforeMakeAndOpen } from '@genoffice/electron-utils/editor-entrance'
  import { createI18n, getUiLang } from '@genoffice/i18n'
@@ -672,7 +675,7 @@ index 8b07137..40f1583 100644
  import { ImageExportSessions } from './image-export'
  import { printMarkdownDocument } from './print-document'
  import { printMarkdownPdf } from './print-pdf'
-@@ -73,6 +68,12 @@ import {
+@@ -73,6 +70,12 @@ import {
    rollbackPreparedSaveAsAssets,
    writeImageIntoOwnedAssets,
  } from './asset-lifecycle'
@@ -685,7 +688,7 @@ index 8b07137..40f1583 100644
  import { createMarkdownConversionSession, writeMarkdownConversion } from './conversion-lifecycle'
  import { normalizeMarkdownTheme, type MarkdownTheme } from '../shared/markdown-theme'
  import { confirmOdtReport, exportOdt, odtFilterName } from './odt-export'
-@@ -82,6 +83,7 @@ import { createTextRecovery } from './recovery'
+@@ -82,6 +85,7 @@ import { createTextRecovery } from './recovery'
  import { MARKDOWN_CHANNELS, MAX_PASTED_IMAGE_BYTES } from '../shared/ipc'
  import type {
    ImageHostConfig,
@@ -693,7 +696,7 @@ index 8b07137..40f1583 100644
    WikiBacklink,
    WikiCreateNoteRequest,
    WikiCreateNoteResult,
-@@ -96,7 +98,7 @@ import { nodeFs, resolveWikiLinks } from './wiki-resolve'
+@@ -96,7 +100,7 @@ import { nodeFs, resolveWikiLinks } from './wiki-resolve'
  import { listWikiNotes } from './wiki-notes'
  import { createWikiNote } from './wiki-create'
  import { wikiHeads } from './wiki-heads'
@@ -702,7 +705,7 @@ index 8b07137..40f1583 100644
  import { rememberWikiFragment, takeWikiFragment } from './wiki-fragment'
  import { isImageHostUsable, normalizeImageHostConfig, uploadImageToHost } from './image-host'
  import {
-@@ -597,9 +599,9 @@ export function configureMarkdownRuntime(paths: RuntimePaths): void {
+@@ -597,9 +601,9 @@ export function configureMarkdownRuntime(paths: RuntimePaths): void {
  /** After a successful Markdown → PDF export: open the file in a PDF tab (shell)
   * or reveal it in the folder (standalone). Tab-opening failure must not
   * report the export itself as failed — the file is already persisted. */
@@ -714,7 +717,7 @@ index 8b07137..40f1583 100644
    try {
      if (runtime.openGeneratedPath?.(path)) return
    } catch (err) {
-@@ -610,11 +612,11 @@ function openExportedPdf(path: string): void {
+@@ -610,12 +614,14 @@ function openExportedPdf(path: string): void {
  
  /** Open path per view, queued at tab creation; the renderer consumes it after mount.
   * Kept until the view is destroyed so a reload (View > Reload) consumes it again. */
@@ -726,9 +729,12 @@ index 8b07137..40f1583 100644
 -const savePathByWc = new Map<number, string>()
 +export const savePathByWc = new Map<number, string>()
  /** Unsaved-changes flags mirrored from the renderer; drives the save prompt before closing a tab/window */
++const tagClients = new Map<number, WebContents>()
++const unacknowledgedMoves = new Map<number, {sequence: number; root: string; source: string; dest: string}[]>()
  const dirtyByWc = new Set<number>()
  const closeSaveWaiters = new Map<number, (ok: boolean) => void>()
-@@ -1178,28 +1180,7 @@ const imageExports = new ImageExportSessions()
+ /** Resolvers for menu-triggered saves, resolved when the renderer's save invoke completes */
+@@ -1178,28 +1184,7 @@ const imageExports = new ImageExportSessions()
  
  let ipcRegistered = false
  
@@ -758,7 +764,7 @@ index 8b07137..40f1583 100644
    if (ipcRegistered) return
    ipcRegistered = true
  
-@@ -1209,7 +1190,7 @@ function registerMarkdownIpc(): void {
+@@ -1209,7 +1194,7 @@ function registerMarkdownIpc(): void {
      const pending = openPathByWc.get(e.sender.id) ?? null
      // the vault root is known from here on: start the index so the backlinks
      // panel and the graph usually find it already built
@@ -767,7 +773,7 @@ index 8b07137..40f1583 100644
      return pending
    })
    registerMarkdownSeedIpc({ opensFile: (wcId) => openPathByWc.has(wcId) })
-@@ -1241,7 +1222,38 @@ function registerMarkdownIpc(): void {
+@@ -1241,7 +1226,38 @@ function registerMarkdownIpc(): void {
      const bytes = await readFile(path)
      // The reader's copy: this view's save guard compares against this state
      await rememberDiskState(e.sender.id, path, bytes)
@@ -807,7 +813,7 @@ index 8b07137..40f1583 100644
    })
  
    ipcMain.handle(MARKDOWN_CHANNELS.recoveryOpen, (e) => recovery.resolveOpen(e.sender))
-@@ -1250,16 +1262,295 @@ function registerMarkdownIpc(): void {
+@@ -1250,16 +1266,295 @@ function registerMarkdownIpc(): void {
      recovery.writeCopy(e.sender, typeof text === 'string' ? text : null),
    )
  
@@ -1106,7 +1112,7 @@ index 8b07137..40f1583 100644
          vaultFs,
        )
        // a Map is structured-cloneable but arrives as an empty object; ship the
-@@ -1277,16 +1568,21 @@ function registerMarkdownIpc(): void {
+@@ -1277,16 +1572,21 @@ function registerMarkdownIpc(): void {
      typeof path === 'string' ? takeWikiFragment(path) : '',
    )
  
@@ -1134,7 +1140,7 @@ index 8b07137..40f1583 100644
      },
    )
  
-@@ -1299,25 +1595,68 @@ function registerMarkdownIpc(): void {
+@@ -1299,25 +1599,112 @@ function registerMarkdownIpc(): void {
        // saved path wins (Save As moved it), the opened path is the fallback
        const fromPath = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id) ?? ''
        const made = await createWikiNote(target, {
@@ -1170,6 +1176,50 @@ index 8b07137..40f1583 100644
  
 -  ipcMain.handle(MARKDOWN_CHANNELS.wikiTags, (): Promise<{ tag: string; files: string[] }[]> =>
 -    wikiTags(configuredDefaultSaveDir(app), nodeVaultFs()),
++  let planningTagMove = false
++  let changingTags = false
++  let savesInProgress = 0
++  let tagSequence = 0
++  ipcMain.on('markdown:tag-move-applied', (e, sequence: number) => {
++    const rest = unacknowledgedMoves.get(e.sender.id)?.filter(m => m.sequence > sequence)
++    if (rest?.length) unacknowledgedMoves.set(e.sender.id,rest)
++    else unacknowledgedMoves.delete(e.sender.id)
++  })
++  ipcMain.handle('markdown:move-tag', async (e, expectedRoot, source, parent) => {
++    if (e.senderFrame !== e.sender.mainFrame || ![expectedRoot,source,parent].every(v => typeof v === 'string')) throw new Error('잘못된 태그 이동 요청입니다.')
++    const getRoot = () => vaultRootForDoc(savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id))
++    const root = getRoot()
++    if (root !== expectedRoot || planningTagMove) throw new Error('태그 목록을 다시 확인해 주세요.')
++    planningTagMove = true
++    try {
++      const {edits,dest,merge} = await planTagMove(root,source,parent)
++      if (!edits.length) throw new Error('변경할 태그가 없습니다. 태그 목록을 다시 확인해 주세요.')
++      if (/^\p{L}[\p{L}\p{N}_/-]*$/u.test(source) && !/^\p{L}[\p{L}\p{N}_/-]*$/u.test(dest))
++        throw new Error('본문 #태그에 사용할 수 있는 상위 태그를 선택해 주세요.')
++      const options = { type:'question' as const, title:'태그 이동', message:source + ' → ' + dest,
++        detail:edits.length + '개 문서에서 이 태그와 하위 태그 이름을 변경합니다.' + (merge ? '\n같은 경로에 있는 태그는 합쳐집니다.' : ''),
++        buttons:['이동','취소'],defaultId:0,cancelId:1 }
++      const win = BrowserWindow.fromWebContents(e.sender)
++      const answer = win ? await dialog.showMessageBox(win,options) : await dialog.showMessageBox(options)
++      if (answer.response !== 0) return null
++      if (getRoot() !== root || savesInProgress) throw new Error('문서가 전환되거나 저장 중입니다. 다시 이동해 주세요.')
++      changingTags = true
++      await applyTagMove(edits)
++      const sequence = ++tagSequence
++      for (const [id,wc] of tagClients) {
++        if (!wc || wc.isDestroyed()) continue
++        const path = savePathByWc.get(id) ?? openPathByWc.get(id)
++        const edit = path && edits.find(edit => edit.path.toLowerCase() === path.toLowerCase())
++        const move = { root,source,dest,sequence }
++        const list = unacknowledgedMoves.get(id) ?? []
++        list.push(move); unacknowledgedMoves.set(id,list)
++        wc.send('markdown:tag-moved',{ root,source,dest,active:edit ? {path:edit.path,text:edit.after.toString('utf8')} : undefined },sequence)
++        wc.send('markdown:tag-files-changed')
++        if (edit) await rememberDiskState(id,edit.path,edit.after).catch(() => {})
++      }
++      return {count:edits.length,dest}
++    } finally { changingTags = false; planningTagMove = false }
++  })
 +  const tagWatches = new Map<number, { root: string; close: () => void }>()
 +  function watchTagFiles(sender: WebContents, root: string) {
 +    if (tagWatches.get(sender.id)?.root === root) return
@@ -1214,7 +1264,29 @@ index 8b07137..40f1583 100644
    )
  
    ipcMain.handle(
-@@ -1378,7 +1717,10 @@ function registerMarkdownIpc(): void {
+@@ -1325,6 +1712,9 @@ function registerMarkdownIpc(): void {
+     async (e, request: SaveMarkdownRequest): Promise<SaveMarkdownResult> => {
+       const waiter = saveWaiters.get(e.sender.id)
+       saveWaiters.delete(e.sender.id)
++      if (changingTags) { waiter?.(false); return {ok:false,error:'태그 이동 중입니다. 잠시 후 다시 저장해 주세요.'} }
++      savesInProgress++
++      try {
+       const done = (result: SaveMarkdownResult): SaveMarkdownResult => {
+         waiter?.(result.ok && !('canceled' in result))
+         return result
+@@ -1339,6 +1729,11 @@ function registerMarkdownIpc(): void {
+       ) {
+         return done({ ok: false, error: 'markdown: bad image references' })
+       }
++      const current = savePathByWc.get(e.sender.id)
++      for (const move of unacknowledgedMoves.get(e.sender.id) ?? []) {
++        if (current && /\.(md|markdown|txt)$/i.test(current) && vaultRootForDoc(current) === move.root)
++          request = {...request,text:rewriteTags(request.text,move.source,move.dest)}
++      }
+       const mode: SaveMode = request.mode === 'saveAs' ? 'saveAs' : 'save'
+       // Request input is untrusted: only an explicit automatic-save flag counts
+       const auto = (request as { auto?: unknown } | null)?.auto === true
+@@ -1378,7 +1773,10 @@ function registerMarkdownIpc(): void {
            // the export menu writes). The document keeps its path, unsaved edits
            // and assets; nothing below is a save.
            try {
@@ -1226,7 +1298,7 @@ index 8b07137..40f1583 100644
              await writeFile(target, pdf)
              openExportedPdf(target)
              return done({ ok: true, path: target, exported: 'pdf' })
-@@ -1454,6 +1796,7 @@ function registerMarkdownIpc(): void {
+@@ -1454,6 +1852,7 @@ function registerMarkdownIpc(): void {
            }
          }
          if (isNewPath) fileSavedHook?.(e.sender, target)
@@ -1234,7 +1306,15 @@ index 8b07137..40f1583 100644
          return done({
            ok: true,
            path: target,
-@@ -1479,9 +1822,153 @@ function registerMarkdownIpc(): void {
+@@ -1464,6 +1863,7 @@ function registerMarkdownIpc(): void {
+       } catch (err) {
+         return done({ ok: false, error: err instanceof Error ? err.message : String(err) })
+       }
++      } finally { savesInProgress-- }
+     },
+   )
+ 
+@@ -1479,9 +1879,153 @@ function registerMarkdownIpc(): void {
      })
      const source = picked.filePaths[0]
      if (picked.canceled || !source) return null
@@ -1242,8 +1322,8 @@ index 8b07137..40f1583 100644
 +    const rel = await copyImageIntoOwnedAssets(docPath, source)
 +    if (rel) void recordAssetLocation(app.getPath('userData'), docPath, rel).catch(() => {})
 +    return rel
-   })
- 
++  })
++
 +  const copyAttachmentIntoAssets = async (
 +    docPath: string,
 +    sourcePath: string,
@@ -1319,8 +1399,8 @@ index 8b07137..40f1583 100644
 +    const source = picked.filePaths[0]
 +    if (picked.canceled || !source) return null
 +    return copyAttachmentIntoAssets(docPath, source)
-+  })
-+
+   })
+ 
 +  ipcMain.handle(
 +    MARKDOWN_CHANNELS.copyAttachment,
 +    async (e, sourcePath: unknown): Promise<string | null> => {
@@ -1389,7 +1469,7 @@ index 8b07137..40f1583 100644
    ipcMain.handle(
      MARKDOWN_CHANNELS.saveImage,
      async (e, data: { base64?: unknown; ext?: unknown }): Promise<string | null> => {
-@@ -1490,38 +1977,9 @@ function registerMarkdownIpc(): void {
+@@ -1490,38 +2034,9 @@ function registerMarkdownIpc(): void {
        if (!docPath || typeof data?.base64 !== 'string' || !data.base64) return null
        if (!EXPORT_IMAGE_EXTS.includes(ext)) return null
        if (data.base64.length > Math.ceil(MAX_PASTED_IMAGE_BYTES / 3) * 4) return null
@@ -1431,7 +1511,7 @@ index 8b07137..40f1583 100644
      },
    )
  
-@@ -1819,8 +2277,9 @@ function registerMarkdownIpc(): void {
+@@ -1819,8 +2334,9 @@ function registerMarkdownIpc(): void {
        const win =
          BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow() ?? undefined
        // Headless export has no dialog to authorize a path; the CLI already chose one.
@@ -1442,7 +1522,7 @@ index 8b07137..40f1583 100644
            ? { canceled: false, filePath: request.outPath }
            : await showSaveDialogWithMemory(
                dialog,
-@@ -1833,9 +2292,12 @@ function registerMarkdownIpc(): void {
+@@ -1833,9 +2349,12 @@ function registerMarkdownIpc(): void {
              )
        if (picked.canceled || !picked.filePath) return { ok: true, canceled: true }
        try {
@@ -1457,7 +1537,7 @@ index 8b07137..40f1583 100644
          return { ok: true, path: picked.filePath }
        } catch (err) {
          return { ok: false, error: err instanceof Error ? err.message : String(err) }
-@@ -1983,7 +2445,10 @@ function registerMarkdownIpc(): void {
+@@ -1983,7 +2502,10 @@ function registerMarkdownIpc(): void {
              String(request.suggestedName || tm('untitledFile')),
            )
          }
@@ -1469,15 +1549,106 @@ index 8b07137..40f1583 100644
          if (e.sender.isDestroyed()) throw new Error('Document closed during export')
          return { ok: true, id, pdfBase64: pdf.toString('base64') }
        } catch (err) {
-@@ -2052,7 +2517,7 @@ function registerMarkdownIpc(): void {
+@@ -2052,8 +2574,10 @@ function registerMarkdownIpc(): void {
    ipcMain.handle(MARKDOWN_CHANNELS.getLanguage, () => getUiLang())
  }
  
 -function grantAndTrack(wc: WebContents, openPath?: string | null): void {
 +export function grantAndTrack(wc: WebContents, openPath?: string | null): void {
    const wcId = wc.id
++  tagClients.set(wcId,wc)
++  wc.on('did-navigate', () => unacknowledgedMoves.delete(wcId))
    if (openPath && existsSync(openPath)) {
      openPathByWc.set(wcId, openPath)
+     savePathByWc.set(wcId, openPath)
+@@ -2071,6 +2595,8 @@ function grantAndTrack(wc: WebContents, openPath?: string | null): void {
+       .catch((err) => console.warn('[markdown] image export cleanup:', err))
+     // before the dirty flag goes: a clean close drops the copy, an unsaved or crashed one keeps it
+     recovery.forget(wcId)
++    tagClients.delete(wcId)
++    unacknowledgedMoves.delete(wcId)
+     openPathByWc.delete(wcId)
+     allowedByWc.delete(wcId)
+     savePathByWc.delete(wcId)
+diff --git a/apps/markdown/src/main/move-vault-tag.ts b/apps/markdown/src/main/move-vault-tag.ts
+new file mode 100644
+index 0000000..b4ebae8
+--- /dev/null
++++ b/apps/markdown/src/main/move-vault-tag.ts
+@@ -0,0 +1,73 @@
++import { readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
++import { randomUUID } from 'node:crypto'
++import { dirname, isAbsolute, join, relative } from 'node:path'
++import { inTagBranch, rewriteTags } from '../shared/tag-source'
++import { nodeVaultFs, wikiTags } from './wiki-index'
++
++type Edit = { path: string; before: Buffer; after: Buffer }
++export async function planTagMove(root: string, source: string, parent: string) {
++  if (!source || !parent || inTagBranch(parent, source))
++    throw new Error('자기 자신이나 하위 태그로 이동할 수 없습니다.')
++  const dest = parent + '/' + source.split('/').at(-1)
++  if (dest === source) throw new Error('이미 같은 상위 태그에 있습니다.')
++  const entries = await wikiTags(root, nodeVaultFs())
++  if (!entries.some((e) => inTagBranch(e.tag, parent)))
++    throw new Error('대상 태그가 바뀌었습니다. 다시 선택해 주세요.')
++  const paths = new Set(entries.filter((e) => inTagBranch(e.tag, source)).flatMap((e) => e.files))
++  const edits: Edit[] = []
++  const realRoot = await realpath(root)
++  for (const path of paths) {
++    const rel = relative(realRoot, await realpath(path))
++    if (
++      rel === '..' ||
++      rel.startsWith('..' + (process.platform === 'win32' ? '\\' : '/')) ||
++      isAbsolute(rel)
++    )
++      throw new Error('보관함 밖의 문서는 변경할 수 없습니다.')
++    const before = await readFile(path)
++    const text = before.toString('utf8')
++    if (!Buffer.from(text).equals(before) || text.includes('\0'))
++      throw new Error('UTF-8 문서로 읽을 수 없습니다: ' + path)
++    const next = rewriteTags(text, source, dest)
++    if (next !== text) edits.push({ path, before, after: Buffer.from(next) })
++  }
++  return { edits, dest, merge: entries.some((e) => inTagBranch(e.tag, dest)) }
++}
++
++async function replaceIfCurrent(path: string, expected: Buffer, replacement: Buffer) {
++  const temp = join(dirname(path), '.mangomd-tag-' + randomUUID() + '.tmp')
++  const mode = (await stat(path)).mode
++  await writeFile(temp, replacement, { flag: 'wx', mode }).catch(async (e) => {
++    if (e.code !== 'EEXIST') await unlink(temp).catch(() => {})
++    throw e
++  })
++  try {
++    if (!(await readFile(path)).equals(expected))
++      throw new Error('작업 중 문서가 바뀌었습니다: ' + path)
++    await rename(temp, path)
++  } finally {
++    await unlink(temp).catch(() => {})
++  }
++}
++
++export async function applyTagMove(edits: Edit[]) {
++  const written: Edit[] = []
++  try {
++    for (const edit of edits) {
++      await replaceIfCurrent(edit.path, edit.before, edit.after)
++      written.push(edit)
++    }
++  } catch (error) {
++    const conflicts: string[] = []
++    for (const edit of written.reverse()) {
++      try {
++        await replaceIfCurrent(edit.path, edit.after, edit.before)
++      } catch {
++        conflicts.push(edit.path)
++      }
++    }
++    if (conflicts.length)
++      throw new Error('동시 변경으로 복원을 완료하지 못한 문서: ' + conflicts.join(', '))
++    throw error
++  }
++}
 diff --git a/apps/markdown/src/main/print-document.ts b/apps/markdown/src/main/print-document.ts
 index bc39b32..518aef1 100644
 --- a/apps/markdown/src/main/print-document.ts
@@ -1546,14 +1717,15 @@ index ff7e567..544915b 100644
      })
    } finally {
 diff --git a/apps/markdown/src/main/wiki-index.ts b/apps/markdown/src/main/wiki-index.ts
-index 93b86ad..60774d4 100644
+index 93b86ad..3f72c38 100644
 --- a/apps/markdown/src/main/wiki-index.ts
 +++ b/apps/markdown/src/main/wiki-index.ts
-@@ -9,10 +9,12 @@
+@@ -9,10 +9,13 @@
   * tree once, re-reads only what changed, and the expensive half (resolving
   * every target to a file) runs just for those.
   */
-+import { isMap, isScalar, isSeq, parseDocument } from 'yaml'
++import { extractTags } from '../shared/tag-source'
++export { extractTags } from '../shared/tag-source'
  import { readFile, stat } from 'node:fs/promises'
 -import { basename, extname, join, relative } from 'node:path'
 +import { basename, dirname, extname, join, relative } from 'node:path'
@@ -1563,49 +1735,58 @@ index 93b86ad..60774d4 100644
  import type { WikiFs } from './wiki-resolve'
  
  /** note files the index walks; media joins the graph only as a link target */
-@@ -96,8 +98,23 @@ const WIKI_TARGET_RE = /!?\[\[([^[|\n]+?)(?:\|[^[|\n]*)?\]\]/g
- const TAG_RE = /(^|[^\w#/])#(\p{L}[\p{L}\p{N}/_-]*)/gu
+@@ -86,50 +89,6 @@ export function extractWikiTargets(text: string): string[] {
  
- export function extractTags(text: string): string[] {
+ const WIKI_TARGET_RE = /!?\[\[([^[|\n]+?)(?:\|[^[|\n]*)?\]\]/g
+ 
+-/**
+- * `#tag` as Obsidian reads it: `#` followed by a letter (any script), then
+- * letters/digits/`-`/`_`/`/`. Not a heading (`#` needs a space after to be
+- * one), not inside a fence or inline code — the same stripping walk
+- * extractWikiTargets uses — and not the fragment of a link destination or a
+- * URL (`[x](#heading)`, `https://a.b/#top`), which are anchors, not tags.
+- */
+-const TAG_RE = /(^|[^\w#/])#(\p{L}[\p{L}\p{N}/_-]*)/gu
+-
+-export function extractTags(text: string): string[] {
 -  const out: string[] = []
-   const seen = new Set<string>()
-+  const frontmatter = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)^(?:---|\.\.\.)[ \t]*\r?$(?:\n|$)/m
-+  if (/^\uFEFF?---[ \t]*\r?\n/.test(text)) {
-+    const block = frontmatter.exec(text)
-+    if (block) {
-+      const doc = parseDocument(block[1]!)
-+      if (!doc.errors.length && isMap(doc.contents)) {
-+        const value = doc.contents.get('tags', true)
-+        for (const item of isSeq(value) ? value.items : [value]) {
-+          if (!isScalar(item) || typeof item.value !== 'string') continue
-+          const tag = item.value.trim().replace(/^#+/, '').trim()
-+          if (tag) seen.add(tag)
-+        }
-+      }
-+      text = text.slice(block[0].length)
-+    }
-+  }
-   let inFence = false
-   let fence = ''
-   for (const line of text.split('\n')) {
-@@ -120,14 +137,10 @@ export function extractTags(text: string): string[] {
-       .replace(/<[a-z][a-z0-9+.-]*:[^>\s]*>/gi, ' ')
-       .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, ' ')
-     for (const match of clean.matchAll(TAG_RE)) {
+-  const seen = new Set<string>()
+-  let inFence = false
+-  let fence = ''
+-  for (const line of text.split('\n')) {
+-    const opens = /^\s{0,3}(```|~~~)/.exec(line)
+-    if (opens) {
+-      const marker = opens[1]!
+-      if (!inFence) {
+-        inFence = true
+-        fence = marker
+-      } else if (marker === fence) {
+-        inFence = false
+-        fence = ''
+-      }
+-      continue
+-    }
+-    if (inFence) continue
+-    const clean = line
+-      .replace(/`[^`\n]*`/g, ' ')
+-      .replace(/\]\([^)\n]*\)/g, ']')
+-      .replace(/<[a-z][a-z0-9+.-]*:[^>\s]*>/gi, ' ')
+-      .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, ' ')
+-    for (const match of clean.matchAll(TAG_RE)) {
 -      const tag = match[2]!
 -      if (!seen.has(tag)) {
 -        seen.add(tag)
 -        out.push(tag)
 -      }
-+      seen.add(match[2]!)
-     }
-   }
+-    }
+-  }
 -  return out
-+  return [...seen]
- }
- 
+-}
+-
  export interface VaultFileEntry {
-@@ -253,34 +266,43 @@ function chained<T>(root: string, work: () => Promise<T>): Promise<T> {
+   path: string
+   mtimeMs: number
+@@ -253,34 +212,43 @@ function chained<T>(root: string, work: () => Promise<T>): Promise<T> {
  }
  
  /** Resolve every link in the vault to the note it lands on, memoised per file mtime. */
@@ -1668,7 +1849,7 @@ index 93b86ad..60774d4 100644
  }
  
  export interface WikiBacklink {
-@@ -304,9 +326,10 @@ export async function wikiBacklinks(
+@@ -304,9 +272,10 @@ export async function wikiBacklinks(
    const edges = await refreshEdges(root, fs)
    const out: WikiBacklink[] = []
    const seen = new Set<string>()
@@ -1680,7 +1861,7 @@ index 93b86ad..60774d4 100644
        const key = `${source}\u0000${edge.target}`
        if (seen.has(key)) continue
        seen.add(key)
-@@ -322,14 +345,45 @@ export interface WikiTagEntry {
+@@ -322,14 +291,45 @@ export interface WikiTagEntry {
    files: string[]
  }
  
@@ -1732,7 +1913,7 @@ index 93b86ad..60774d4 100644
      for (const tag of entry.tags) {
        const list = byTag.get(tag)
        if (list) list.push(path)
-@@ -402,6 +456,101 @@ export async function wikiGraph(root: string, fs: VaultFs): Promise<WikiGraph> {
+@@ -402,6 +402,101 @@ export async function wikiGraph(root: string, fs: VaultFs): Promise<WikiGraph> {
    return { nodes, edges: out, truncated: totalNotes > nodes.length, totalNotes }
  }
  
@@ -1883,10 +2064,10 @@ index 20ae7ca..2b1f54c 100644
      if (hit) out.set(item.raw, { path: hit, fragment: item.fragment, found: true })
      else remaining.push(item)
 diff --git a/apps/markdown/src/preload/index.ts b/apps/markdown/src/preload/index.ts
-index 9e79b3e..3259b5b 100644
+index 9e79b3e..74f2ab5 100644
 --- a/apps/markdown/src/preload/index.ts
 +++ b/apps/markdown/src/preload/index.ts
-@@ -1,28 +1,13 @@
+@@ -1,28 +1,14 @@
 -import type { AiPanelPrefs } from '@genoffice/ui'
 -import { contextBridge, ipcRenderer } from 'electron'
 -import { driveAiBridge } from '@genoffice/electron-utils/drive-ai-bridge'
@@ -1916,10 +2097,11 @@ index 9e79b3e..3259b5b 100644
  import { normalizeMarkdownTheme, type MarkdownTheme } from '../shared/markdown-theme'
  import type {
 +  DocumentTab,
++  TagMoveNotice,
    AutoSaveDefault,
    DocTheme,
    ExportFormat,
-@@ -31,80 +16,8 @@ import type {
+@@ -31,80 +17,8 @@ import type {
    SaveMode,
    UiTheme,
  } from '../shared/ipc'
@@ -2001,7 +2183,7 @@ index 9e79b3e..3259b5b 100644
    consumePending: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.consumePending),
    takeSeed: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.seedTake),
    takeNoteAppend: () =>
-@@ -115,6 +28,26 @@ const api: MarkdownApi = {
+@@ -115,6 +29,26 @@ const api: MarkdownApi = {
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.noteAppendReady, listener)
    },
    openSourcePath: (path: string) => ipcRenderer.invoke('home:open-path', path),
@@ -2028,10 +2210,19 @@ index 9e79b3e..3259b5b 100644
    resolveWikiLinks: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.resolveWikiLinks, request),
    rememberWikiFragment: (path, fragment) =>
      ipcRenderer.invoke(MARKDOWN_CHANNELS.rememberWikiFragment, path, fragment),
-@@ -123,8 +56,19 @@ const api: MarkdownApi = {
+@@ -123,8 +57,28 @@ const api: MarkdownApi = {
    createWikiNote: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.createWikiNote, request),
    wikiHeads: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.wikiHeads, request),
    wikiBacklinks: (path: string) => ipcRenderer.invoke(MARKDOWN_CHANNELS.wikiBacklinks, path),
++  moveVaultTag: (root, source, parent) => ipcRenderer.invoke('markdown:move-tag',root,source,parent),
++  onVaultTagMoved: handler => {
++    const listener = (_event: Electron.IpcRendererEvent, notice: TagMoveNotice, sequence: number) => {
++      handler(notice)
++      ipcRenderer.send('markdown:tag-move-applied',sequence)
++    }
++    ipcRenderer.on('markdown:tag-moved',listener)
++    return () => { ipcRenderer.removeListener('markdown:tag-moved',listener) }
++  },
 +  tagSnapshot: (watch = false) => ipcRenderer.invoke('markdown:tag-snapshot', watch),
 +  onTagFilesChanged: (handler) => {
 +    const listener = () => handler()
@@ -2049,7 +2240,7 @@ index 9e79b3e..3259b5b 100644
    consumeHeadlessExport: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.consumeHeadlessExport),
    headlessExportDone: (result: { ok: boolean; error?: string }) =>
      ipcRenderer.send(MARKDOWN_CHANNELS.headlessExportDone, result),
-@@ -165,6 +109,11 @@ const api: MarkdownApi = {
+@@ -165,6 +119,11 @@ const api: MarkdownApi = {
    saveImage: (data) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImage, data),
    readImage: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.readImage, src),
    saveImageAs: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImageAs, src),
@@ -2061,7 +2252,7 @@ index 9e79b3e..3259b5b 100644
    getMarkdownTheme: async () => {
      const result: unknown = await ipcRenderer.invoke(MARKDOWN_CHANNELS.getMarkdownTheme)
      return normalizeMarkdownTheme(result)
-@@ -211,6 +160,7 @@ const api: MarkdownApi = {
+@@ -211,6 +170,7 @@ const api: MarkdownApi = {
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.languageChanged, listener)
    },
    getTheme: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.getTheme),
@@ -2069,7 +2260,7 @@ index 9e79b3e..3259b5b 100644
    onThemeChanged: (handler) => {
      const listener = (_e: Electron.IpcRendererEvent, theme: UiTheme) => handler(theme)
      ipcRenderer.on(MARKDOWN_CHANNELS.themeChanged, listener)
-@@ -231,73 +181,25 @@ const api: MarkdownApi = {
+@@ -231,73 +191,25 @@ const api: MarkdownApi = {
      ipcRenderer.on(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
    },
@@ -2155,10 +2346,15 @@ index 9e79b3e..3259b5b 100644
 +    .catch(() => window.alert('연결 프로그램에서 파일을 열 수 없습니다.'))
 +})
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..940b045 100644
+index a202798..f341117 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
-@@ -55,7 +55,7 @@ import { readSourceText, writeSourceText, type SourceTextFormat } from '../share
+@@ -51,11 +51,12 @@ import { applySourceText } from './markdown/sourceView'
+ import { isSourceViewKey } from './source-view-key'
+ import { isSourceMode, textModeForPath, type TextMode } from '../shared/text-mode'
+ import { renameAction } from '../shared/rename-mode'
++import { rewriteTags } from '../shared/tag-source'
+ import { readSourceText, writeSourceText, type SourceTextFormat } from '../shared/source-text'
  import { startRecoveryCopies } from './recovery-copy'
  import { PlainTextEditor, type PlainTextEditorHandle } from './source/PlainTextEditor'
  import { buildExtensions } from './editor/extensions'
@@ -2167,7 +2363,7 @@ index a202798..940b045 100644
  import { collectOutline, type OutlineItem } from './editor/outline'
  import { buildSlashItems } from './editor/slashCommand'
  import type { SlashController, SlashMenuState } from './editor/slashCommand'
-@@ -68,18 +68,24 @@ import type { MarkdownTheme } from '../shared/markdown-theme'
+@@ -68,18 +69,24 @@ import type { MarkdownTheme } from '../shared/markdown-theme'
  import { applyEditorFont, rememberEditorFont, storedEditorFont } from './editor-font'
  import { ImageHostDialog } from './components/ImageHostDialog'
  import { RedactMenu } from './components/RedactMenu'
@@ -2197,7 +2393,7 @@ index a202798..940b045 100644
  import { AiAskPopover } from './components/AiAskPopover'
  import { useAiVisible } from './ai-visibility'
  import { AiPanel, type AiPreset, type MarkdownAiDeps } from './ai/AiPanel'
-@@ -95,7 +101,29 @@ import type { DiagramLanguage } from './editor/diagrams'
+@@ -95,7 +102,29 @@ import type { DiagramLanguage } from './editor/diagrams'
  import type { ExportFormat, SaveMode } from '../shared/ipc'
  import { uiOp } from './editor/ops'
  import { hasRedactionIn } from './editor/Redaction'
@@ -2227,7 +2423,7 @@ index a202798..940b045 100644
  
  type LoadStatus = 'loading' | 'ready' | 'error'
  type SaveState = 'idle' | 'saving' | 'saved' | 'failed'
-@@ -175,6 +203,21 @@ export function exportBaseName(path: string | null, editor: Editor): string {
+@@ -175,6 +204,21 @@ export function exportBaseName(path: string | null, editor: Editor): string {
    )
  }
  
@@ -2249,7 +2445,7 @@ index a202798..940b045 100644
  export default function App() {
    const { lang, t } = useI18n()
    // Fallback focus ping: the shell is told whenever this window gains focus
-@@ -195,6 +238,11 @@ export default function App() {
+@@ -195,6 +239,11 @@ export default function App() {
    const [sourceRev, setSourceRev] = useState(0)
  
    const [dirty, setDirty] = useState(false)
@@ -2261,7 +2457,7 @@ index a202798..940b045 100644
    const [saveState, setSaveState] = useState<SaveState>('idle')
    const exportingImagesRef = useRef(false)
    /** Save As hands Word/ODT/page-image targets to the export code defined below it */
-@@ -207,8 +255,43 @@ export default function App() {
+@@ -207,8 +256,43 @@ export default function App() {
    } | null>(null)
    const [slashState, setSlashState] = useState<SlashMenuState | null>(null)
    const [wikiSuggestState, setWikiSuggestState] = useState<WikiSuggestState | null>(null)
@@ -2306,7 +2502,7 @@ index a202798..940b045 100644
    // Persisted so a closed AI panel stays closed on next launch (docs/slides parity)
    const [aiOpen, setAiOpen] = useState(() => aiPanelInitiallyOpen('mdapp.showAi'))
    // In a split, a secondary pane's panel is forced to the rail; the focus pane keeps its own state
-@@ -227,17 +310,115 @@ export default function App() {
+@@ -227,17 +311,115 @@ export default function App() {
    const [autoSave, setAutoSave] = useAutoSavePref('mdapp.autoSave', window.markdownApi)
    const [showFind, setShowFind] = useState(false)
    const [findFocus, setFindFocus] = useState<FindFocusRequest>({ field: 'find', nonce: 0 })
@@ -2429,7 +2625,7 @@ index a202798..940b045 100644
    const sourceViewOpenRef = useRef(false)
    const pendingSourceRef = useRef<string | null>(null)
    const sourceApplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-@@ -332,6 +513,20 @@ export default function App() {
+@@ -332,6 +514,20 @@ export default function App() {
      })()
    }, [])
  
@@ -2450,7 +2646,7 @@ index a202798..940b045 100644
    /**
     * Land on the heading a wiki link pointed at. The fragment waited in main
     * for this path — the shell activates an open tab without waking anything —
-@@ -372,7 +567,7 @@ export default function App() {
+@@ -372,7 +568,7 @@ export default function App() {
            return
          }
          void window.markdownApi.rememberWikiFragment(result.path, result.fragment)
@@ -2459,7 +2655,7 @@ index a202798..940b045 100644
          // a link into the note already on screen opens no tab; jump here
          if (filePathRef.current === result.path) jumpToWikiFragment(result.path)
        })
-@@ -396,13 +591,35 @@ export default function App() {
+@@ -396,13 +592,35 @@ export default function App() {
      return buildExtensions({
        slashController: controller,
        slashItems: () =>
@@ -2497,7 +2693,7 @@ index a202798..940b045 100644
            // a link into the note already on screen opens no tab; jump here
            if (filePathRef.current === path) jumpToWikiFragment(path)
          },
-@@ -423,8 +640,28 @@ export default function App() {
+@@ -423,8 +641,28 @@ export default function App() {
          onCopied: (link) => showToast(translate('blockLinkCopied', { link })),
          onNothing: () => showToast(translate('blockLinkNone'), 'error'),
        },
@@ -2527,7 +2723,7 @@ index a202798..940b045 100644
  
    // status-bar text statistics: Word's CJK counting rule (asian chars count
    // one by one, non-asian words by whitespace) shared with the docs status bar
-@@ -457,20 +694,55 @@ export default function App() {
+@@ -457,20 +695,55 @@ export default function App() {
      })
    }, [editor, spellcheck])
  
@@ -2591,7 +2787,7 @@ index a202798..940b045 100644
    /**
     * Read `path` and put it on the surface its extension calls for. Shared by
     * the initial load and by a rename that crossed surfaces, so a file cannot
-@@ -495,7 +767,6 @@ export default function App() {
+@@ -495,7 +768,6 @@ export default function App() {
          setDocStats(statsOf(text))
          setFilePath(path)
          setFmText('')
@@ -2599,7 +2795,7 @@ index a202798..940b045 100644
          setOutlineItems([])
          return
        }
-@@ -523,7 +794,6 @@ export default function App() {
+@@ -523,7 +795,6 @@ export default function App() {
        setFilePath(path)
        const inner = frontmatterInner(envelope.frontmatter)
        setFmText(inner)
@@ -2607,7 +2803,7 @@ index a202798..940b045 100644
      },
      [editor, roundTripEnabled],
    )
-@@ -539,8 +809,12 @@ export default function App() {
+@@ -539,8 +810,12 @@ export default function App() {
          // any content loads; the original path stays the save target
          const recovered = (await window.markdownApi.recoveryOpen?.()) ?? null
          if (cancelled) return
@@ -2621,7 +2817,7 @@ index a202798..940b045 100644
            if (cancelled) return
            loadFromPath(path, raw)
            jumpToWikiFragment(path)
-@@ -564,7 +838,11 @@ export default function App() {
+@@ -564,7 +839,11 @@ export default function App() {
          statusRef.current = 'ready'
          setStatus('ready')
          // a restored copy is unsaved work: the file on disk is untouched
@@ -2634,7 +2830,7 @@ index a202798..940b045 100644
        } catch (err) {
          console.error('[markdown] load failed:', err)
          if (!cancelled) {
-@@ -664,15 +942,11 @@ export default function App() {
+@@ -664,15 +943,11 @@ export default function App() {
      pendingSourceRef.current = null
      const current = editorRef.current
      if (!current || statusRef.current !== 'ready') return
@@ -2650,7 +2846,7 @@ index a202798..940b045 100644
    }, [])
  
    const closeSource = useCallback(() => {
-@@ -745,15 +1019,18 @@ export default function App() {
+@@ -745,15 +1020,18 @@ export default function App() {
    // re-parse is debounced; the pane itself updates immediately.
    const onSourceChange = useCallback(
      (text: string) => {
@@ -2669,7 +2865,7 @@ index a202798..940b045 100644
  
    const onSourceFocusChange = useCallback(() => {
      flushSource()
-@@ -827,9 +1104,14 @@ export default function App() {
+@@ -827,9 +1105,14 @@ export default function App() {
          const imageSources = imageSourcesFromEditor(current)
          // Save As can write the rendered document as a PDF instead; the HTML
          // comes from what is on screen (pending edits included)
@@ -2685,7 +2881,7 @@ index a202798..940b045 100644
              : undefined
          const result = await window.markdownApi.save({
            text,
-@@ -837,7 +1119,7 @@ export default function App() {
+@@ -837,7 +1120,7 @@ export default function App() {
            mode,
            suggestedName,
            auto,
@@ -2694,7 +2890,7 @@ index a202798..940b045 100644
          })
          if (result.ok && 'path' in result) {
            // A PDF target is an export of this document: its path, unsaved edits
-@@ -851,6 +1133,10 @@ export default function App() {
+@@ -851,6 +1134,10 @@ export default function App() {
            // keeps its path and unsaved edits like the PDF answer above
            if (result.exportAs) {
              setSaveState('idle')
@@ -2705,7 +2901,7 @@ index a202798..940b045 100644
              void runExportRef.current(result.exportAs, undefined, result.path)
              return true
            }
-@@ -950,11 +1236,13 @@ export default function App() {
+@@ -950,11 +1237,13 @@ export default function App() {
                ),
              ].map((image) => image.decode().catch(() => {})),
            )
@@ -2720,7 +2916,7 @@ index a202798..940b045 100644
            )
            if (!result.ok) throw new Error(result.error)
            if ('canceled' in result) {
-@@ -978,10 +1266,12 @@ export default function App() {
+@@ -978,10 +1267,12 @@ export default function App() {
        }
        try {
          if (format === 'pdf') {
@@ -2734,7 +2930,7 @@ index a202798..940b045 100644
              ...(outPath ? { outPath } : {}),
            })
            if (!result.ok) console.error('[markdown] pdf export failed:', result.error)
-@@ -1099,9 +1389,10 @@ export default function App() {
+@@ -1099,9 +1390,10 @@ export default function App() {
      } else {
        selectionRoot = selectionPrintRoot(current.view)
      }
@@ -2747,7 +2943,7 @@ index a202798..940b045 100644
        title,
      }
    }, [sourceMode])
-@@ -1126,7 +1417,7 @@ export default function App() {
+@@ -1126,7 +1418,7 @@ export default function App() {
          editor: {
            html: snap.html,
            pages: null,
@@ -2756,7 +2952,7 @@ index a202798..940b045 100644
            name: snap.title,
          },
          job: { deviceName: '', copies: 1, collate: true, duplex: 'simplex' },
-@@ -1148,7 +1439,7 @@ export default function App() {
+@@ -1148,7 +1440,7 @@ export default function App() {
      try {
        const res = await window.markdownApi.renderPrintPreview({
          html: snap.html,
@@ -2765,7 +2961,7 @@ index a202798..940b045 100644
        })
        if (!res.ok) return null
        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-@@ -1170,11 +1461,120 @@ export default function App() {
+@@ -1170,11 +1462,120 @@ export default function App() {
      }
    }, [runExport, printDoc])
  
@@ -2891,7 +3087,7 @@ index a202798..940b045 100644
  
    useEffect(() => {
      const offSave = window.markdownApi.onSaveRequest((mode) => {
-@@ -1276,7 +1676,7 @@ export default function App() {
+@@ -1276,7 +1677,7 @@ export default function App() {
        } else if (key === 'o' && event.shiftKey) {
          // VS Code's document-symbol shortcut: the heading outline
          event.preventDefault()
@@ -2900,7 +3096,7 @@ index a202798..940b045 100644
        } else if (key === '=' || key === '+') {
          event.preventDefault()
          zoomIn()
-@@ -1428,7 +1828,6 @@ export default function App() {
+@@ -1428,7 +1829,6 @@ export default function App() {
      getFrontmatter: () => frontmatterInner(envelopeRef.current.frontmatter),
      setFrontmatter: (inner) => {
        onFrontmatterChange(inner)
@@ -2908,7 +3104,7 @@ index a202798..940b045 100644
      },
      // snapshots carry body + the raw frontmatter block (structured, no
      // file-text round-trip) so a rollback also reverts set_frontmatter and
-@@ -1443,7 +1842,6 @@ export default function App() {
+@@ -1443,7 +1843,6 @@ export default function App() {
        envelopeRef.current.frontmatter = snapshot.frontmatter
        const inner = frontmatterInner(snapshot.frontmatter)
        setFmText(inner)
@@ -2916,7 +3112,7 @@ index a202798..940b045 100644
        current.commands.setContent(snapshot.body, { contentType: 'markdown' })
        sourceMapRef.current = buildSourceMap(current, current.state.doc, snapshot.body)
        markDirty()
-@@ -1456,7 +1854,235 @@ export default function App() {
+@@ -1456,7 +1855,255 @@ export default function App() {
      },
    }
  
@@ -2951,6 +3147,26 @@ index a202798..940b045 100644
 +    return { ...tab, dirty, draftText }
 +  }, [currentFileText])
 +
++  useEffect(() => window.markdownApi.onVaultTagMoved?.(({ root,source,dest,active }) => {
++    const norm = (s: string) => s.replaceAll('\\', '/').toLowerCase()
++    const within = (path: string) => norm(path).startsWith(norm(root).replace(/\/$/,'') + '/')
++    setOpenTabs(tabs => tabs.map(tab => tab.draftText && /\.(md|markdown|txt)$/i.test(tab.path) && within(tab.path)
++      ? {...tab, draftText: rewriteTags(tab.draftText,source,dest)} : tab))
++    const path = filePathRef.current
++    if (!path || !within(path) || !/\.(md|markdown|txt)$/i.test(path)) return
++    const draft = captureTab({path,title:'',dirty:false})
++    const raw = draft.dirty && draft.draftText !== undefined
++      ? rewriteTags(draft.draftText,source,dest)
++      : active && norm(active.path) === norm(path) ? active.text : undefined
++    if (raw === undefined || (draft.dirty && raw === draft.draftText)) return
++    const wasSource = sourceViewOpenRef.current
++    loadFromPath(path,raw)
++    if (wasSource) { setSourceText(raw); setSourceViewOpen(true) }
++    if (sourceModeRef.current) sourceRef.current?.setDoc(sourceTextRef.current)
++    dirtyRef.current = draft.dirty
++    setDirty(draft.dirty)
++    window.markdownApi.setDirty(draft.dirty)
++  }), [captureTab,loadFromPath])
 +  const openNoteInTab = useCallback(
 +    async (
 +      targetPath: string,
@@ -3152,7 +3368,7 @@ index a202798..940b045 100644
    /**
     * The document as a skill's template (spec 5.7): a .md, .markdown or .txt
     * file, or a new one, as a save would write it now. A redaction mark the
-@@ -1514,9 +2140,14 @@ export default function App() {
+@@ -1514,9 +2161,14 @@ export default function App() {
      replaceAll: t('replaceAll'),
    }
  
@@ -3167,7 +3383,7 @@ index a202798..940b045 100644
          <div className="center-note">{t('loadError')}</div>
        </div>
      )
-@@ -1525,12 +2156,14 @@ export default function App() {
+@@ -1525,12 +2177,14 @@ export default function App() {
    return (
      <div className={`app${presenting ? ' md-presenting' : ''}`}>
        <Ribbon
@@ -3182,7 +3398,7 @@ index a202798..940b045 100644
          autoSave={autoSave}
          onToggleAutoSave={setAutoSave}
          imageEnabled={Boolean(filePath)}
-@@ -1539,18 +2172,39 @@ export default function App() {
+@@ -1539,18 +2193,39 @@ export default function App() {
          editorFont={editorFont}
          onEditorFont={pickEditorFont}
          onInsertImage={insertImage}
@@ -3232,7 +3448,7 @@ index a202798..940b045 100644
          onCopyBlockLink={() => editor?.commands.copyBlockLink()}
          spellcheck={spellcheck}
          onToggleSpellcheck={() => setSpellcheck((v) => !v)}
-@@ -1573,9 +2227,14 @@ export default function App() {
+@@ -1573,9 +2248,14 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -3248,7 +3464,7 @@ index a202798..940b045 100644
          {aiOn && (
            <div
              className={`ai-dock${aiPanelOpen ? '' : ' collapsed'}${
-@@ -1611,24 +2270,45 @@ export default function App() {
+@@ -1611,24 +2291,45 @@ export default function App() {
              )}
            </div>
          )}
@@ -3309,7 +3525,7 @@ index a202798..940b045 100644
            {showFind && findTarget && (
              <FindPanel
                target={findTarget}
-@@ -1643,6 +2323,17 @@ export default function App() {
+@@ -1643,6 +2344,17 @@ export default function App() {
                editor still owns a live ProseMirror view, and unmounting
                EditorContent tears it down, so the canvas stays mounted and only
                hidden while SourcePane sits beside it. */}
@@ -3327,7 +3543,7 @@ index a202798..940b045 100644
            {sourceMode ? (
              <div className="source-editor">
                <PlainTextEditor
-@@ -1658,25 +2349,121 @@ export default function App() {
+@@ -1658,25 +2370,121 @@ export default function App() {
                />
              </div>
            ) : (
@@ -3455,7 +3671,7 @@ index a202798..940b045 100644
            <footer className="status-bar">
              <div className="status-left">
                {quickPrintNotice && (
-@@ -1696,6 +2483,16 @@ export default function App() {
+@@ -1696,6 +2504,16 @@ export default function App() {
                    {t('statusChars', {
                      n: docStats.chars,
                    })}
@@ -3472,7 +3688,7 @@ index a202798..940b045 100644
                  </span>
                )}
              </div>
-@@ -1735,6 +2532,20 @@ export default function App() {
+@@ -1735,6 +2553,20 @@ export default function App() {
              </div>
            </footer>
          </div>
@@ -3493,7 +3709,7 @@ index a202798..940b045 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1748,16 +2559,6 @@ export default function App() {
+@@ -1748,16 +2580,6 @@ export default function App() {
        )}
        <RedactMenu editor={editor} enabled={redactEnabled && aiOn} />
        <ToastHost />
@@ -3510,7 +3726,7 @@ index a202798..940b045 100644
        {imageHostOpen && (
          <ImageHostDialog onClose={() => setImageHostOpen(false)} onSaved={() => {}} />
        )}
-@@ -1781,6 +2582,74 @@ export default function App() {
+@@ -1781,6 +2603,74 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -3585,7 +3801,7 @@ index a202798..940b045 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2667,7 @@ export default function App() {
+@@ -1798,6 +2688,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -12890,14 +13106,15 @@ index c72f053..b84fb30 100644
    )
  }
 diff --git a/apps/markdown/src/renderer/components/TagsPane.tsx b/apps/markdown/src/renderer/components/TagsPane.tsx
-index 269e4e4..37d0957 100644
+index 269e4e4..250b2f6 100644
 --- a/apps/markdown/src/renderer/components/TagsPane.tsx
 +++ b/apps/markdown/src/renderer/components/TagsPane.tsx
-@@ -1,97 +1,442 @@
+@@ -1,97 +1,516 @@
 -import { useEffect, useState } from 'react'
 -import type { ReactElement } from 'react'
 -import { useI18n } from '../i18n/locale'
 +import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
++import { inTagBranch, movedTag } from '../../shared/tag-source'
 +import { SystemFileIcon } from './SystemFileIcon'
 +import { nameOrder, naturalParent, tagTree, type TagEntry, type TagNode } from './tag-tree'
  
@@ -13075,6 +13292,10 @@ index 269e4e4..37d0957 100644
 +  const [tools, setTools] = useState<'' | 'sort' | 'setup'>('')
 +  const [target, setTarget] = useState('')
 +  const [parent, setParent] = useState('')
++  const [drag, setDrag] = useState('')
++  const [drop, setDrop] = useState('')
++  const [moving, setMoving] = useState(false)
++  const [message, setMessage] = useState('')
 +  const scroll = useRef<HTMLDivElement>(null)
 +  function change(delta: Partial<Browse>) {
 +    setState((prev) => {
@@ -13130,6 +13351,42 @@ index 269e4e4..37d0957 100644
 +  useLayoutEffect(() => {
 +    if (scroll.current) scroll.current.scrollTop = scrolls.get(scrollKey) || 0
 +  }, [scrollKey])
++  function canDrop(parent: string) {
++    return (
++      !!drag &&
++      !moving &&
++      drag !== parent &&
++      naturalParent(drag) !== parent &&
++      !inTagBranch(parent, drag) &&
++      model.allowed(drag, parent)
++    )
++  }
++  async function move(source: string, parent: string) {
++    setDrag('')
++    setDrop('')
++    setMoving(true)
++    setMessage('')
++    try {
++      const result = await window.markdownApi.moveVaultTag(data.root, source, parent)
++      if (!result) return
++      const next = readParents()
++      const remapped = new Map<string, string>()
++      for (const [tag, p] of next) {
++        if (tag === source || tag === result.dest) continue
++        remapped.set(movedTag(tag, source, result.dest), movedTag(p, source, result.dest))
++      }
++      localStorage.setItem(key, JSON.stringify([...remapped]))
++      setParents(remapped)
++      const expanded = new Set(state.expanded.map((t) => movedTag(t, source, result.dest)))
++      for (let p = parent; p; p = model.nodes.get(p)?.parent ?? '') expanded.add(p)
++      change({ expanded: [...expanded], folded: null, selected: '', query: '' })
++      setMessage(result.count + '개 문서에서 ' + result.dest + '(으)로 이동했습니다.')
++    } catch (error) {
++      setMessage(String(error instanceof Error ? error.message : error).replace(/^.*?Error: /, ''))
++    } finally {
++      setMoving(false)
++    }
++  }
 +  function choose(tag: string) {
 +    setTarget(tag)
 +    setParent(model.nodes.get(tag)?.parent || '')
@@ -13243,6 +13500,11 @@ index 269e4e4..37d0957 100644
 -                </ul>
 -              )}
 -            </li>
++      {(moving || message) && (
++        <div className="md-tag-move-notice" role="status">
++          {moving ? '태그 이동 중…' : message}
++        </div>
++      )}
 +      {tools === 'sort' && (
 +        <div className="md-tag-sort" aria-label="태그 정렬 기준">
 +          {(Object.keys(orders) as Sort[]).map((k) => (
@@ -13369,7 +13631,23 @@ index 269e4e4..37d0957 100644
 +          : list.map(({ node, depth, open }) => (
 +              <div
 +                key={node.tag}
-+                className="md-tag-row"
++                className={'md-tag-row' + (drop === node.tag ? ' md-tag-drop-target' : '')}
++                onDragOver={(e) => {
++                  if (!canDrop(node.tag)) return
++                  e.preventDefault()
++                  e.stopPropagation()
++                  e.dataTransfer.dropEffect = 'move'
++                  setDrop(node.tag)
++                }}
++                onDragLeave={(e) => {
++                  if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop('')
++                }}
++                onDrop={(e) => {
++                  if (!canDrop(node.tag)) return
++                  e.preventDefault()
++                  e.stopPropagation()
++                  void move(drag, node.tag)
++                }}
 +                style={{ paddingInlineStart: Math.min(depth, 8) * 12 }}
 +              >
 +                {tree &&
@@ -13395,6 +13673,18 @@ index 269e4e4..37d0957 100644
 +                  ))}
 +                <button
 +                  className="md-tag-label"
++                  draggable={!moving}
++                  onDragStart={(e) => {
++                    e.stopPropagation()
++                    e.dataTransfer.effectAllowed = 'move'
++                    e.dataTransfer.setData('application/x-mangomd-tag', node.tag)
++                    setDrag(node.tag)
++                    setMessage('')
++                  }}
++                  onDragEnd={() => {
++                    setDrag('')
++                    setDrop('')
++                  }}
 +                  title={node.tag}
 +                  onClick={() => {
 +                    change({ selected: node.tag })
@@ -22044,7 +22334,7 @@ index 7a44d4a..bfb205c 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..97143eb 100644
+index 3226442..294ea06 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -22464,7 +22754,7 @@ index 3226442..97143eb 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4523,3952 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4523,3956 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -26417,8 +26707,12 @@ index 3226442..97143eb 100644
 +.md-properties .md-child-tag { flex-basis:100%; align-items:end; }
 +.md-properties .md-child-tag label { flex:1 1 80px; }
 +.md-properties .md-child-tag small { flex-basis:100%; overflow-wrap:anywhere; }
++
++.md-tag-label[draggable=true] { cursor:grab; }
++.md-tag-row.md-tag-drop-target { outline:2px solid var(--accent); outline-offset:-2px; background:var(--surface-subtle); border-radius:4px; }
++.md-tag-move-notice { font-size:12px; padding:5px 7px; overflow-wrap:anywhere; }
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
-index 672ab54..58f65f0 100644
+index 672ab54..98e75e8 100644
 --- a/apps/markdown/src/shared/ipc.ts
 +++ b/apps/markdown/src/shared/ipc.ts
 @@ -17,6 +17,19 @@ export const MARKDOWN_CHANNELS = {
@@ -26493,7 +26787,7 @@ index 672ab54..58f65f0 100644
  }
  
  /** The print preview asks for the very PDF the PDF export writes. */
-@@ -462,7 +485,46 @@ export interface ImageData {
+@@ -462,7 +485,52 @@ export interface ImageData {
  /** API exposed by preload to the renderer (window.markdownApi) */
  import type { MarkdownTheme } from './markdown-theme'
  import type { MarkdownPageRange, MarkdownPrintOptions } from './print-options'
@@ -26530,6 +26824,12 @@ index 672ab54..58f65f0 100644
 +  draftText?: string
 +}
 +
++export interface TagMoveNotice {
++  root: string
++  source: string
++  dest: string
++  active?: { path: string; text: string }
++}
  export interface MarkdownApi {
 +  clearActiveDocument(): Promise<void>
 +  copyTabPath(path: string, format: 'absolute' | 'relative' | 'obsidian'): Promise<void>
@@ -26540,7 +26840,7 @@ index 672ab54..58f65f0 100644
    /** Take the md path pending for this view (queued at tab creation); null = new untitled document */
    consumePending(): Promise<string | null>
    /** A new untitled tab's starting text (a conversion's result), taken once; null otherwise */
-@@ -473,6 +535,20 @@ export interface MarkdownApi {
+@@ -473,6 +541,20 @@ export interface MarkdownApi {
    onNoteAppendReady?(handler: () => void): () => void
    /** open any shell-routed document path (an AI answer's filenav citation) */
    openSourcePath(path: string): Promise<void>
@@ -26561,10 +26861,12 @@ index 672ab54..58f65f0 100644
    /**
     * Resolve every `[[target]]` in this document to a file. One walk for the
     * whole batch: a fifty-link document would otherwise pay fifty root
-@@ -512,9 +588,13 @@ export interface MarkdownApi {
+@@ -512,9 +594,15 @@ export interface MarkdownApi {
    wikiHeads(request: WikiHeadsRequest): Promise<WikiHeadEntry[]>
    /** Notes whose links resolve to `path` (the backlinks panel); '' answers []. */
    wikiBacklinks(path: string): Promise<WikiBacklink[]>
++  moveVaultTag(root: string, source: string, parent: string): Promise<{ count: number; dest: string } | null>
++  onVaultTagMoved(handler: (notice: TagMoveNotice) => void): () => void
 +  tagSnapshot(watch?: boolean): Promise<{ root: string; tags: { tag: string; files: string[] }[] }>
 +  onTagFilesChanged(handler: () => void): () => void
    wikiTags(): Promise<{ tag: string; files: string[] }[]>
@@ -26576,7 +26878,7 @@ index 672ab54..58f65f0 100644
    /** Headless export mode: the PDF path this hidden renderer must export to, null in normal use */
    consumeHeadlessExport(): Promise<string | null>
    /** Headless export mode: report the export outcome so the main process can quit */
-@@ -600,6 +680,17 @@ export interface MarkdownApi {
+@@ -600,6 +688,17 @@ export interface MarkdownApi {
    readImage(src: string): Promise<ImageData | null>
    /** Save a displayed image (md-asset://, data: or remote URL) through a Save dialog */
    saveImageAs(src: string): Promise<{ ok: boolean; path?: string; error?: string }>
@@ -26594,7 +26896,7 @@ index 672ab54..58f65f0 100644
    /** Native context menu "View Image" → renderer opens the viewer */
    onViewImage(handler: (src: string) => void): () => void
    /** Shell menu export → renderer serializes and calls exportDocx/exportPdf */
-@@ -631,6 +722,7 @@ export interface MarkdownApi {
+@@ -631,6 +730,7 @@ export interface MarkdownApi {
    getLanguage(): Promise<Lang>
    onLanguageChanged(handler: (lang: Lang) => void): () => void
    getTheme(): Promise<UiTheme>
@@ -26881,6 +27183,99 @@ index 0000000..6748e4d
 +    .map((term) => term.replace(/[.*+?^$()|[\]\\]/g, '\\$&'))
 +    .join('|')
 +  return new RegExp(pattern, caseSensitive ? 'gu' : 'giu')
++}
+diff --git a/apps/markdown/src/shared/tag-source.ts b/apps/markdown/src/shared/tag-source.ts
+new file mode 100644
+index 0000000..a0b92f4
+--- /dev/null
++++ b/apps/markdown/src/shared/tag-source.ts
+@@ -0,0 +1,87 @@
++import { fromMarkdown } from 'mdast-util-from-markdown'
++import type { RootContent } from 'mdast'
++import { isMap, isScalar, isSeq, parseDocument } from 'yaml'
++
++export const inTagBranch = (tag: string, branch: string) =>
++  tag === branch || tag.startsWith(branch + '/')
++export const movedTag = (tag: string, source: string, dest: string) =>
++  inTagBranch(tag, source) ? dest + tag.slice(source.length) : tag
++
++type Hit = { tag: string; start: number; end: number; yaml?: string }
++function readTags(source: string, visit: (hit: Hit) => void) {
++  let start = 0
++  const opening = /^\uFEFF?---[ \t]*\r?\n/.exec(source)
++  if (opening) {
++    const rest = source.slice(opening[0].length)
++    const closing = /^(?:---|\.\.\.)[ \t]*\r?$(?:\n|$)/m.exec(rest)
++    if (closing) {
++      start = opening[0].length + closing.index + closing[0].length
++      const doc = parseDocument(rest.slice(0, closing.index))
++      if (!doc.errors.length && isMap(doc.contents)) {
++        const tags = doc.contents.get('tags', true)
++        for (const item of isSeq(tags) ? tags.items : [tags]) {
++          if (!isScalar(item) || typeof item.value !== 'string' || !item.range) continue
++          const tag = item.value.trim().replace(/^#+/, '').trim()
++          if (tag)
++            visit({
++              tag,
++              start: opening[0].length + item.range[0],
++              end: opening[0].length + item.range[1],
++              yaml: item.value,
++            })
++        }
++      }
++    }
++  }
++  if (source.charCodeAt(start) === 0xfeff) start++ // Markdown offsets exclude an initial BOM.
++  const body = source.slice(start)
++  if (!body.includes('#')) return
++  function walk(node: RootContent) {
++    if (node.type === 'text' && node.position) {
++      const offset = node.position.start.offset!
++      const raw = body.slice(offset, node.position.end.offset)
++      // Wiki targets, URL fragments and escaped hashes can also live in a Markdown text node.
++      for (const match of raw.matchAll(
++        /\[\[[\s\S]*?\]\]|\b(?:[a-z][a-z0-9+.-]*:\/\/|www\.)[^\s<>]+|(?<![\p{L}\p{N}_#\/\\])#(\p{L}[\p{L}\p{N}_/-]*)/giu,
++      )) {
++        const tag = match[1]
++        if (tag) {
++          const pos = start + offset + match.index! + 1
++          visit({ tag, start: pos, end: pos + tag.length })
++        }
++      }
++    } else if ('children' in node && node.type !== 'link' && node.type !== 'linkReference') {
++      for (const child of node.children) walk(child)
++    }
++  }
++  for (const node of fromMarkdown(body).children) walk(node)
++}
++
++export function extractTags(source: string): string[] {
++  const tags = new Set<string>()
++  readTags(source, ({ tag }) => tags.add(tag))
++  return [...tags]
++}
++
++export function rewriteTags(source: string, from: string, to: string): string {
++  if (from === to) return source
++  const chunks: string[] = []
++  let cursor = 0
++  readTags(source, (hit) => {
++    if (!inTagBranch(hit.tag, from)) return
++    const tag = movedTag(hit.tag, from, to)
++    let replacement = tag
++    if (hit.yaml !== undefined) {
++      const raw = source.slice(hit.start, hit.end)
++      const value = hit.yaml.replace(hit.tag, () => tag)
++      if (raw.startsWith("'")) replacement = "'" + value.replaceAll("'", "''") + "'"
++      else if (raw === hit.yaml && /^[\p{L}\p{N}_/-]+$/u.test(value)) replacement = value
++      else replacement = JSON.stringify(value) + (raw.match(/\r?\n$/)?.[0] ?? '')
++    } else if (!/^\p{L}[\p{L}\p{N}_/-]*$/u.test(tag)) {
++      throw new Error('이 상위 태그 이름은 본문 #태그로 사용할 수 없습니다.')
++    }
++    chunks.push(source.slice(cursor, hit.start), replacement)
++    cursor = hit.end
++  })
++  return chunks.length ? chunks.join('') + source.slice(cursor) : source
 +}
 diff --git a/apps/markdown/tests/asset-relocate.test.ts b/apps/markdown/tests/asset-relocate.test.ts
 new file mode 100644
@@ -28263,16 +28658,20 @@ index 478d467..1985f7a 100644
    it('a vault inside the node cap is not reported as truncated', async () => {
      const graph = await wikiGraph(vault({ 'A.md': 'x', 'B.md': 'y' }), nodeVaultFs())
 diff --git a/apps/markdown/tests/wiki-tags.test.ts b/apps/markdown/tests/wiki-tags.test.ts
-index e664e3c..452f095 100644
+index e664e3c..7e3545b 100644
 --- a/apps/markdown/tests/wiki-tags.test.ts
 +++ b/apps/markdown/tests/wiki-tags.test.ts
-@@ -1,3 +1,5 @@
+@@ -1,3 +1,9 @@
++import { rewriteTags } from '../src/shared/tag-source'
++import { applyTagMove } from '../src/main/move-vault-tag'
++import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
++import { tmpdir } from 'node:os'
 +import { join } from 'node:path'
 +import { tagTree } from '../src/renderer/components/tag-tree'
  import { afterEach, describe, expect, it, vi } from 'vitest'
  import { extractTags, wikiTags } from '../src/main/wiki-index'
  import type { VaultFs } from '../src/main/wiki-index'
-@@ -31,7 +33,7 @@ const memFs = (files: Record<string, string>): VaultFs => ({
+@@ -31,7 +37,7 @@ const memFs = (files: Record<string, string>): VaultFs => ({
      files: Object.keys(files).map((f) => f.split('/').pop()!),
      dirs: [],
    }),
@@ -28281,7 +28680,7 @@ index e664e3c..452f095 100644
    mtimeMs: async () => 1,
    statKind: async () => 'note',
  })
-@@ -44,7 +46,36 @@ describe('wikiTags', () => {
+@@ -44,7 +50,75 @@ describe('wikiTags', () => {
        '/vault/C.md': 'no tags here',
      })
      const tags = await wikiTags('/vault', fs)
@@ -28318,6 +28717,45 @@ index e664e3c..452f095 100644
 +  )
 +  expect(moved.nodes.get('A')!.parent).toBe('A/B')
 +  expect([...moved.nodes.get('C')!.files].sort()).toEqual(['1', '2', '3'])
++})
++
++it('moves source ranges in YAML and prose while preserving surrounding bytes', () => {
++  const before = [
++    '\uFEFF---',
++    'tags: ["#정산", 정산/월별, 정산서] # note',
++    'memo: "#정산"',
++    '---',
++    '내용 #정산 / **#정산/월별** / #정산서',
++    '\x60#정산\x60 [[문서#정산]] [link](https://x/y#정산) \\#정산',
++    '',
++    '    #정산',
++    '\x60\x60\x60\x60md',
++    '\x60\x60\x60',
++    '#정산',
++    '\x60\x60\x60\x60',
++    '',
++  ].join('\r\n')
++  const expected = before
++    .replace('"#정산", 정산/월별', '"#예산/정산", 예산/정산/월별')
++    .replace('내용 #정산 / **#정산/월별', '내용 #예산/정산 / **#예산/정산/월별')
++  expect(rewriteTags('\uFEFF#정산', '정산', '예산/정산')).toBe('\uFEFF#예산/정산')
++  expect(rewriteTags(before, '정산', '예산/정산')).toBe(expected)
++  expect(rewriteTags(expected, '정산', '예산/정산')).toBe(expected)
++})
++it('rolls back earlier files when a later note changed after preview', async () => {
++  const dir = await mkdtemp(join(tmpdir(), 'mango-tag-test-'))
++  const a = join(dir, 'a.md'),
++    b = join(dir, 'b.md')
++  await writeFile(a, '#old')
++  await writeFile(b, 'external edit')
++  const edits = [a, b].map((path) => ({
++    path,
++    before: Buffer.from('#old'),
++    after: Buffer.from('#new/old'),
++  }))
++  await expect(applyTagMove(edits)).rejects.toThrow('문서가 바뀌었습니다')
++  expect(await readFile(a, 'utf8')).toBe('#old')
++  expect(await readFile(b, 'utf8')).toBe('external edit')
 +})
 diff --git a/apps/shell/mango.config.ts b/apps/shell/mango.config.ts
 new file mode 100644
@@ -29097,11 +29535,14 @@ index 0000000..826660f
 +  document.getElementById(action)?.addEventListener('click', () => void bridge[action]())
 +}
 diff --git a/package-lock.json b/package-lock.json
-index 206bfb8..8339058 100644
+index 206bfb8..37c6e61 100644
 --- a/package-lock.json
 +++ b/package-lock.json
-@@ -226,7 +226,8 @@
+@@ -224,9 +224,11 @@
+         "@tiptap/extension-mathematics": "3.31.0",
+         "json5": "^2.2.3",
          "katex": "^0.18.2",
++        "mdast-util-from-markdown": "^2.1.0",
          "mermaid": "^11.17.2",
          "pdfjs-dist": "^6.2.108",
 -        "wavedrom": "^3.7.0"
@@ -29110,7 +29551,7 @@ index 206bfb8..8339058 100644
        },
        "devDependencies": {
          "@codemirror/autocomplete": "^6.20.3",
-@@ -264,9 +265,11 @@
+@@ -264,9 +266,11 @@
          "@tiptap/react": "3.31.0",
          "@tiptap/starter-kit": "3.31.0",
          "@tiptap/suggestion": "3.31.0",
@@ -29122,7 +29563,7 @@ index 206bfb8..8339058 100644
          "electron": "^43.8.10",
          "electron-vite": "^5.0.0",
          "jsdom": "^28.0.0",
-@@ -739,6 +742,7 @@
+@@ -739,6 +743,7 @@
        "integrity": "sha512-RgHBCvtjbOK2gXSNBNIkNoEc9qoVEtau3hj8gEqKQuL3HZAibKarWFEI3Lfm6EYKkLalOh8eSrj9b+ch9H/VBA==",
        "dev": true,
        "license": "MIT",
@@ -29130,7 +29571,7 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "@babel/code-frame": "^7.29.7",
          "@babel/generator": "^7.29.7",
-@@ -1270,6 +1274,7 @@
+@@ -1270,6 +1275,7 @@
          }
        ],
        "license": "MIT",
@@ -29138,7 +29579,7 @@ index 206bfb8..8339058 100644
        "engines": {
          "node": ">=20.19.0"
        },
-@@ -1316,6 +1321,7 @@
+@@ -1316,6 +1322,7 @@
          }
        ],
        "license": "MIT",
@@ -29146,7 +29587,7 @@ index 206bfb8..8339058 100644
        "engines": {
          "node": ">=20.19.0"
        }
-@@ -1698,7 +1704,6 @@
+@@ -1698,7 +1705,6 @@
        "dev": true,
        "license": "BSD-2-Clause",
        "optional": true,
@@ -29154,7 +29595,7 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "cross-dirname": "^0.1.0",
          "debug": "^4.3.4",
-@@ -2338,6 +2343,7 @@
+@@ -2338,6 +2344,7 @@
        "resolved": "https://registry.npmjs.org/@floating-ui/dom/-/dom-1.8.0.tgz",
        "integrity": "sha512-yXSrzeHZBTZadLOlfyhCkJHNeLJnHRnRInwdZ40L7ZiaAtrBwoYlsDrX3v5zB1Utk7CLfzcOVnVVWoXEky7Ceg==",
        "license": "MIT",
@@ -29162,7 +29603,7 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "@floating-ui/core": "^1.8.0",
          "@floating-ui/utils": "^0.2.12"
-@@ -3063,6 +3069,7 @@
+@@ -3063,6 +3070,7 @@
        "resolved": "https://registry.npmjs.org/@modelcontextprotocol/server/-/server-2.4.0.tgz",
        "integrity": "sha512-rgR9yxSaAJ+bcsi/XroT/S2AfPiIWloXAnrdfYSCms9ivVju0ishu/wW0J21Ho6+ZOR1r7RyeRbjiRuF87ix5Q==",
        "license": "Apache-2.0",
@@ -29170,7 +29611,7 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "@modelcontextprotocol/core": "2.4.0",
          "zod": "^4.2.0"
-@@ -4577,6 +4584,7 @@
+@@ -4577,6 +4585,7 @@
        "resolved": "https://registry.npmjs.org/@tiptap/core/-/core-3.31.0.tgz",
        "integrity": "sha512-SY3yE2ACharFvk0BKgotV6SbwV8R4tN5fGtWOM6deY4JNF3v6CXOD78RFwjs2HSohGWBRyJVPDvrX9nfi8Nsxg==",
        "license": "MIT",
@@ -29178,7 +29619,7 @@ index 206bfb8..8339058 100644
        "funding": {
          "type": "github",
          "url": "https://github.com/sponsors/ueberdosis"
-@@ -4814,6 +4822,7 @@
+@@ -4814,6 +4823,7 @@
        "resolved": "https://registry.npmjs.org/@tiptap/extension-list/-/extension-list-3.31.0.tgz",
        "integrity": "sha512-cED2TPewS3CtzZUdCZNG/qbc6vHJunKRzkFiT8x3RF+pmtIQlrPRH5Y9sbkzLt3yg0ua5KMGFtBH37AHaKUFDw==",
        "license": "MIT",
@@ -29186,7 +29627,7 @@ index 206bfb8..8339058 100644
        "funding": {
          "type": "github",
          "url": "https://github.com/sponsors/ueberdosis"
-@@ -4949,6 +4958,7 @@
+@@ -4949,6 +4959,7 @@
        "resolved": "https://registry.npmjs.org/@tiptap/extensions/-/extensions-3.31.0.tgz",
        "integrity": "sha512-WOv9Y1VjhzAYycrIGPygwmLkoO/UdFYFE5uDWN+FJWMui5sLmLrmfKtOOYzeWIevxomFGix/wl5hqaVGIev1+g==",
        "license": "MIT",
@@ -29194,7 +29635,7 @@ index 206bfb8..8339058 100644
        "funding": {
          "type": "github",
          "url": "https://github.com/sponsors/ueberdosis"
-@@ -4981,6 +4991,7 @@
+@@ -4981,6 +4992,7 @@
        "resolved": "https://registry.npmjs.org/@tiptap/pm/-/pm-3.31.0.tgz",
        "integrity": "sha512-JGPUSPLDFPjgFZHcNSghVJmEfvYp2SRPZQ1K8AZOuviEsUNvkYmJsBdudeYwUYNzYO38L4Yy0G6UMSuniBDIMg==",
        "license": "MIT",
@@ -29202,7 +29643,36 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "prosemirror-changeset": "^2.4.1",
          "prosemirror-commands": "^1.7.1",
-@@ -5521,6 +5532,7 @@
+@@ -5406,7 +5418,6 @@
+       "version": "4.1.13",
+       "resolved": "https://registry.npmjs.org/@types/debug/-/debug-4.1.13.tgz",
+       "integrity": "sha512-KSVgmQmzMwPlmtljOomayoR89W4FynCAi3E8PPs7vmDVPe84hT+vGPKkJfThkmXs0x0jAaa9U8uW8bbfyS2fWw==",
+-      "dev": true,
+       "license": "MIT",
+       "dependencies": {
+         "@types/ms": "*"
+@@ -5473,11 +5484,19 @@
+         "@types/node": "*"
+       }
+     },
++    "node_modules/@types/mdast": {
++      "version": "4.0.4",
++      "resolved": "https://registry.npmjs.org/@types/mdast/-/mdast-4.0.4.tgz",
++      "integrity": "sha512-kGaNbPh1k7AFzgpud/gMdvIm5xuECykRR+JnWKQno9TAXVa6WIVCGTPvYGekIDL4uwCZQSYbUxNBSb1aUo79oA==",
++      "license": "MIT",
++      "dependencies": {
++        "@types/unist": "*"
++      }
++    },
+     "node_modules/@types/ms": {
+       "version": "2.1.0",
+       "resolved": "https://registry.npmjs.org/@types/ms/-/ms-2.1.0.tgz",
+       "integrity": "sha512-GsCCIZDE/p3i96vtEqx+7dBUGXrc7zeSK3wwPHIaRThS+9OhWIXRqzs4d6k1SVU8g91DrNRWxWUGhp5KXQb2VA==",
+-      "dev": true,
+       "license": "MIT"
+     },
+     "node_modules/@types/node": {
+@@ -5521,6 +5540,7 @@
        "resolved": "https://registry.npmjs.org/@types/react/-/react-19.2.17.tgz",
        "integrity": "sha512-MXfmqaVPEVgkBT/aY0aGCkRWWtByiYQXo3xdQ8r5RzuFrPiRn8Gar2tQdXSUQ2GKV3bkXckek89V8wQBY2Q/Aw==",
        "license": "MIT",
@@ -29210,7 +29680,7 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "csstype": "^3.2.2"
        }
-@@ -5530,6 +5542,7 @@
+@@ -5530,6 +5550,7 @@
        "resolved": "https://registry.npmjs.org/@types/react-dom/-/react-dom-19.2.3.tgz",
        "integrity": "sha512-jp2L/eY6fn+KgVVQAOqYItbF0VY/YApe5Mz2F0aykSO8gx31bYCZyvSeYxCHKvzHG5eZjc+zyaS5BrBWya2+kQ==",
        "license": "MIT",
@@ -29218,7 +29688,20 @@ index 206bfb8..8339058 100644
        "peerDependencies": {
          "@types/react": "^19.2.0"
        }
-@@ -5611,6 +5624,7 @@
+@@ -5560,6 +5581,12 @@
+       "license": "MIT",
+       "optional": true
+     },
++    "node_modules/@types/unist": {
++      "version": "3.0.3",
++      "resolved": "https://registry.npmjs.org/@types/unist/-/unist-3.0.3.tgz",
++      "integrity": "sha512-ko/gIFJRv177XgZsZcBwnqJN5x/Gien8qNOn0D5bQU/zAzVf9Zt3BlcUiLqhV9y4ARk0GbT3tnUiPNgnTXzc/Q==",
++      "license": "MIT"
++    },
+     "node_modules/@types/use-sync-external-store": {
+       "version": "0.0.6",
+       "resolved": "https://registry.npmjs.org/@types/use-sync-external-store/-/use-sync-external-store-0.0.6.tgz",
+@@ -5611,6 +5638,7 @@
        "integrity": "sha512-CZ4nMxWwgu1HEEFNkeaCptra9QCtkmKdgf3sWh1rl1trIhmxLilgTV4cwcbQ4wemnT4sWQN8CaKOmdYx+g2gMA==",
        "dev": true,
        "license": "MIT",
@@ -29226,7 +29709,7 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "@typescript-eslint/scope-manager": "8.65.0",
          "@typescript-eslint/types": "8.65.0",
-@@ -7031,6 +7045,7 @@
+@@ -7031,6 +7059,7 @@
        "resolved": "https://registry.npmjs.org/acorn/-/acorn-8.18.0.tgz",
        "integrity": "sha512-lGq+9yr1/GuAWaVYIHRjvvySG5/4VfKIvC8EWxStPdcDh/Ka7FG3twP6v4d5BkravUilhIAsG4Qj83t02LWUPQ==",
        "license": "MIT",
@@ -29234,7 +29717,7 @@ index 206bfb8..8339058 100644
        "bin": {
          "acorn": "bin/acorn"
        },
-@@ -7624,6 +7639,7 @@
+@@ -7624,6 +7653,7 @@
          }
        ],
        "license": "MIT",
@@ -29242,7 +29725,24 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "baseline-browser-mapping": "^2.11.12",
          "caniuse-lite": "^1.0.30001809",
-@@ -8308,8 +8324,7 @@
+@@ -7912,6 +7942,16 @@
+         "url": "https://github.com/chalk/chalk?sponsor=1"
+       }
+     },
++    "node_modules/character-entities": {
++      "version": "2.0.2",
++      "resolved": "https://registry.npmjs.org/character-entities/-/character-entities-2.0.2.tgz",
++      "integrity": "sha512-shx7oQ0Awen/BRIdkjkvz54PnEEI/EjwXDSIZp86/KKdbafHh1Df/RYGBhn4hbe2+uKC9FnT5UCEdyPz3ai9hQ==",
++      "license": "MIT",
++      "funding": {
++        "type": "github",
++        "url": "https://github.com/sponsors/wooorm"
++      }
++    },
+     "node_modules/chokidar": {
+       "version": "3.6.0",
+       "resolved": "https://registry.npmjs.org/chokidar/-/chokidar-3.6.0.tgz",
+@@ -8308,8 +8348,7 @@
        "integrity": "sha512-+R08/oI0nl3vfPcqftZRpytksBXDzOUveBq/NBVx0sUp1axwzPQrKinNx5yd5sxPu8j1wIy8AfnVQ+5eFdha6Q==",
        "dev": true,
        "license": "MIT",
@@ -29252,7 +29752,7 @@ index 206bfb8..8339058 100644
      },
      "node_modules/cross-env": {
        "version": "10.1.0",
-@@ -8420,6 +8435,7 @@
+@@ -8420,6 +8459,7 @@
        "resolved": "https://registry.npmjs.org/cytoscape/-/cytoscape-3.34.3.tgz",
        "integrity": "sha512-yfYGhRcGAntq6YBD583j4n0Eg3jIxvWmZtz/5uz9UYkeIStSlMxuUja+ec5j3iBD8nv1rwaOAYMW09tBdkSeaQ==",
        "license": "MIT",
@@ -29260,7 +29760,7 @@ index 206bfb8..8339058 100644
        "engines": {
          "node": ">=0.10"
        }
-@@ -8829,6 +8845,7 @@
+@@ -8829,6 +8869,7 @@
        "resolved": "https://registry.npmjs.org/d3-selection/-/d3-selection-3.0.0.tgz",
        "integrity": "sha512-fmTRWbNMmsmWq6xJV8D19U/gw/bwrHfNXxrIN+HfZgnzqTHp9jOmKMhsTUjXOJnZOdZY9Q28y4yebKzqDKlxlQ==",
        "license": "ISC",
@@ -29268,7 +29768,63 @@ index 206bfb8..8339058 100644
        "engines": {
          "node": ">=12"
        }
-@@ -9145,6 +9162,7 @@
+@@ -8965,6 +9006,19 @@
+       "integrity": "sha512-YpgQiITW3JXGntzdUmyUR1V812Hn8T1YVXhCu+wO3OpS4eU9l4YdD3qjyiKdV6mvV29zapkMeD390UVEf2lkUg==",
+       "license": "MIT"
+     },
++    "node_modules/decode-named-character-reference": {
++      "version": "1.3.0",
++      "resolved": "https://registry.npmjs.org/decode-named-character-reference/-/decode-named-character-reference-1.3.0.tgz",
++      "integrity": "sha512-GtpQYB283KrPp6nRw50q3U9/VfOutZOe103qlN7BPP6Ad27xYnOIWv4lPzo8HCAL+mMZofJ9KEy30fq6MfaK6Q==",
++      "license": "MIT",
++      "dependencies": {
++        "character-entities": "^2.0.0"
++      },
++      "funding": {
++        "type": "github",
++        "url": "https://github.com/sponsors/wooorm"
++      }
++    },
+     "node_modules/decompress-response": {
+       "version": "6.0.0",
+       "resolved": "https://registry.npmjs.org/decompress-response/-/decompress-response-6.0.0.tgz",
+@@ -9077,6 +9131,15 @@
+         "node": ">= 0.8"
+       }
+     },
++    "node_modules/dequal": {
++      "version": "2.0.3",
++      "resolved": "https://registry.npmjs.org/dequal/-/dequal-2.0.3.tgz",
++      "integrity": "sha512-0je+qPKHEMohvfRTCEo3CrPG6cAzAYgmzKyxRiYSSDkS6eGJdyVJm7WaYA5ECaAD9wLB2T4EEeymA5aFVcYXCA==",
++      "license": "MIT",
++      "engines": {
++        "node": ">=6"
++      }
++    },
+     "node_modules/detect-node": {
+       "version": "2.1.0",
+       "resolved": "https://registry.npmjs.org/detect-node/-/detect-node-2.1.0.tgz",
+@@ -9091,6 +9154,19 @@
+       "integrity": "sha512-ypdmJU/TbBby2Dxibuv7ZLW3Bs1QEmM7nHjEANfohJLvE0XVujisn1qPJcZxg+qDucsr+bP6fLD1rPS3AhJ7EQ==",
+       "license": "MIT"
+     },
++    "node_modules/devlop": {
++      "version": "1.1.0",
++      "resolved": "https://registry.npmjs.org/devlop/-/devlop-1.1.0.tgz",
++      "integrity": "sha512-RWmIqhcFf1lRYBvNmr7qTNuyCt/7/ns2jbpp1+PalgE/rDQcBT0fioSMUpJ93irlUhC5hrg4cYqe6U+0ImW0rA==",
++      "license": "MIT",
++      "dependencies": {
++        "dequal": "^2.0.0"
++      },
++      "funding": {
++        "type": "github",
++        "url": "https://github.com/sponsors/wooorm"
++      }
++    },
+     "node_modules/dfa": {
+       "version": "2.0.0",
+       "resolved": "https://registry.npmjs.org/dfa/-/dfa-2.0.0.tgz",
+@@ -9145,6 +9221,7 @@
        "integrity": "sha512-O3zJUFUYHJKgzPqioHxfxzBzlSC1eXCSr79gMSBKBP5AgjjpmrydMsMLotEg9fAJF36vdUncb+4ndRNxoPdlSQ==",
        "dev": true,
        "license": "MIT",
@@ -29276,7 +29832,7 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "app-builder-lib": "26.15.3",
          "builder-util": "26.15.3",
-@@ -9593,7 +9611,6 @@
+@@ -9593,7 +9670,6 @@
        "dev": true,
        "hasInstallScript": true,
        "license": "MIT",
@@ -29284,7 +29840,7 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "@electron/asar": "^3.2.1",
          "debug": "^4.1.1",
-@@ -9614,7 +9631,6 @@
+@@ -9614,7 +9690,6 @@
        "integrity": "sha512-YJDaCJZEnBmcbw13fvdAM9AwNOJwOzrE4pqMqBq5nFiEqXUqHwlK4B+3pUw6JNvfSPtX05xFHtYy/1ni01eGCw==",
        "dev": true,
        "license": "MIT",
@@ -29292,7 +29848,7 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "graceful-fs": "^4.1.2",
          "jsonfile": "^4.0.0",
-@@ -9827,6 +9843,7 @@
+@@ -9827,6 +9902,7 @@
        "integrity": "sha512-nuKKvN+oIBO0koN7Tm7dlkmnkc21mtt0QJLwAKzjLq14y6lRTdVG36MZHJ8eQHwdJMwZbQNMlPOYedMq/oVJvQ==",
        "dev": true,
        "license": "MIT",
@@ -29300,7 +29856,7 @@ index 206bfb8..8339058 100644
        "workspaces": [
          "packages/*"
        ],
-@@ -10924,6 +10941,7 @@
+@@ -10924,6 +11000,7 @@
        "resolved": "https://registry.npmjs.org/hono/-/hono-4.13.8.tgz",
        "integrity": "sha512-/Gng7NfoykZl2pjukW5Z6+8Yxm3BPRf86GTbQnt0SbySkvax4fyL4H3HhY1cCpBGmiW9XDRFzRV+CXK2W8QudQ==",
        "license": "MIT",
@@ -29308,7 +29864,7 @@ index 206bfb8..8339058 100644
        "engines": {
          "node": ">=16.9.0"
        }
-@@ -11509,6 +11527,7 @@
+@@ -11509,6 +11586,7 @@
          "https://github.com/sponsors/katex"
        ],
        "license": "MIT",
@@ -29316,7 +29872,7 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "commander": "^15.0.0"
        },
-@@ -11564,7 +11583,8 @@
+@@ -11564,7 +11642,8 @@
            "url": "https://github.com/sponsors/lavrton"
          }
        ],
@@ -29326,7 +29882,521 @@ index 206bfb8..8339058 100644
      },
      "node_modules/layout-base": {
        "version": "1.0.2",
-@@ -11964,7 +11984,6 @@
+@@ -11778,6 +11857,43 @@
+         "url": "https://paypal.me/arnogourdol"
+       }
+     },
++    "node_modules/mdast-util-from-markdown": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/mdast-util-from-markdown/-/mdast-util-from-markdown-2.1.0.tgz",
++      "integrity": "sha512-KRLgmPaP2H1ul2bpoJkOS+9pAcDAAj9Nu1mqLnh8NLeJG5tlvj42TH80PIGBpROWlRXLk0lDrWNuZCFy/tsB4A==",
++      "license": "MIT",
++      "dependencies": {
++        "@types/mdast": "^4.0.0",
++        "@types/unist": "^3.0.0",
++        "decode-named-character-reference": "^1.0.0",
++        "devlop": "^1.0.0",
++        "mdast-util-to-string": "^4.0.0",
++        "micromark": "^4.0.0",
++        "micromark-util-decode-numeric-character-reference": "^2.0.0",
++        "micromark-util-decode-string": "^2.0.0",
++        "micromark-util-normalize-identifier": "^2.0.0",
++        "micromark-util-symbol": "^2.0.0",
++        "micromark-util-types": "^2.0.0",
++        "unist-util-stringify-position": "^4.0.0"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/unified"
++      }
++    },
++    "node_modules/mdast-util-to-string": {
++      "version": "4.0.0",
++      "resolved": "https://registry.npmjs.org/mdast-util-to-string/-/mdast-util-to-string-4.0.0.tgz",
++      "integrity": "sha512-0H44vDimn51F0YwvxSJSm0eCDOJTRlmN0R1yBh4HLj9wiV1Dn0QoXGbvFAWj2hSItVTlCmBF1hqKlIyUBVFLPg==",
++      "license": "MIT",
++      "dependencies": {
++        "@types/mdast": "^4.0.0"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/unified"
++      }
++    },
+     "node_modules/mdn-data": {
+       "version": "2.27.1",
+       "resolved": "https://registry.npmjs.org/mdn-data/-/mdn-data-2.27.1.tgz",
+@@ -11851,6 +11967,469 @@
+         "node": ">= 20"
+       }
+     },
++    "node_modules/micromark": {
++      "version": "4.0.3",
++      "resolved": "https://registry.npmjs.org/micromark/-/micromark-4.0.3.tgz",
++      "integrity": "sha512-oGYfQzHSG5dOMovQcJ3fyTmZlWAWpi0XA0sJwJs+i6OT88o1+Jtw/8z0CmdowSLxGhhFK89rQ/oXph/wN02PNw==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "@types/debug": "^4.0.0",
++        "debug": "^4.0.0",
++        "decode-named-character-reference": "^1.0.0",
++        "devlop": "^1.0.0",
++        "micromark-core-commonmark": "^2.0.0",
++        "micromark-factory-space": "^2.0.0",
++        "micromark-util-character": "^2.0.0",
++        "micromark-util-chunked": "^2.0.0",
++        "micromark-util-combine-extensions": "^2.0.0",
++        "micromark-util-decode-numeric-character-reference": "^2.0.0",
++        "micromark-util-edit-map": "^1.0.0",
++        "micromark-util-encode": "^2.0.0",
++        "micromark-util-normalize-identifier": "^2.0.0",
++        "micromark-util-resolve-all": "^2.0.0",
++        "micromark-util-sanitize-uri": "^2.0.0",
++        "micromark-util-subtokenize": "^2.0.0",
++        "micromark-util-symbol": "^2.0.0",
++        "micromark-util-types": "^2.0.0"
++      }
++    },
++    "node_modules/micromark-core-commonmark": {
++      "version": "2.0.4",
++      "resolved": "https://registry.npmjs.org/micromark-core-commonmark/-/micromark-core-commonmark-2.0.4.tgz",
++      "integrity": "sha512-wxEeE8v8XVvOrxn1TZj74qYhAtTQsSqufHVS3uNVyT1MupXxhyaHk8/9xDNPh9BmL77QNDgWTkZ3RsYHB2ry7w==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "decode-named-character-reference": "^1.0.0",
++        "devlop": "^1.0.0",
++        "micromark-factory-destination": "^2.0.0",
++        "micromark-factory-label": "^2.0.0",
++        "micromark-factory-space": "^2.1.0",
++        "micromark-factory-title": "^2.0.0",
++        "micromark-factory-whitespace": "^2.0.0",
++        "micromark-util-character": "^2.0.0",
++        "micromark-util-chunked": "^2.0.0",
++        "micromark-util-classify-character": "^2.0.0",
++        "micromark-util-edit-map": "^1.0.0",
++        "micromark-util-html-tag-name": "^2.0.0",
++        "micromark-util-normalize-identifier": "^2.0.0",
++        "micromark-util-resolve-all": "^2.0.0",
++        "micromark-util-subtokenize": "^2.0.0",
++        "micromark-util-symbol": "^2.0.0",
++        "micromark-util-types": "^2.0.3"
++      }
++    },
++    "node_modules/micromark-factory-destination": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/micromark-factory-destination/-/micromark-factory-destination-2.0.1.tgz",
++      "integrity": "sha512-Xe6rDdJlkmbFRExpTOmRj9N3MaWmbAgdpSrBQvCFqhezUn4AHqJHbaEnfbVYYiexVSs//tqOdY/DxhjdCiJnIA==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "micromark-util-character": "^2.0.0",
++        "micromark-util-symbol": "^2.0.0",
++        "micromark-util-types": "^2.0.0"
++      }
++    },
++    "node_modules/micromark-factory-label": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/micromark-factory-label/-/micromark-factory-label-2.0.1.tgz",
++      "integrity": "sha512-VFMekyQExqIW7xIChcXn4ok29YE3rnuyveW3wZQWWqF4Nv9Wk5rgJ99KzPvHjkmPXF93FXIbBp6YdW3t71/7Vg==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "devlop": "^1.0.0",
++        "micromark-util-character": "^2.0.0",
++        "micromark-util-symbol": "^2.0.0",
++        "micromark-util-types": "^2.0.0"
++      }
++    },
++    "node_modules/micromark-factory-space": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/micromark-factory-space/-/micromark-factory-space-2.1.0.tgz",
++      "integrity": "sha512-fS8hnLIjnjvdQIj39Geug8wWsR0HrYZ43KShKxNfwT7t2LOHo/LbWZEzEaSOjwtjdCsjoE6syHhonEzW0zv0+Q==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "micromark-util-character": "^2.0.0",
++        "micromark-util-types": "^2.0.0"
++      }
++    },
++    "node_modules/micromark-factory-title": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/micromark-factory-title/-/micromark-factory-title-2.0.1.tgz",
++      "integrity": "sha512-5bZ+3CjhAd9eChYTHsjy6TGxpOFSKgKKJPJxr293jTbfry2KDoWkhBb6TcPVB4NmzaPhMs1Frm9AZH7OD4Cjzw==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "micromark-factory-space": "^2.0.0",
++        "micromark-util-character": "^2.0.0",
++        "micromark-util-symbol": "^2.0.0",
++        "micromark-util-types": "^2.0.0"
++      }
++    },
++    "node_modules/micromark-factory-whitespace": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/micromark-factory-whitespace/-/micromark-factory-whitespace-2.0.1.tgz",
++      "integrity": "sha512-Ob0nuZ3PKt/n0hORHyvoD9uZhr+Za8sFoP+OnMcnWK5lngSzALgQYKMr9RJVOWLqQYuyn6ulqGWSXdwf6F80lQ==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "micromark-factory-space": "^2.0.0",
++        "micromark-util-character": "^2.0.0",
++        "micromark-util-symbol": "^2.0.0",
++        "micromark-util-types": "^2.0.0"
++      }
++    },
++    "node_modules/micromark-util-character": {
++      "version": "2.1.1",
++      "resolved": "https://registry.npmjs.org/micromark-util-character/-/micromark-util-character-2.1.1.tgz",
++      "integrity": "sha512-wv8tdUTJ3thSFFFJKtpYKOYiGP2+v96Hvk4Tu8KpCAsTMs6yi+nVmGh1syvSCsaxz45J6Jbw+9DD6g97+NV67Q==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "micromark-util-symbol": "^2.0.0",
++        "micromark-util-types": "^2.0.0"
++      }
++    },
++    "node_modules/micromark-util-chunked": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/micromark-util-chunked/-/micromark-util-chunked-2.0.1.tgz",
++      "integrity": "sha512-QUNFEOPELfmvv+4xiNg2sRYeS/P84pTW0TCgP5zc9FpXetHY0ab7SxKyAQCNCc1eK0459uoLI1y5oO5Vc1dbhA==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "micromark-util-symbol": "^2.0.0"
++      }
++    },
++    "node_modules/micromark-util-classify-character": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/micromark-util-classify-character/-/micromark-util-classify-character-2.0.1.tgz",
++      "integrity": "sha512-K0kHzM6afW/MbeWYWLjoHQv1sgg2Q9EccHEDzSkxiP/EaagNzCm7T/WMKZ3rjMbvIpvBiZgwR3dKMygtA4mG1Q==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "micromark-util-character": "^2.0.0",
++        "micromark-util-symbol": "^2.0.0",
++        "micromark-util-types": "^2.0.0"
++      }
++    },
++    "node_modules/micromark-util-combine-extensions": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/micromark-util-combine-extensions/-/micromark-util-combine-extensions-2.0.1.tgz",
++      "integrity": "sha512-OnAnH8Ujmy59JcyZw8JSbK9cGpdVY44NKgSM7E9Eh7DiLS2E9RNQf0dONaGDzEG9yjEl5hcqeIsj4hfRkLH/Bg==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "micromark-util-chunked": "^2.0.0",
++        "micromark-util-types": "^2.0.0"
++      }
++    },
++    "node_modules/micromark-util-decode-numeric-character-reference": {
++      "version": "2.0.2",
++      "resolved": "https://registry.npmjs.org/micromark-util-decode-numeric-character-reference/-/micromark-util-decode-numeric-character-reference-2.0.2.tgz",
++      "integrity": "sha512-ccUbYk6CwVdkmCQMyr64dXz42EfHGkPQlBj5p7YVGzq8I7CtjXZJrubAYezf7Rp+bjPseiROqe7G6foFd+lEuw==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "micromark-util-symbol": "^2.0.0"
++      }
++    },
++    "node_modules/micromark-util-decode-string": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/micromark-util-decode-string/-/micromark-util-decode-string-2.0.1.tgz",
++      "integrity": "sha512-nDV/77Fj6eH1ynwscYTOsbK7rR//Uj0bZXBwJZRfaLEJ1iGBR6kIfNmlNqaqJf649EP0F3NWNdeJi03elllNUQ==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "decode-named-character-reference": "^1.0.0",
++        "micromark-util-character": "^2.0.0",
++        "micromark-util-decode-numeric-character-reference": "^2.0.0",
++        "micromark-util-symbol": "^2.0.0"
++      }
++    },
++    "node_modules/micromark-util-edit-map": {
++      "version": "1.0.0",
++      "resolved": "https://registry.npmjs.org/micromark-util-edit-map/-/micromark-util-edit-map-1.0.0.tgz",
++      "integrity": "sha512-Pa2ljlsEL6sVwFaYeyrOLSYbQt73JvGbPOYFq+9AElXiSnfI5Q4465RRZ1sHv7lDjDOnGRDDaqPXqClqWK/q1Q==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "micromark-util-types": "^2.0.0"
++      }
++    },
++    "node_modules/micromark-util-encode": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/micromark-util-encode/-/micromark-util-encode-2.0.1.tgz",
++      "integrity": "sha512-c3cVx2y4KqUnwopcO9b/SCdo2O67LwJJ/UyqGfbigahfegL9myoEFoDYZgkT7f36T0bLrM9hZTAaAyH+PCAXjw==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT"
++    },
++    "node_modules/micromark-util-html-tag-name": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/micromark-util-html-tag-name/-/micromark-util-html-tag-name-2.0.1.tgz",
++      "integrity": "sha512-2cNEiYDhCWKI+Gs9T0Tiysk136SnR13hhO8yW6BGNyhOC4qYFnwF1nKfD3HFAIXA5c45RrIG1ub11GiXeYd1xA==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT"
++    },
++    "node_modules/micromark-util-normalize-identifier": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/micromark-util-normalize-identifier/-/micromark-util-normalize-identifier-2.0.1.tgz",
++      "integrity": "sha512-sxPqmo70LyARJs0w2UclACPUUEqltCkJ6PhKdMIDuJ3gSf/Q+/GIe3WKl0Ijb/GyH9lOpUkRAO2wp0GVkLvS9Q==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "micromark-util-symbol": "^2.0.0"
++      }
++    },
++    "node_modules/micromark-util-resolve-all": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/micromark-util-resolve-all/-/micromark-util-resolve-all-2.0.1.tgz",
++      "integrity": "sha512-VdQyxFWFT2/FGJgwQnJYbe1jjQoNTS4RjglmSjTUlpUMa95Htx9NHeYW4rGDJzbjvCsl9eLjMQwGeElsqmzcHg==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "micromark-util-types": "^2.0.0"
++      }
++    },
++    "node_modules/micromark-util-sanitize-uri": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/micromark-util-sanitize-uri/-/micromark-util-sanitize-uri-2.0.1.tgz",
++      "integrity": "sha512-9N9IomZ/YuGGZZmQec1MbgxtlgougxTodVwDzzEouPKo3qFWvymFHWcnDi2vzV1ff6kas9ucW+o3yzJK9YB1AQ==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "micromark-util-character": "^2.0.0",
++        "micromark-util-encode": "^2.0.0",
++        "micromark-util-symbol": "^2.0.0"
++      }
++    },
++    "node_modules/micromark-util-subtokenize": {
++      "version": "2.1.0",
++      "resolved": "https://registry.npmjs.org/micromark-util-subtokenize/-/micromark-util-subtokenize-2.1.0.tgz",
++      "integrity": "sha512-XQLu552iSctvnEcgXw6+Sx75GflAPNED1qx7eBJ+wydBb2KCbRZe+NwvIEEMM83uml1+2WSXpBAcp9IUCgCYWA==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT",
++      "dependencies": {
++        "devlop": "^1.0.0",
++        "micromark-util-chunked": "^2.0.0",
++        "micromark-util-symbol": "^2.0.0",
++        "micromark-util-types": "^2.0.0"
++      }
++    },
++    "node_modules/micromark-util-symbol": {
++      "version": "2.0.1",
++      "resolved": "https://registry.npmjs.org/micromark-util-symbol/-/micromark-util-symbol-2.0.1.tgz",
++      "integrity": "sha512-vs5t8Apaud9N28kgCrRUdEed4UJ+wWNvicHLPxCa9ENlYuAY31M0ETy5y1vA33YoNPDFTghEbnh6efaE8h4x0Q==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT"
++    },
++    "node_modules/micromark-util-types": {
++      "version": "2.0.3",
++      "resolved": "https://registry.npmjs.org/micromark-util-types/-/micromark-util-types-2.0.3.tgz",
++      "integrity": "sha512-oxB2Ik03hI0gv+VNn9tnh1t1YEe9MDPptViAEgfdf3YQHsn0pzGTgCdlSCJXcwhqm8phaEuM7zeEu3QQzVBrPg==",
++      "funding": [
++        {
++          "type": "GitHub Sponsors",
++          "url": "https://github.com/sponsors/unifiedjs"
++        },
++        {
++          "type": "OpenCollective",
++          "url": "https://opencollective.com/unified"
++        }
++      ],
++      "license": "MIT"
++    },
+     "node_modules/mime": {
+       "version": "2.6.0",
+       "resolved": "https://registry.npmjs.org/mime/-/mime-2.6.0.tgz",
+@@ -11964,7 +12543,6 @@
        "integrity": "sha512-FP+p8RB8OWpF3YZBCrP5gtADmtXApB5AMLn+vdyA+PyxCjrCs00mjyUozssO33cwDeT3wNGdLxJ5M//YqtHAJw==",
        "dev": true,
        "license": "MIT",
@@ -29334,7 +30404,7 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "minimist": "^1.2.6"
        },
-@@ -12780,7 +12799,6 @@
+@@ -12780,7 +13358,6 @@
        "dev": true,
        "license": "MIT",
        "optional": true,
@@ -29342,7 +30412,7 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "commander": "^9.4.0"
        },
-@@ -12798,7 +12816,6 @@
+@@ -12798,7 +13375,6 @@
        "dev": true,
        "license": "MIT",
        "optional": true,
@@ -29350,7 +30420,7 @@ index 206bfb8..8339058 100644
        "engines": {
          "node": "^12.20.0 || >=14"
        }
-@@ -13261,6 +13278,7 @@
+@@ -13261,6 +13837,7 @@
        "resolved": "https://registry.npmjs.org/react/-/react-19.2.7.tgz",
        "integrity": "sha512-HNe9WslTbXmFK8o8cmwgAeJFSBvt1bPdHCVKtaaV+WlAN36mpT4hcRpwbf3fY56ar2oIXzsBpOAiIRHAdY0OlQ==",
        "license": "MIT",
@@ -29358,7 +30428,7 @@ index 206bfb8..8339058 100644
        "engines": {
          "node": ">=0.10.0"
        }
-@@ -13270,6 +13288,7 @@
+@@ -13270,6 +13847,7 @@
        "resolved": "https://registry.npmjs.org/react-dom/-/react-dom-19.2.7.tgz",
        "integrity": "sha512-t0BRVXvbiE/o20Hfw669rLbMCDWtYZLvmJigy2f0MxsXF+71pxhR3xOkspmsO8h3ZlNzyibAmtCa3l4lYKk6gQ==",
        "license": "MIT",
@@ -29366,7 +30436,7 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "scheduler": "^0.27.0"
        },
-@@ -13566,7 +13585,6 @@
+@@ -13566,7 +14144,6 @@
        "deprecated": "Rimraf versions prior to v4 are no longer supported",
        "dev": true,
        "license": "ISC",
@@ -29374,7 +30444,7 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "glob": "^7.1.3"
        },
-@@ -13698,6 +13716,7 @@
+@@ -13698,6 +14275,7 @@
        "resolved": "https://registry.npmjs.org/rxjs/-/rxjs-7.8.2.tgz",
        "integrity": "sha512-dhKf903U/PQZY6boNNtAGdWbG85WAbjT/1xYoZIC7FAY0yWapOBQVsVrDl58W86//e1VpMNBtRV4MaXfdMySFA==",
        "license": "Apache-2.0",
@@ -29382,7 +30452,7 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "tslib": "^2.1.0"
        }
-@@ -14249,7 +14268,6 @@
+@@ -14249,7 +14827,6 @@
        "integrity": "sha512-yYrrsWnrXMcdsnu/7YMYAofM1ktpL5By7vZhf15CrXijWWrEYZks5AXBudalfSWJLlnen/QUJUB5aoB0kqZUGA==",
        "dev": true,
        "license": "MIT",
@@ -29390,7 +30460,7 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "mkdirp": "^0.5.1",
          "rimraf": "~2.6.2"
-@@ -15126,6 +15144,7 @@
+@@ -15126,6 +15703,7 @@
        "integrity": "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==",
        "dev": true,
        "license": "Apache-2.0",
@@ -29398,7 +30468,27 @@ index 206bfb8..8339058 100644
        "bin": {
          "tsc": "bin/tsc",
          "tsserver": "bin/tsserver"
-@@ -15426,6 +15445,7 @@
+@@ -15212,6 +15790,19 @@
+       "integrity": "sha512-RlwWt1ywVW4WErPGAVHw/rIuJ2+MxvTME0siJ6lk9zBhpDfExDbspe6SRlWT3qU6AucNjotPl9qAJRVjP7guCQ==",
+       "license": "ISC"
+     },
++    "node_modules/unist-util-stringify-position": {
++      "version": "4.0.0",
++      "resolved": "https://registry.npmjs.org/unist-util-stringify-position/-/unist-util-stringify-position-4.0.0.tgz",
++      "integrity": "sha512-0ASV06AAoKCDkS2+xw5RXJywruurpbC4JZSm7nr7MOt1ojAzvyyaO+UxZf18j8FCF6kmzCZKcAgN/yu2gm2XgQ==",
++      "license": "MIT",
++      "dependencies": {
++        "@types/unist": "^3.0.0"
++      },
++      "funding": {
++        "type": "opencollective",
++        "url": "https://opencollective.com/unified"
++      }
++    },
+     "node_modules/universalify": {
+       "version": "0.1.2",
+       "resolved": "https://registry.npmjs.org/universalify/-/universalify-0.1.2.tgz",
+@@ -15426,6 +16017,7 @@
        "integrity": "sha512-AHEzTORMbi7/7aXp7w7KZ5+DCUdSeLsJz0grY8xHpc9DHdYb0vQu6DqJfm2tOw3gDExNgPgnJTXxM6syYFHaCA==",
        "dev": true,
        "license": "MIT",
@@ -29406,7 +30496,7 @@ index 206bfb8..8339058 100644
        "dependencies": {
          "esbuild": "^0.27.0 || ^0.28.0",
          "fdir": "^6.5.0",
-@@ -16394,6 +16414,21 @@
+@@ -16394,6 +16986,21 @@
        "dev": true,
        "license": "ISC"
      },
@@ -29428,7 +30518,7 @@ index 206bfb8..8339058 100644
      "node_modules/yargs": {
        "version": "17.7.3",
        "resolved": "https://registry.npmjs.org/yargs/-/yargs-17.7.3.tgz",
-@@ -16449,6 +16484,7 @@
+@@ -16449,6 +17056,7 @@
        "resolved": "https://registry.npmjs.org/zod/-/zod-4.4.3.tgz",
        "integrity": "sha512-ytENFjIJFl2UwYglde2jchW2Hwm4GJFLDiSXWdTrJQBIN9Fcyp7n4DhxJEiWNAJMV1/BqWfW/kkg71UDcHJyTQ==",
        "license": "MIT",
@@ -29436,7 +30526,7 @@ index 206bfb8..8339058 100644
        "funding": {
          "url": "https://github.com/sponsors/colinhacks"
        }
-@@ -17032,7 +17068,7 @@
+@@ -17032,7 +17640,7 @@
      },
      "vendor/rhwp-core": {
        "name": "@rhwp/core",
