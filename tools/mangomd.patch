@@ -1,16 +1,47 @@
 diff --git a/apps/markdown/package.json b/apps/markdown/package.json
-index c312050..0a391d7 100644
+index c312050..8ffdb74 100644
 --- a/apps/markdown/package.json
 +++ b/apps/markdown/package.json
-@@ -52,6 +52,8 @@
+@@ -26,8 +26,8 @@
+     "@genoffice/ai-search": "*",
+     "@genoffice/docx-engine": "*",
+     "@genoffice/electron-utils": "*",
+-    "@genoffice/odt-engine": "*",
+     "@genoffice/i18n": "*",
++    "@genoffice/odt-engine": "*",
+     "@genoffice/project-store": "*",
+     "@genoffice/ui": "*",
+     "@lezer/highlight": "^1.2.3",
+@@ -49,9 +49,11 @@
+     "@tiptap/react": "3.31.0",
+     "@tiptap/starter-kit": "3.31.0",
+     "@tiptap/suggestion": "3.31.0",
++    "@types/d3-force": "^3.0.10",
      "@types/react": "^19.2.14",
      "@types/react-dom": "^19.2.3",
      "@vitejs/plugin-react": "^5.0.4",
-+    "@types/d3-force": "^3.0.10",
 +    "d3-force": "^3.0.0",
      "electron": "^43.8.10",
      "electron-vite": "^5.0.0",
      "jsdom": "^28.0.0",
+@@ -63,13 +65,14 @@
+   },
+   "author": "GenOffice",
+   "dependencies": {
++    "@genoffice/agent-core": "*",
+     "@genoffice/print-layout": "*",
+     "@tiptap/extension-mathematics": "3.31.0",
+-    "katex": "^0.18.2",
+     "json5": "^2.2.3",
++    "katex": "^0.18.2",
+     "mermaid": "^11.17.2",
+-    "wavedrom": "^3.7.0",
+     "pdfjs-dist": "^6.2.108",
+-    "@genoffice/agent-core": "*"
++    "wavedrom": "^3.7.0",
++    "yaml": "^2.9.1"
+   }
+ }
 diff --git a/apps/markdown/src/main/asset-relocate.ts b/apps/markdown/src/main/asset-relocate.ts
 new file mode 100644
 index 0000000..2b4005f
@@ -606,10 +637,10 @@ index 0000000..76f98d9
 +  })
 +}
 diff --git a/apps/markdown/src/main/markdown-main.ts b/apps/markdown/src/main/markdown-main.ts
-index 8b07137..2e17d1c 100644
+index 8b07137..bd3da45 100644
 --- a/apps/markdown/src/main/markdown-main.ts
 +++ b/apps/markdown/src/main/markdown-main.ts
-@@ -1,5 +1,8 @@
+@@ -1,9 +1,13 @@
 +import { registerExplorer } from './explorer'
 +import { compileSearch, termPattern } from '../shared/search-expression'
 +// MangoMD Markdown main process
@@ -619,7 +650,12 @@ index 8b07137..2e17d1c 100644
  import { basename, dirname, extname, join, relative, resolve } from 'node:path'
  import { pathToFileURL } from 'node:url'
  import {
-@@ -44,15 +47,6 @@ import {
+   BrowserWindow,
++  clipboard,
+   WebContentsView,
+   app,
+   dialog,
+@@ -44,15 +48,6 @@ import {
  } from '@genoffice/electron-utils/print-arranged'
  import { askBeforeMakeAndOpen } from '@genoffice/electron-utils/editor-entrance'
  import { createI18n, getUiLang } from '@genoffice/i18n'
@@ -635,7 +671,7 @@ index 8b07137..2e17d1c 100644
  import { ImageExportSessions } from './image-export'
  import { printMarkdownDocument } from './print-document'
  import { printMarkdownPdf } from './print-pdf'
-@@ -73,6 +67,12 @@ import {
+@@ -73,6 +68,12 @@ import {
    rollbackPreparedSaveAsAssets,
    writeImageIntoOwnedAssets,
  } from './asset-lifecycle'
@@ -648,7 +684,7 @@ index 8b07137..2e17d1c 100644
  import { createMarkdownConversionSession, writeMarkdownConversion } from './conversion-lifecycle'
  import { normalizeMarkdownTheme, type MarkdownTheme } from '../shared/markdown-theme'
  import { confirmOdtReport, exportOdt, odtFilterName } from './odt-export'
-@@ -82,6 +82,7 @@ import { createTextRecovery } from './recovery'
+@@ -82,6 +83,7 @@ import { createTextRecovery } from './recovery'
  import { MARKDOWN_CHANNELS, MAX_PASTED_IMAGE_BYTES } from '../shared/ipc'
  import type {
    ImageHostConfig,
@@ -656,7 +692,7 @@ index 8b07137..2e17d1c 100644
    WikiBacklink,
    WikiCreateNoteRequest,
    WikiCreateNoteResult,
-@@ -96,7 +97,7 @@ import { nodeFs, resolveWikiLinks } from './wiki-resolve'
+@@ -96,7 +98,7 @@ import { nodeFs, resolveWikiLinks } from './wiki-resolve'
  import { listWikiNotes } from './wiki-notes'
  import { createWikiNote } from './wiki-create'
  import { wikiHeads } from './wiki-heads'
@@ -665,7 +701,7 @@ index 8b07137..2e17d1c 100644
  import { rememberWikiFragment, takeWikiFragment } from './wiki-fragment'
  import { isImageHostUsable, normalizeImageHostConfig, uploadImageToHost } from './image-host'
  import {
-@@ -597,9 +598,9 @@ export function configureMarkdownRuntime(paths: RuntimePaths): void {
+@@ -597,9 +599,9 @@ export function configureMarkdownRuntime(paths: RuntimePaths): void {
  /** After a successful Markdown → PDF export: open the file in a PDF tab (shell)
   * or reveal it in the folder (standalone). Tab-opening failure must not
   * report the export itself as failed — the file is already persisted. */
@@ -677,7 +713,7 @@ index 8b07137..2e17d1c 100644
    try {
      if (runtime.openGeneratedPath?.(path)) return
    } catch (err) {
-@@ -610,11 +611,11 @@ function openExportedPdf(path: string): void {
+@@ -610,11 +612,11 @@ function openExportedPdf(path: string): void {
  
  /** Open path per view, queued at tab creation; the renderer consumes it after mount.
   * Kept until the view is destroyed so a reload (View > Reload) consumes it again. */
@@ -691,7 +727,7 @@ index 8b07137..2e17d1c 100644
  /** Unsaved-changes flags mirrored from the renderer; drives the save prompt before closing a tab/window */
  const dirtyByWc = new Set<number>()
  const closeSaveWaiters = new Map<number, (ok: boolean) => void>()
-@@ -1178,28 +1179,7 @@ const imageExports = new ImageExportSessions()
+@@ -1178,28 +1180,7 @@ const imageExports = new ImageExportSessions()
  
  let ipcRegistered = false
  
@@ -721,7 +757,7 @@ index 8b07137..2e17d1c 100644
    if (ipcRegistered) return
    ipcRegistered = true
  
-@@ -1209,7 +1189,7 @@ function registerMarkdownIpc(): void {
+@@ -1209,7 +1190,7 @@ function registerMarkdownIpc(): void {
      const pending = openPathByWc.get(e.sender.id) ?? null
      // the vault root is known from here on: start the index so the backlinks
      // panel and the graph usually find it already built
@@ -730,7 +766,7 @@ index 8b07137..2e17d1c 100644
      return pending
    })
    registerMarkdownSeedIpc({ opensFile: (wcId) => openPathByWc.has(wcId) })
-@@ -1241,7 +1221,38 @@ function registerMarkdownIpc(): void {
+@@ -1241,7 +1222,38 @@ function registerMarkdownIpc(): void {
      const bytes = await readFile(path)
      // The reader's copy: this view's save guard compares against this state
      await rememberDiskState(e.sender.id, path, bytes)
@@ -770,7 +806,7 @@ index 8b07137..2e17d1c 100644
    })
  
    ipcMain.handle(MARKDOWN_CHANNELS.recoveryOpen, (e) => recovery.resolveOpen(e.sender))
-@@ -1250,16 +1261,277 @@ function registerMarkdownIpc(): void {
+@@ -1250,16 +1262,295 @@ function registerMarkdownIpc(): void {
      recovery.writeCopy(e.sender, typeof text === 'string' ? text : null),
    )
  
@@ -1029,6 +1065,24 @@ index 8b07137..2e17d1c 100644
 +    return startDir
 +  }
 +
++  ipcMain.handle('markdown:clear-active-document', e => {
++    if (e.senderFrame !== e.sender.mainFrame) return
++    const id = e.sender.id
++    recovery.dontSave(id)
++    openPathByWc.delete(id)
++    savePathByWc.delete(id)
++    allowedByWc.delete(id)
++    docDiskStates.delete(id)
++    dirtyByWc.delete(id)
++    BrowserWindow.fromWebContents(e.sender)?.setTitle('제목 없음 — MangoMD')
++  })
++  ipcMain.handle('markdown:copy-tab-path', (e, path: string, format: string) => {
++    if (e.senderFrame !== e.sender.mainFrame || typeof path !== 'string') return
++    const absolute = resolve(path)
++    const value = format === 'relative' ? relative(vaultRootForDoc(absolute), absolute)
++      : format === 'obsidian' ? 'obsidian://open?path=' + encodeURIComponent(absolute) : absolute
++    clipboard.writeText(value)
++  })
 +  registerExplorer(id => savePathByWc.get(id) ?? openPathByWc.get(id), vaultRootForDoc)
 +
    ipcMain.handle(
@@ -1051,7 +1105,7 @@ index 8b07137..2e17d1c 100644
          vaultFs,
        )
        // a Map is structured-cloneable but arrives as an empty object; ship the
-@@ -1277,16 +1549,21 @@ function registerMarkdownIpc(): void {
+@@ -1277,16 +1568,21 @@ function registerMarkdownIpc(): void {
      typeof path === 'string' ? takeWikiFragment(path) : '',
    )
  
@@ -1079,7 +1133,7 @@ index 8b07137..2e17d1c 100644
      },
    )
  
-@@ -1299,25 +1576,33 @@ function registerMarkdownIpc(): void {
+@@ -1299,25 +1595,33 @@ function registerMarkdownIpc(): void {
        // saved path wins (Save As moved it), the opened path is the fallback
        const fromPath = savePathByWc.get(e.sender.id) ?? openPathByWc.get(e.sender.id) ?? ''
        const made = await createWikiNote(target, {
@@ -1124,7 +1178,7 @@ index 8b07137..2e17d1c 100644
    )
  
    ipcMain.handle(
-@@ -1378,7 +1663,10 @@ function registerMarkdownIpc(): void {
+@@ -1378,7 +1682,10 @@ function registerMarkdownIpc(): void {
            // the export menu writes). The document keeps its path, unsaved edits
            // and assets; nothing below is a save.
            try {
@@ -1136,7 +1190,7 @@ index 8b07137..2e17d1c 100644
              await writeFile(target, pdf)
              openExportedPdf(target)
              return done({ ok: true, path: target, exported: 'pdf' })
-@@ -1454,6 +1742,7 @@ function registerMarkdownIpc(): void {
+@@ -1454,6 +1761,7 @@ function registerMarkdownIpc(): void {
            }
          }
          if (isNewPath) fileSavedHook?.(e.sender, target)
@@ -1144,7 +1198,7 @@ index 8b07137..2e17d1c 100644
          return done({
            ok: true,
            path: target,
-@@ -1479,9 +1768,153 @@ function registerMarkdownIpc(): void {
+@@ -1479,9 +1787,153 @@ function registerMarkdownIpc(): void {
      })
      const source = picked.filePaths[0]
      if (picked.canceled || !source) return null
@@ -1299,7 +1353,7 @@ index 8b07137..2e17d1c 100644
    ipcMain.handle(
      MARKDOWN_CHANNELS.saveImage,
      async (e, data: { base64?: unknown; ext?: unknown }): Promise<string | null> => {
-@@ -1490,38 +1923,9 @@ function registerMarkdownIpc(): void {
+@@ -1490,38 +1942,9 @@ function registerMarkdownIpc(): void {
        if (!docPath || typeof data?.base64 !== 'string' || !data.base64) return null
        if (!EXPORT_IMAGE_EXTS.includes(ext)) return null
        if (data.base64.length > Math.ceil(MAX_PASTED_IMAGE_BYTES / 3) * 4) return null
@@ -1341,7 +1395,7 @@ index 8b07137..2e17d1c 100644
      },
    )
  
-@@ -1819,8 +2223,9 @@ function registerMarkdownIpc(): void {
+@@ -1819,8 +2242,9 @@ function registerMarkdownIpc(): void {
        const win =
          BrowserWindow.fromWebContents(e.sender) ?? BrowserWindow.getFocusedWindow() ?? undefined
        // Headless export has no dialog to authorize a path; the CLI already chose one.
@@ -1352,7 +1406,7 @@ index 8b07137..2e17d1c 100644
            ? { canceled: false, filePath: request.outPath }
            : await showSaveDialogWithMemory(
                dialog,
-@@ -1833,9 +2238,12 @@ function registerMarkdownIpc(): void {
+@@ -1833,9 +2257,12 @@ function registerMarkdownIpc(): void {
              )
        if (picked.canceled || !picked.filePath) return { ok: true, canceled: true }
        try {
@@ -1367,7 +1421,7 @@ index 8b07137..2e17d1c 100644
          return { ok: true, path: picked.filePath }
        } catch (err) {
          return { ok: false, error: err instanceof Error ? err.message : String(err) }
-@@ -1983,7 +2391,10 @@ function registerMarkdownIpc(): void {
+@@ -1983,7 +2410,10 @@ function registerMarkdownIpc(): void {
              String(request.suggestedName || tm('untitledFile')),
            )
          }
@@ -1379,7 +1433,7 @@ index 8b07137..2e17d1c 100644
          if (e.sender.isDestroyed()) throw new Error('Document closed during export')
          return { ok: true, id, pdfBase64: pdf.toString('base64') }
        } catch (err) {
-@@ -2052,7 +2463,7 @@ function registerMarkdownIpc(): void {
+@@ -2052,7 +2482,7 @@ function registerMarkdownIpc(): void {
    ipcMain.handle(MARKDOWN_CHANNELS.getLanguage, () => getUiLang())
  }
  
@@ -1697,7 +1751,7 @@ index 20ae7ca..2b1f54c 100644
      if (hit) out.set(item.raw, { path: hit, fragment: item.fragment, found: true })
      else remaining.push(item)
 diff --git a/apps/markdown/src/preload/index.ts b/apps/markdown/src/preload/index.ts
-index 9e79b3e..7b8ebc4 100644
+index 9e79b3e..1d92db0 100644
 --- a/apps/markdown/src/preload/index.ts
 +++ b/apps/markdown/src/preload/index.ts
 @@ -1,28 +1,13 @@
@@ -1815,11 +1869,13 @@ index 9e79b3e..7b8ebc4 100644
    consumePending: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.consumePending),
    takeSeed: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.seedTake),
    takeNoteAppend: () =>
-@@ -115,6 +28,24 @@ const api: MarkdownApi = {
+@@ -115,6 +28,26 @@ const api: MarkdownApi = {
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.noteAppendReady, listener)
    },
    openSourcePath: (path: string) => ipcRenderer.invoke('home:open-path', path),
 +  openInNewWindow: (path, token, move) => ipcRenderer.invoke('home:open-path-new-window', path, token, move),
++  clearActiveDocument: () => ipcRenderer.invoke('markdown:clear-active-document'),
++  copyTabPath: (path, format) => ipcRenderer.invoke('markdown:copy-tab-path', path, format),
 +  offerTab: (token, tab) => ipcRenderer.send(MARKDOWN_CHANNELS.tabOffer, token, tab),
 +  claimTab: (token) => ipcRenderer.invoke(MARKDOWN_CHANNELS.tabClaim, token),
 +  finishTab: (token, accepted) => ipcRenderer.invoke(MARKDOWN_CHANNELS.tabFinish, token, accepted),
@@ -1840,7 +1896,7 @@ index 9e79b3e..7b8ebc4 100644
    resolveWikiLinks: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.resolveWikiLinks, request),
    rememberWikiFragment: (path, fragment) =>
      ipcRenderer.invoke(MARKDOWN_CHANNELS.rememberWikiFragment, path, fragment),
-@@ -124,7 +55,9 @@ const api: MarkdownApi = {
+@@ -124,7 +57,9 @@ const api: MarkdownApi = {
    wikiHeads: (request) => ipcRenderer.invoke(MARKDOWN_CHANNELS.wikiHeads, request),
    wikiBacklinks: (path: string) => ipcRenderer.invoke(MARKDOWN_CHANNELS.wikiBacklinks, path),
    wikiTags: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.wikiTags),
@@ -1851,7 +1907,7 @@ index 9e79b3e..7b8ebc4 100644
    consumeHeadlessExport: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.consumeHeadlessExport),
    headlessExportDone: (result: { ok: boolean; error?: string }) =>
      ipcRenderer.send(MARKDOWN_CHANNELS.headlessExportDone, result),
-@@ -165,6 +98,11 @@ const api: MarkdownApi = {
+@@ -165,6 +100,11 @@ const api: MarkdownApi = {
    saveImage: (data) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImage, data),
    readImage: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.readImage, src),
    saveImageAs: (src) => ipcRenderer.invoke(MARKDOWN_CHANNELS.saveImageAs, src),
@@ -1863,7 +1919,7 @@ index 9e79b3e..7b8ebc4 100644
    getMarkdownTheme: async () => {
      const result: unknown = await ipcRenderer.invoke(MARKDOWN_CHANNELS.getMarkdownTheme)
      return normalizeMarkdownTheme(result)
-@@ -211,6 +149,7 @@ const api: MarkdownApi = {
+@@ -211,6 +151,7 @@ const api: MarkdownApi = {
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.languageChanged, listener)
    },
    getTheme: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.getTheme),
@@ -1871,7 +1927,7 @@ index 9e79b3e..7b8ebc4 100644
    onThemeChanged: (handler) => {
      const listener = (_e: Electron.IpcRendererEvent, theme: UiTheme) => handler(theme)
      ipcRenderer.on(MARKDOWN_CHANNELS.themeChanged, listener)
-@@ -231,73 +170,25 @@ const api: MarkdownApi = {
+@@ -231,73 +172,25 @@ const api: MarkdownApi = {
      ipcRenderer.on(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
    },
@@ -1957,7 +2013,7 @@ index 9e79b3e..7b8ebc4 100644
 +    .catch(() => window.alert('연결 프로그램에서 파일을 열 수 없습니다.'))
 +})
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..ab9c3ac 100644
+index a202798..25c5b6e 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -55,7 +55,7 @@ import { readSourceText, writeSourceText, type SourceTextFormat } from '../share
@@ -1981,9 +2037,9 @@ index a202798..ab9c3ac 100644
 -import { TagsPane } from './components/TagsPane'
 -import { GraphView } from './components/GraphView'
 +import { FrontmatterPanel } from './components/FrontmatterPanel'
-+import { DocTagsBar } from './components/DocTagsBar'
++import { collectDocTags } from './components/DocTagsBar'
 +import { DocumentSplit, type DocumentSplitHandle } from './components/DocumentSplit'
-+import { DocTabBar, type DocTabItem } from './components/DocTabBar'
++import { DocTabBar, type DocTabItem, type CloseAction } from './components/DocTabBar'
 +import { RightInspectorPane, type RightInspectorTab } from './components/RightInspectorPane'
 +import { findInDoc, selectAndCenterMatch } from './components/SearchPane'
  import { ToastHost } from './components/toast'
@@ -2063,14 +2119,13 @@ index a202798..ab9c3ac 100644
    const [saveState, setSaveState] = useState<SaveState>('idle')
    const exportingImagesRef = useRef(false)
    /** Save As hands Word/ODT/page-image targets to the export code defined below it */
-@@ -207,8 +255,44 @@ export default function App() {
+@@ -207,8 +255,43 @@ export default function App() {
    } | null>(null)
    const [slashState, setSlashState] = useState<SlashMenuState | null>(null)
    const [wikiSuggestState, setWikiSuggestState] = useState<WikiSuggestState | null>(null)
 -  const [fmOpen, setFmOpen] = useState(false)
    const [fmText, setFmText] = useState('')
-+  const [docFmOpen, setDocFmOpen] = useState(false)
-+  const [docTagsOpen, setDocTagsOpen] = useState(false)
++  const [docFmOpen, setDocFmOpen] = useState(true)
 +  const [rightPanelOpen, setRightPanelOpen] = useState(false)
 +  const [rightPanelTab, setRightPanelTab] = useState<RightInspectorTab>(() => {
 +    const saved = localStorage.getItem('mdapp.rightPanelTab')
@@ -2109,7 +2164,7 @@ index a202798..ab9c3ac 100644
    // Persisted so a closed AI panel stays closed on next launch (docs/slides parity)
    const [aiOpen, setAiOpen] = useState(() => aiPanelInitiallyOpen('mdapp.showAi'))
    // In a split, a secondary pane's panel is forced to the rail; the focus pane keeps its own state
-@@ -227,17 +311,115 @@ export default function App() {
+@@ -227,17 +310,115 @@ export default function App() {
    const [autoSave, setAutoSave] = useAutoSavePref('mdapp.autoSave', window.markdownApi)
    const [showFind, setShowFind] = useState(false)
    const [findFocus, setFindFocus] = useState<FindFocusRequest>({ field: 'find', nonce: 0 })
@@ -2232,7 +2287,7 @@ index a202798..ab9c3ac 100644
    const sourceViewOpenRef = useRef(false)
    const pendingSourceRef = useRef<string | null>(null)
    const sourceApplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-@@ -332,6 +514,20 @@ export default function App() {
+@@ -332,6 +513,20 @@ export default function App() {
      })()
    }, [])
  
@@ -2253,7 +2308,7 @@ index a202798..ab9c3ac 100644
    /**
     * Land on the heading a wiki link pointed at. The fragment waited in main
     * for this path — the shell activates an open tab without waking anything —
-@@ -372,7 +568,7 @@ export default function App() {
+@@ -372,7 +567,7 @@ export default function App() {
            return
          }
          void window.markdownApi.rememberWikiFragment(result.path, result.fragment)
@@ -2262,7 +2317,7 @@ index a202798..ab9c3ac 100644
          // a link into the note already on screen opens no tab; jump here
          if (filePathRef.current === result.path) jumpToWikiFragment(result.path)
        })
-@@ -396,13 +592,35 @@ export default function App() {
+@@ -396,13 +591,35 @@ export default function App() {
      return buildExtensions({
        slashController: controller,
        slashItems: () =>
@@ -2300,7 +2355,7 @@ index a202798..ab9c3ac 100644
            // a link into the note already on screen opens no tab; jump here
            if (filePathRef.current === path) jumpToWikiFragment(path)
          },
-@@ -423,8 +641,28 @@ export default function App() {
+@@ -423,8 +640,28 @@ export default function App() {
          onCopied: (link) => showToast(translate('blockLinkCopied', { link })),
          onNothing: () => showToast(translate('blockLinkNone'), 'error'),
        },
@@ -2330,7 +2385,7 @@ index a202798..ab9c3ac 100644
  
    // status-bar text statistics: Word's CJK counting rule (asian chars count
    // one by one, non-asian words by whitespace) shared with the docs status bar
-@@ -457,20 +695,55 @@ export default function App() {
+@@ -457,20 +694,55 @@ export default function App() {
      })
    }, [editor, spellcheck])
  
@@ -2394,7 +2449,7 @@ index a202798..ab9c3ac 100644
    /**
     * Read `path` and put it on the surface its extension calls for. Shared by
     * the initial load and by a rename that crossed surfaces, so a file cannot
-@@ -495,7 +768,6 @@ export default function App() {
+@@ -495,7 +767,6 @@ export default function App() {
          setDocStats(statsOf(text))
          setFilePath(path)
          setFmText('')
@@ -2402,7 +2457,7 @@ index a202798..ab9c3ac 100644
          setOutlineItems([])
          return
        }
-@@ -523,7 +795,6 @@ export default function App() {
+@@ -523,7 +794,6 @@ export default function App() {
        setFilePath(path)
        const inner = frontmatterInner(envelope.frontmatter)
        setFmText(inner)
@@ -2410,7 +2465,7 @@ index a202798..ab9c3ac 100644
      },
      [editor, roundTripEnabled],
    )
-@@ -539,8 +810,12 @@ export default function App() {
+@@ -539,8 +809,12 @@ export default function App() {
          // any content loads; the original path stays the save target
          const recovered = (await window.markdownApi.recoveryOpen?.()) ?? null
          if (cancelled) return
@@ -2424,7 +2479,7 @@ index a202798..ab9c3ac 100644
            if (cancelled) return
            loadFromPath(path, raw)
            jumpToWikiFragment(path)
-@@ -564,7 +839,11 @@ export default function App() {
+@@ -564,7 +838,11 @@ export default function App() {
          statusRef.current = 'ready'
          setStatus('ready')
          // a restored copy is unsaved work: the file on disk is untouched
@@ -2437,7 +2492,7 @@ index a202798..ab9c3ac 100644
        } catch (err) {
          console.error('[markdown] load failed:', err)
          if (!cancelled) {
-@@ -664,15 +943,11 @@ export default function App() {
+@@ -664,15 +942,11 @@ export default function App() {
      pendingSourceRef.current = null
      const current = editorRef.current
      if (!current || statusRef.current !== 'ready') return
@@ -2453,7 +2508,7 @@ index a202798..ab9c3ac 100644
    }, [])
  
    const closeSource = useCallback(() => {
-@@ -745,15 +1020,18 @@ export default function App() {
+@@ -745,15 +1019,18 @@ export default function App() {
    // re-parse is debounced; the pane itself updates immediately.
    const onSourceChange = useCallback(
      (text: string) => {
@@ -2472,7 +2527,7 @@ index a202798..ab9c3ac 100644
  
    const onSourceFocusChange = useCallback(() => {
      flushSource()
-@@ -827,9 +1105,14 @@ export default function App() {
+@@ -827,9 +1104,14 @@ export default function App() {
          const imageSources = imageSourcesFromEditor(current)
          // Save As can write the rendered document as a PDF instead; the HTML
          // comes from what is on screen (pending edits included)
@@ -2488,7 +2543,7 @@ index a202798..ab9c3ac 100644
              : undefined
          const result = await window.markdownApi.save({
            text,
-@@ -837,7 +1120,7 @@ export default function App() {
+@@ -837,7 +1119,7 @@ export default function App() {
            mode,
            suggestedName,
            auto,
@@ -2497,7 +2552,7 @@ index a202798..ab9c3ac 100644
          })
          if (result.ok && 'path' in result) {
            // A PDF target is an export of this document: its path, unsaved edits
-@@ -851,6 +1134,10 @@ export default function App() {
+@@ -851,6 +1133,10 @@ export default function App() {
            // keeps its path and unsaved edits like the PDF answer above
            if (result.exportAs) {
              setSaveState('idle')
@@ -2508,7 +2563,7 @@ index a202798..ab9c3ac 100644
              void runExportRef.current(result.exportAs, undefined, result.path)
              return true
            }
-@@ -950,11 +1237,13 @@ export default function App() {
+@@ -950,11 +1236,13 @@ export default function App() {
                ),
              ].map((image) => image.decode().catch(() => {})),
            )
@@ -2523,7 +2578,7 @@ index a202798..ab9c3ac 100644
            )
            if (!result.ok) throw new Error(result.error)
            if ('canceled' in result) {
-@@ -978,10 +1267,12 @@ export default function App() {
+@@ -978,10 +1266,12 @@ export default function App() {
        }
        try {
          if (format === 'pdf') {
@@ -2537,7 +2592,7 @@ index a202798..ab9c3ac 100644
              ...(outPath ? { outPath } : {}),
            })
            if (!result.ok) console.error('[markdown] pdf export failed:', result.error)
-@@ -1099,9 +1390,10 @@ export default function App() {
+@@ -1099,9 +1389,10 @@ export default function App() {
      } else {
        selectionRoot = selectionPrintRoot(current.view)
      }
@@ -2550,7 +2605,7 @@ index a202798..ab9c3ac 100644
        title,
      }
    }, [sourceMode])
-@@ -1126,7 +1418,7 @@ export default function App() {
+@@ -1126,7 +1417,7 @@ export default function App() {
          editor: {
            html: snap.html,
            pages: null,
@@ -2559,7 +2614,7 @@ index a202798..ab9c3ac 100644
            name: snap.title,
          },
          job: { deviceName: '', copies: 1, collate: true, duplex: 'simplex' },
-@@ -1148,7 +1440,7 @@ export default function App() {
+@@ -1148,7 +1439,7 @@ export default function App() {
      try {
        const res = await window.markdownApi.renderPrintPreview({
          html: snap.html,
@@ -2568,7 +2623,7 @@ index a202798..ab9c3ac 100644
        })
        if (!res.ok) return null
        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-@@ -1170,11 +1462,120 @@ export default function App() {
+@@ -1170,11 +1461,120 @@ export default function App() {
      }
    }, [runExport, printDoc])
  
@@ -2694,7 +2749,7 @@ index a202798..ab9c3ac 100644
  
    useEffect(() => {
      const offSave = window.markdownApi.onSaveRequest((mode) => {
-@@ -1276,7 +1677,7 @@ export default function App() {
+@@ -1276,7 +1676,7 @@ export default function App() {
        } else if (key === 'o' && event.shiftKey) {
          // VS Code's document-symbol shortcut: the heading outline
          event.preventDefault()
@@ -2703,7 +2758,7 @@ index a202798..ab9c3ac 100644
        } else if (key === '=' || key === '+') {
          event.preventDefault()
          zoomIn()
-@@ -1428,7 +1829,6 @@ export default function App() {
+@@ -1428,7 +1828,6 @@ export default function App() {
      getFrontmatter: () => frontmatterInner(envelopeRef.current.frontmatter),
      setFrontmatter: (inner) => {
        onFrontmatterChange(inner)
@@ -2711,7 +2766,7 @@ index a202798..ab9c3ac 100644
      },
      // snapshots carry body + the raw frontmatter block (structured, no
      // file-text round-trip) so a rollback also reverts set_frontmatter and
-@@ -1443,7 +1843,6 @@ export default function App() {
+@@ -1443,7 +1842,6 @@ export default function App() {
        envelopeRef.current.frontmatter = snapshot.frontmatter
        const inner = frontmatterInner(snapshot.frontmatter)
        setFmText(inner)
@@ -2719,9 +2774,11 @@ index a202798..ab9c3ac 100644
        current.commands.setContent(snapshot.body, { contentType: 'markdown' })
        sourceMapRef.current = buildSourceMap(current, current.state.doc, snapshot.body)
        markDirty()
-@@ -1457,6 +1856,202 @@ export default function App() {
+@@ -1456,7 +1854,235 @@ export default function App() {
+     },
    }
  
++  const inlineDocTags = useMemo(() => docFmOpen ? collectDocTags('', editor) : [], [docFmOpen, editor, editor?.state.doc])
    const fileName = filePath ? filePath.replace(/^.*[/\\]/, '') : null
 +
 +  // Keep openTabs synchronized with the active filePath & dirty state
@@ -2742,6 +2799,7 @@ index a202798..ab9c3ac 100644
 +    })
 +  }, [filePath, dirty])
 +
++  const sourceTabs = useRef(new Set<string>())
 +  const captureTab = useCallback((tab: DocTabItem): DocTabItem => {
 +    if (tab.path !== filePathRef.current) return tab
 +    const dirty = dirtyRef.current || pendingSourceRef.current !== null
@@ -2769,6 +2827,10 @@ index a202798..ab9c3ac 100644
 +        else jumpToWikiFragment(targetPath)
 +        return true
 +      }
++      if (curPath) {
++        if (sourceViewOpenRef.current) sourceTabs.current.add(norm(curPath))
++        else sourceTabs.current.delete(norm(curPath))
++      }
 +      // Snapshot unsaved edits of the outgoing tab so switching tabs never loses work
 +      if (curPath && dirtyRef.current) {
 +        const snap = captureTab({ path: curPath, title: '', dirty: true }).draftText
@@ -2791,6 +2853,10 @@ index a202798..ab9c3ac 100644
 +      const textToLoad = existing?.draftText !== undefined ? existing.draftText : res.text
 +      const isStillDirty = existing?.draftText !== undefined
 +      loadFromPath(resolvedPath, textToLoad)
++      if (sourceTabs.current.has(norm(resolvedPath))) {
++        setSourceText(textToLoad)
++        setSourceViewOpen(true)
++      }
 +      dirtyRef.current = isStillDirty
 +      window.markdownApi.setDirty(isStillDirty)
 +      setDirty(isStillDirty)
@@ -2899,17 +2965,39 @@ index a202798..ab9c3ac 100644
 +    }
 +  }), [captureTab, closeDocTab])
 +
-+  const closeOtherDocTabs = useCallback(
-+    (keepPath: string) => {
-+      const norm = (p: string) => p.replaceAll('\\', '/').toLowerCase()
-+      const keepKey = norm(keepPath)
-+      setOpenTabs((prev) => prev.filter((t) => norm(t.path) === keepKey))
-+      if (!filePathRef.current || norm(filePathRef.current) !== keepKey) {
-+        openNoteInTab(keepPath)
-+      }
-+    },
-+    [openNoteInTab],
-+  )
++  const closeTabs = async (path: string, action: CloseAction) => {
++    if (savingRef.current) return
++    const tabs = openTabsRef.current
++    const index = tabs.findIndex(tab => tab.path === path)
++    if (index < 0) return
++    const closing = tabs.filter((tab, i) => action === 'all' || (action === 'after' ? i > index :
++      action === 'others' ? tab.path !== path : tab.path === path))
++    if (!closing.length) return
++    const dirtyTabs = closing.filter(tab => captureTab(tab).dirty)
++    if (dirtyTabs.length && !window.confirm(dirtyTabs.map(tab => tab.title).join(', ') + '\n저장하지 않은 변경 사항을 버리고 닫을까요?')) return
++    const remaining = tabs.filter(tab => !closing.includes(tab))
++    if (!remaining.length) {
++      await window.markdownApi.clearActiveDocument()
++      loadFromPath(null, '')
++      dirtyRef.current = false
++      setDirty(false)
++      window.markdownApi.setDirty(false)
++      setSaveState('idle')
++    } else if (!remaining.some(tab => tab.path === filePathRef.current)) {
++      const next = remaining[Math.min(index, remaining.length - 1)]!
++      if (!await openNoteInTab(next.path)) return
++    }
++    for (const tab of closing) sourceTabs.current.delete(tab.path.replaceAll('\\', '/').toLowerCase())
++    setOpenTabs(remaining)
++  }
++
++  const setTabMode = async (path: string, source: boolean) => {
++    if (path !== filePathRef.current && !await openNoteInTab(path)) return
++    setSplitViewOpen(false)
++    if (source) {
++      if (!sourceViewOpenRef.current || path !== filePath) openSource()
++    } else closeSource()
++  }
 +
 +  const openTabInNewWindow = async (targetPath: string, move: boolean) => {
 +    const tab = openTabsRef.current.find(item => item.path === targetPath)
@@ -2922,7 +3010,7 @@ index a202798..ab9c3ac 100644
    /**
     * The document as a skill's template (spec 5.7): a .md, .markdown or .txt
     * file, or a new one, as a save would write it now. A redaction mark the
-@@ -1514,9 +2109,14 @@ export default function App() {
+@@ -1514,9 +2140,14 @@ export default function App() {
      replaceAll: t('replaceAll'),
    }
  
@@ -2937,7 +3025,7 @@ index a202798..ab9c3ac 100644
          <div className="center-note">{t('loadError')}</div>
        </div>
      )
-@@ -1525,12 +2125,14 @@ export default function App() {
+@@ -1525,12 +2156,14 @@ export default function App() {
    return (
      <div className={`app${presenting ? ' md-presenting' : ''}`}>
        <Ribbon
@@ -2952,7 +3040,7 @@ index a202798..ab9c3ac 100644
          autoSave={autoSave}
          onToggleAutoSave={setAutoSave}
          imageEnabled={Boolean(filePath)}
-@@ -1539,18 +2141,41 @@ export default function App() {
+@@ -1539,18 +2172,39 @@ export default function App() {
          editorFont={editorFont}
          onEditorFont={pickEditorFont}
          onInsertImage={insertImage}
@@ -2994,17 +3082,15 @@ index a202798..ab9c3ac 100644
 +        outlineOpen={rightPanelOpen && rightPanelTab === 'outline'}
 +        onToggleOutline={() => toggleRightTab('outline')}
 +        backlinksOpen={rightPanelOpen && rightPanelTab === 'backlinks'}
-+        tagsOpen={docTagsOpen}
 +        graphOpen={rightPanelOpen && rightPanelTab === 'graph'}
 +        rightPanelOpen={rightPanelOpen}
 +        onToggleRightPanel={toggleRightPanel}
 +        onToggleBacklinks={() => toggleRightTab('backlinks')}
-+        onToggleTags={() => setDocTagsOpen((v) => !v)}
 +        onOpenGraph={() => toggleRightTab('graph')}
          onCopyBlockLink={() => editor?.commands.copyBlockLink()}
          spellcheck={spellcheck}
          onToggleSpellcheck={() => setSpellcheck((v) => !v)}
-@@ -1573,9 +2198,14 @@ export default function App() {
+@@ -1573,9 +2227,14 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -3020,7 +3106,7 @@ index a202798..ab9c3ac 100644
          {aiOn && (
            <div
              className={`ai-dock${aiPanelOpen ? '' : ' collapsed'}${
-@@ -1611,24 +2241,43 @@ export default function App() {
+@@ -1611,24 +2270,45 @@ export default function App() {
              )}
            </div>
          )}
@@ -3062,16 +3148,18 @@ index a202798..ab9c3ac 100644
 +              onOffer={offerTab}
 +              onReceive={receiveTab}
 +              onSelect={openNoteInTab}
-+              onClose={closeDocTab}
-+              onReorder={(source, target) => setOpenTabs(tabs => {
-+                const from = tabs.findIndex(tab => tab.path === source)
-+                const to = tabs.findIndex(tab => tab.path === target)
-+                if (from < 0 || to < 0 || from === to) return tabs
-+                const ordered = [...tabs]
-+                ordered.splice(to, 0, ordered.splice(from, 1)[0]!)
++              onClose={path => void closeTabs(path, 'one')}
++              onReorder={(source, before) => setOpenTabs(tabs => {
++                const tab = tabs.find(item => item.path === source)
++                if (!tab || source === before) return tabs
++                const ordered = tabs.filter(item => item !== tab)
++                const at = ordered.findIndex(item => item.path === before)
++                ordered.splice(at < 0 ? ordered.length : at, 0, tab)
 +                return ordered
 +              })}
-+              onCloseOthers={closeOtherDocTabs}
++              onCloseGroup={closeTabs}
++              onMode={setTabMode}
++              sourceFor={path => path === filePath ? sourceMode || sourceViewOpen : sourceTabs.current.has(path.replaceAll('\\', '/').toLowerCase()) || !/\.(md|markdown)$/i.test(path)}
 +              onOpenInNewWindow={openTabInNewWindow}
 +              onSplit={(path, axis) => void splitDocuments.current?.open(path, axis)}
 +            />
@@ -3079,7 +3167,7 @@ index a202798..ab9c3ac 100644
            {showFind && findTarget && (
              <FindPanel
                target={findTarget}
-@@ -1643,6 +2292,17 @@ export default function App() {
+@@ -1643,6 +2323,17 @@ export default function App() {
                editor still owns a live ProseMirror view, and unmounting
                EditorContent tears it down, so the canvas stays mounted and only
                hidden while SourcePane sits beside it. */}
@@ -3097,7 +3185,7 @@ index a202798..ab9c3ac 100644
            {sourceMode ? (
              <div className="source-editor">
                <PlainTextEditor
-@@ -1658,25 +2318,127 @@ export default function App() {
+@@ -1658,25 +2349,121 @@ export default function App() {
                />
              </div>
            ) : (
@@ -3178,15 +3266,9 @@ index a202798..ab9c3ac 100644
 +                      })}
 +                    </div>
 +                  )}
-+                  {docFmOpen && <FrontmatterPanel value={fmText} onChange={onFrontmatterChange} />}
-+                  {docTagsOpen && (
-+                    <DocTagsBar
-+                      fmText={fmText}
-+                      editor={editor}
-+                      onFrontmatterChange={onFrontmatterChange}
-+                      onOpenTagsPanel={() => selectRightTab('tags')}
-+                    />
-+                  )}
++                  {docFmOpen && <FrontmatterPanel key={filePath ?? ''} path={filePath}
++                    value={fmText} onChange={onFrontmatterChange}
++                    inlineTags={inlineDocTags} onOpenTags={() => selectRightTab('tags')} />}
                    <EditorContent editor={editor} />
 +                  {pageViewPrefs.enabled && pageViewPrefs.footerText.trim() && (
 +                    <div className="md-pv-page-footer" aria-hidden="true">
@@ -3231,7 +3313,7 @@ index a202798..ab9c3ac 100644
            <footer className="status-bar">
              <div className="status-left">
                {quickPrintNotice && (
-@@ -1696,6 +2458,16 @@ export default function App() {
+@@ -1696,6 +2483,16 @@ export default function App() {
                    {t('statusChars', {
                      n: docStats.chars,
                    })}
@@ -3248,7 +3330,7 @@ index a202798..ab9c3ac 100644
                  </span>
                )}
              </div>
-@@ -1735,6 +2507,20 @@ export default function App() {
+@@ -1735,6 +2532,20 @@ export default function App() {
              </div>
            </footer>
          </div>
@@ -3269,7 +3351,7 @@ index a202798..ab9c3ac 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1748,16 +2534,6 @@ export default function App() {
+@@ -1748,16 +2559,6 @@ export default function App() {
        )}
        <RedactMenu editor={editor} enabled={redactEnabled && aiOn} />
        <ToastHost />
@@ -3286,7 +3368,7 @@ index a202798..ab9c3ac 100644
        {imageHostOpen && (
          <ImageHostDialog onClose={() => setImageHostOpen(false)} onSaved={() => {}} />
        )}
-@@ -1781,6 +2557,75 @@ export default function App() {
+@@ -1781,6 +2582,74 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -3349,7 +3431,6 @@ index a202798..ab9c3ac 100644
 +          onToggleOutline: () => toggleRightTab('outline'),
 +          onToggleFrontmatter: () => setDocFmOpen((v) => !v),
 +          onToggleBacklinks: () => toggleRightTab('backlinks'),
-+          onToggleTags: () => setDocTagsOpen((v) => !v),
 +          onOpenGraph: () => toggleRightTab('graph'),
 +          onToggleSpellcheck: () => setSpellcheck((v) => !v),
 +          onCopyBlockLink: () => editor?.commands.copyBlockLink(),
@@ -3362,7 +3443,7 @@ index a202798..ab9c3ac 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2643,7 @@ export default function App() {
+@@ -1798,6 +2667,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -3788,10 +3869,10 @@ index 0000000..6155f3f
 +}
 diff --git a/apps/markdown/src/renderer/components/DocTabBar.tsx b/apps/markdown/src/renderer/components/DocTabBar.tsx
 new file mode 100644
-index 0000000..1de2d0e
+index 0000000..8eb3d5e
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/DocTabBar.tsx
-@@ -0,0 +1,266 @@
+@@ -0,0 +1,360 @@
 +import { SystemFileIcon } from './SystemFileIcon'
 +import { useEffect, useRef, useState } from 'react'
 +
@@ -3800,6 +3881,39 @@ index 0000000..1de2d0e
 +export type DocTabItem = DocumentTab
 +const tabFormat = 'application/x-mangomd-tab'
 +
++export type CloseAction = 'one' | 'others' | 'after' | 'all'
++
++const icons = {
++  one: 'M6 6l12 12M18 6 6 18',
++  others: 'M3 5h12v14H3zM18 8l4 6m0-6-4 6',
++  after: 'M3 4v16m4-8h8m-4-4 4 4-4 4m6-9 5 10m0-10-5 10',
++  all: 'M3 15V4h14m-10 5h14v12H7zm4 3 6 6m0-6-6 6',
++  edit: 'm4 16-1 5 5-1L20 8l-4-4zM13 7l4 4',
++  source: 'm8 6-6 6 6 6m8-12 6 6-6 6m-3-16-3 20',
++  move: 'M10 4h11v11m0-11-9 9M7 7H3v14h14v-4',
++  copyWindow: 'M8 3h13v13H8zM4 8H2v14h14v-3',
++  right: 'M3 4h18v16H3zm9 0v16',
++  bottom: 'M3 4h18v16H3zm0 8h18',
++  path: 'M8 6H4v15h14v-3M8 3h13v14H8z',
++}
++function MenuIcon({ name }: { name: keyof typeof icons }) {
++  return (
++    <svg
++      width="16"
++      height="16"
++      viewBox="0 0 24 24"
++      fill="none"
++      stroke="currentColor"
++      strokeWidth="1.6"
++      strokeLinecap="round"
++      strokeLinejoin="round"
++      aria-hidden="true"
++    >
++      <path d={icons[name]} />
++    </svg>
++  )
++}
++
 +interface Props {
 +  tabs: ReadonlyArray<DocTabItem>
 +  activePath: string | null
@@ -3807,8 +3921,10 @@ index 0000000..1de2d0e
 +  onClose: (path: string) => void
 +  onOffer: (tab: DocTabItem) => string | null
 +  onReceive: (token: string, before?: string) => void
-+  onReorder: (source: string, target: string) => void
-+  onCloseOthers: (path: string) => void
++  onReorder: (source: string, before?: string) => void
++  onCloseGroup: (path: string, action: CloseAction) => void
++  onMode: (path: string, source: boolean) => void
++  sourceFor: (path: string) => boolean
 +  onOpenInNewWindow: (path: string, move: boolean) => void
 +  onSplit: (path: string, axis: 'right' | 'bottom') => void
 +}
@@ -3839,12 +3955,15 @@ index 0000000..1de2d0e
 +  onReorder,
 +  onOffer,
 +  onReceive,
-+  onCloseOthers,
++  onCloseGroup,
++  onMode,
++  sourceFor,
 +  onOpenInNewWindow,
 +  onSplit,
 +}: Props) {
 +  const dragging = useRef<string | null>(null)
-+  const [over, setOver] = useState<string | null>(null)
++  const [slot, setSlot] = useState<number | null>(null)
++  const [pathMenu, setPathMenu] = useState(false)
 +  const [menu, setMenu] = useState<ContextMenuState | null>(null)
 +  const [hoverTip, setHoverTip] = useState<HoverTipState | null>(null)
 +
@@ -3886,48 +4005,89 @@ index 0000000..1de2d0e
 +    })
 +  }
 +
++  function insertionSlot(event: React.DragEvent) {
++    const elements = event.currentTarget.querySelectorAll<HTMLElement>('.md-doc-tab')
++    const index = Array.from(elements).findIndex((el) => {
++      const rect = el.getBoundingClientRect()
++      return event.clientX < rect.left + rect.width / 2
++    })
++    return index < 0 ? tabs.length : index
++  }
++
++  const action = (
++    label: string,
++    icon: keyof typeof icons,
++    run: () => void,
++    disabled = false,
++    checked = false,
++  ) => (
++    <button
++      type="button"
++      role="menuitem"
++      className="md-doc-tab-menu-item"
++      disabled={disabled}
++      onClick={() => {
++        setMenu(null)
++        run()
++      }}
++    >
++      <MenuIcon name={icon} />
++      {label}
++      {checked && <span className="md-menu-tick">✓</span>}
++    </button>
++  )
 +  return (
-+    <div className="md-doc-tabbar" role="tablist" aria-label="열린 문서 탭"
-+      onDragOver={allowDrop}
-+      onDrop={event => {
++    <div
++      className="md-doc-tabbar"
++      role="tablist"
++      aria-label="열린 문서 탭"
++      onDragOver={(event) => {
++        if (allowDrop(event)) {
++          setHoverTip(null)
++          setSlot(insertionSlot(event))
++        }
++      }}
++      onDragLeave={(event) => {
++        if (!(
++          event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)
++        ))
++          setSlot(null)
++      }}
++      onDrop={(event) => {
 +        if (!allowDrop(event)) return
-+        if (dragging.current && tabs.length) onReorder(dragging.current, tabs[tabs.length - 1]!.path)
-+        else onReceive(event.dataTransfer.getData(tabFormat))
++        const before = tabs[insertionSlot(event)]?.path
++        if (dragging.current) onReorder(dragging.current, before)
++        else onReceive(event.dataTransfer.getData(tabFormat), before)
 +        dragging.current = null
-+        setOver(null)
-+      }}>
++        setSlot(null)
++      }}
++    >
 +      <div className="md-doc-tabbar-scroll">
-+        {tabs.map((tab) => {
++        {tabs.map((tab, index) => {
 +          const isActive = norm(tab.path) === activeNorm
 +          return (
 +            <div
 +              key={tab.path}
 +              role="tab"
 +              aria-selected={isActive}
-+              className={`md-doc-tab${isActive ? ' active' : ''}${over === tab.path ? ' drag-target' : ''}`}
++              className={`md-doc-tab${isActive ? ' active' : ''}${slot === index ? ' drop-before' : slot === tabs.length && index === tabs.length - 1 ? ' drop-after' : ''}`}
 +              draggable
-+              onDragStart={event => {
++              onDragStart={(event) => {
 +                const token = onOffer(tab)
-+                if (!token) { event.preventDefault(); return }
++                if (!token) {
++                  event.preventDefault()
++                  return
++                }
 +                dragging.current = tab.path
 +                setHoverTip(null)
 +                setMenu(null)
 +                event.dataTransfer.effectAllowed = 'move'
 +                event.dataTransfer.setData(tabFormat, token)
 +              }}
-+              onDragOver={event => {
-+                if (!allowDrop(event)) return
-+                setOver(tab.path)
-+              }}
-+              onDrop={event => {
-+                if (!allowDrop(event)) return
-+                event.stopPropagation()
-+                if (dragging.current) onReorder(dragging.current, tab.path)
-+                else onReceive(event.dataTransfer.getData(tabFormat), tab.path)
++              onDragEnd={() => {
 +                dragging.current = null
-+                setOver(null)
++                setSlot(null)
 +              }}
-+              onDragEnd={() => { dragging.current = null; setOver(null) }}
 +              onClick={() => {
 +                setHoverTip(null)
 +                onSelect(tab.path)
@@ -3945,7 +4105,12 @@ index 0000000..1de2d0e
 +                e.preventDefault()
 +                e.stopPropagation()
 +                setHoverTip(null)
-+                setMenu({ path: tab.path, x: Math.max(0, Math.min(e.clientX, innerWidth - 190)), y: Math.max(0, Math.min(e.clientY, innerHeight - 248)) })
++                setPathMenu(false)
++                setMenu({
++                  path: tab.path,
++                  x: Math.max(0, Math.min(e.clientX, innerWidth - 210)),
++                  y: Math.max(0, Math.min(e.clientY, innerHeight - 410)),
++                })
 +              }}
 +            >
 +              <SystemFileIcon path={tab.path} />
@@ -3990,68 +4155,78 @@ index 0000000..1de2d0e
 +        <div
 +          className="md-doc-tab-menu"
 +          role="menu"
-+          style={{ left: `${menu.x}px`, top: `${menu.y}px` }}
++          style={{ left: `${menu.x}px`, top: `${menu.y}px`, maxHeight: innerHeight - menu.y - 6 }}
 +          onPointerDown={(e) => e.stopPropagation()}
 +        >
-+          <button
-+            type="button"
-+            role="menuitem"
-+            className="md-doc-tab-menu-item"
-+            onClick={() => {
-+              const target = menu.path
-+              setMenu(null)
-+              onOpenInNewWindow(target, true)
-+            }}
-+          >
-+            <span>새 창으로 이동</span>
-+          </button>
-+          <button type="button" role="menuitem" className="md-doc-tab-menu-item"
-+            onClick={() => { setMenu(null); onOpenInNewWindow(menu.path, false) }}>새 창에서 열기</button>
-+          {(['right', 'bottom'] as const).map(axis =>
-+            <button type="button" key={axis} role="menuitem" className="md-doc-tab-menu-item"
-+              onClick={() => { setMenu(null); onSplit(menu.path, axis) }}>
-+              {axis === 'right' ? '우측 분할' : '하단 분할'}
-+            </button>)}
-+          <button
-+            type="button"
-+            role="menuitem"
-+            className="md-doc-tab-menu-item"
-+            onClick={() => {
-+              const target = menu.path
-+              setMenu(null)
-+              void navigator.clipboard?.writeText?.(target)
-+            }}
-+          >
-+            <span>📋 파일 경로 복사</span>
-+          </button>
-+          {tabs.length > 1 && (
-+            <>
-+              <div className="md-doc-tab-menu-sep" />
-+              <button
-+                type="button"
-+                role="menuitem"
-+                className="md-doc-tab-menu-item"
-+                onClick={() => {
-+                  const target = menu.path
-+                  setMenu(null)
-+                  onClose(target)
-+                }}
-+              >
-+                <span>✕ 탭 닫기</span>
-+              </button>
-+              <button
-+                type="button"
-+                role="menuitem"
-+                className="md-doc-tab-menu-item"
-+                onClick={() => {
-+                  const target = menu.path
-+                  setMenu(null)
-+                  onCloseOthers(target)
-+                }}
-+              >
-+                <span>다른 탭 모두 닫기</span>
-+              </button>
-+            </>
++          {action('탭 닫기', 'one', () => onCloseGroup(menu.path, 'one'))}
++          {action(
++            '다른 탭 모두 닫기',
++            'others',
++            () => onCloseGroup(menu.path, 'others'),
++            tabs.length < 2,
++          )}
++          {action(
++            '뒤 탭들 닫기',
++            'after',
++            () => onCloseGroup(menu.path, 'after'),
++            tabs.at(-1)?.path === menu.path,
++          )}
++          {action('모두 닫기', 'all', () => onCloseGroup(menu.path, 'all'))}
++          <div className="md-doc-tab-menu-sep" />
++          {action(
++            '편집 모드',
++            'edit',
++            () => onMode(menu.path, false),
++            !/\.(md|markdown)$/i.test(menu.path),
++            !sourceFor(menu.path),
++          )}
++          {action(
++            '원본 모드',
++            'source',
++            () => onMode(menu.path, true),
++            !/\.(md|markdown)$/i.test(menu.path),
++            sourceFor(menu.path),
++          )}
++          <div className="md-doc-tab-menu-sep" />
++          {action('새 창으로 이동', 'move', () => onOpenInNewWindow(menu.path, true))}
++          {action('우측 분할', 'right', () => onSplit(menu.path, 'right'))}
++          {action('하단 분할', 'bottom', () => onSplit(menu.path, 'bottom'))}
++          {action('새 창에서 열기', 'copyWindow', () => onOpenInNewWindow(menu.path, false))}
++          <div className="md-doc-tab-menu-sep" />
++          <div className="md-path-copy">
++            {action(
++              '파일 경로 복사',
++              'path',
++              () => void window.markdownApi.copyTabPath(menu.path, 'absolute'),
++            )}
++            <button
++              type="button"
++              aria-label="경로 형식 선택"
++              aria-expanded={pathMenu}
++              onMouseEnter={() => setPathMenu(true)}
++              onClick={() => setPathMenu(true)}
++            >
++              ▾
++            </button>
++          </div>
++          {pathMenu && (
++            <div className="md-path-formats">
++              {action(
++                'Obsidian URL로',
++                'path',
++                () => void window.markdownApi.copyTabPath(menu.path, 'obsidian'),
++              )}
++              {action(
++                '보관함 기준 경로',
++                'path',
++                () => void window.markdownApi.copyTabPath(menu.path, 'relative'),
++              )}
++              {action(
++                '시스템 루트 기준 경로',
++                'path',
++                () => void window.markdownApi.copyTabPath(menu.path, 'absolute'),
++              )}
++            </div>
 +          )}
 +        </div>
 +      )}
@@ -6137,12 +6312,498 @@ index 0000000..e00ac66
 +    </aside>
 +  )
 +}
+diff --git a/apps/markdown/src/renderer/components/FrontmatterPanel.tsx b/apps/markdown/src/renderer/components/FrontmatterPanel.tsx
+index c319018..1936598 100644
+--- a/apps/markdown/src/renderer/components/FrontmatterPanel.tsx
++++ b/apps/markdown/src/renderer/components/FrontmatterPanel.tsx
+@@ -1,32 +1,459 @@
+-import { useI18n } from '../i18n/locale'
++import { useEffect, useMemo, useState } from 'react'
++import { isMap, isNode, isScalar, isSeq, parseDocument, stringify } from 'yaml'
++
++const labels = {
++  auto: '자동',
++  text: '텍스트',
++  number: '숫자',
++  checkbox: '체크박스',
++  date: '날짜',
++  datetime: '날짜 및 시간',
++  list: '목록',
++}
++type Kind = keyof typeof labels
++type Value = string | number | boolean | null | (string | number | boolean | null)[]
++const glyph: Record<Kind, string> = {
++  auto: '◇',
++  text: '≡',
++  number: '#',
++  checkbox: '☑',
++  date: '▦',
++  datetime: '◷',
++  list: '☷',
++}
++const datePattern = /^\d{4}-\d\d-\d\d$/
++const timePattern = /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?$/
++function infer(v: Value): Kind {
++  if (Array.isArray(v)) return 'list'
++  if (typeof v === 'boolean') return 'checkbox'
++  if (typeof v === 'number') return 'number'
++  if (typeof v === 'string' && datePattern.test(v)) return 'date'
++  if (typeof v === 'string' && timePattern.test(v)) return 'datetime'
++  return 'text'
++}
++function scalar(v: unknown): v is string | number | boolean | null {
++  return v === null || ['string', 'number', 'boolean'].includes(typeof v)
++}
++function simple(node: unknown): Value | undefined {
++  if (node == null) return null
++  if (isScalar(node) && scalar(node.value)) return node.value
++  if (isSeq(node)) {
++    const items: Exclude<Value, unknown[]>[] = []
++    for (const n of node.items) {
++      if (!isScalar(n) || !scalar(n.value)) return undefined
++      items.push(n.value)
++    }
++    return items
++  }
++  return undefined
++}
++
++// Replace only the edited entry in a block map. Neighbouring comments, blank
++// lines, quote styles, and nested values stay exactly as the author wrote them.
++function entryRange(source: string, doc: ReturnType<typeof parseDocument>, name: string) {
++  if (!isMap(doc.contents) || doc.contents.flow) return null
++  const pair = doc.contents.items.find((p) => isScalar(p.key) && p.key.value === name)
++  if (!pair || !isScalar(pair.key) || !isNode(pair.value) || !pair.key.range || !pair.value.range)
++    return null
++  const start = pair.key.range[0]
++  if (start !== 0 && source[start - 1] !== '\n') return null
++  let end = Math.min(source.length, pair.value.range[2])
++  if (end > start && source[end - 1] === '\n') end--
++  return { start, end }
++}
+ 
+ interface Props {
+-  /** inner YAML text, without the --- fences */
+   value: string
+   onChange: (value: string) => void
+   readOnly?: boolean
++  path?: string | null
++  inlineTags?: string[]
++  onOpenTags?: () => void
+ }
+ 
+-/**
+- * Raw-text properties panel: edits the YAML between the frontmatter fences
+- * verbatim. No YAML parsing — whatever the user types is what lands in the
+- * file, so exotic YAML survives untouched.
+- */
+-export function FrontmatterPanel({ value, onChange, readOnly }: Props) {
+-  const { t } = useI18n()
+-  const rows = Math.min(12, Math.max(2, value.split('\n').length))
++export function FrontmatterPanel({
++  value,
++  onChange,
++  path,
++  readOnly,
++  inlineTags = [],
++  onOpenTags,
++}: Props) {
++  const parsed = useMemo(() => parseDocument(value), [value])
++  const valid =
++    !parsed.errors.length &&
++    (parsed.contents === null ||
++      (isMap(parsed.contents) &&
++        parsed.contents.items.every(
++          (pair) => isScalar(pair.key) && typeof pair.key.value === 'string',
++        )))
++  const [raw, setRaw] = useState(false)
++  const [menu, setMenu] = useState<string | null>(null)
++  const [adding, setAdding] = useState(false)
++  const [newName, setNewName] = useState('')
++  const [newKind, setNewKind] = useState<Kind>('auto')
++  const [message, setMessage] = useState('')
++  const [draft, setDraft] = useState<Record<string, string>>({})
++  const [, refreshTypes] = useState(0)
++  const prefix = 'mdapp.propertyType.' + encodeURIComponent((path ?? '').toLowerCase()) + '.'
++  useEffect(() => {
++    const refresh = () => refreshTypes((n) => n + 1)
++    window.addEventListener('md-property-types', refresh)
++    window.addEventListener('storage', refresh)
++    return () => {
++      window.removeEventListener('md-property-types', refresh)
++      window.removeEventListener('storage', refresh)
++    }
++  }, [])
++  useEffect(() => {
++    if (!menu) return
++    const close = (e: PointerEvent) => {
++      if (!(e.target as HTMLElement).closest('.md-property-options')) setMenu(null)
++    }
++    const escape = (e: KeyboardEvent) => {
++      if (e.key === 'Escape') setMenu(null)
++    }
++    window.addEventListener('pointerdown', close)
++    window.addEventListener('keydown', escape)
++    return () => {
++      window.removeEventListener('pointerdown', close)
++      window.removeEventListener('keydown', escape)
++    }
++  }, [menu])
++
++  function savedKind(name: string): Kind {
++    const k = localStorage.getItem(prefix + name)
++    return k && Object.hasOwn(labels, k) ? (k as Kind) : 'auto'
++  }
++  function remember(name: string, kind: Kind) {
++    if (kind === 'auto') localStorage.removeItem(prefix + name)
++    else localStorage.setItem(prefix + name, kind)
++    window.dispatchEvent(new Event('md-property-types'))
++  }
++  function update(name: string, next: Value | undefined) {
++    const doc = parsed.contents ? parsed.clone() : parseDocument('{}')
++    if (next === undefined) doc.delete(name)
++    else doc.set(name, next)
++    try {
++      let result = doc.toString({ lineWidth: 0 }).trimEnd()
++      const before = entryRange(value, parsed, name)
++      if (before && next === undefined) {
++        const end = before.end + (value[before.end] === '\n' ? 1 : 0)
++        result = value.slice(0, before.start) + value.slice(end)
++      } else if (before) {
++        const after = entryRange(result, parseDocument(result), name)
++        if (after)
++          result =
++            value.slice(0, before.start) +
++            result.slice(after.start, after.end) +
++            value.slice(before.end)
++      } else if (
++        next !== undefined &&
++        !parsed.has(name) &&
++        (!parsed.contents || (isMap(parsed.contents) && !parsed.contents.flow))
++      ) {
++        const entry = stringify(new Map([[name, next]]), { lineWidth: 0 }).trimEnd()
++        result = value ? value + '\n' + entry : entry
++      }
++      onChange(result)
++    } catch {
++      setMessage('이 속성은 다른 속성에서 참조하고 있습니다. YAML에서 참조를 확인해 주세요.')
++      return
++    }
++    setMessage('')
++  }
++  const rows = isMap(parsed.contents)
++    ? parsed.contents.items.map((pair) => ({
++        name: String((pair.key as { value: string }).value),
++        val: simple(pair.value),
++      }))
++    : []
++  if (valid && !rows.some((row) => row.name === 'tags')) rows.push({ name: 'tags', val: [] })
++  function changeKind(name: string, val: Value, kind: Kind) {
++    let converted: Value = val
++    const str = Array.isArray(val) ? val.join(', ') : String(val ?? '')
++    if (kind === 'list') converted = Array.isArray(val) ? val : str ? [str] : []
++    if (kind === 'text') converted = str
++    if (kind === 'checkbox') {
++      if (
++        str &&
++        !/^(true|false|0|1)$/i.test(str) &&
++        !window.confirm('현재 값을 해제된 체크박스로 변경할까요?')
++      )
++        return
++      converted = /^(true|1)$/i.test(str)
++    }
++    if (kind === 'number' || kind === 'date' || kind === 'datetime') {
++      const ok =
++        kind === 'number'
++          ? Number.isFinite(Number(str))
++          : (kind === 'date' ? datePattern : timePattern).test(str)
++      if (
++        str &&
++        !ok &&
++        !window.confirm('기존 값을 비우고 ' + labels[kind] + ' 속성으로 변경할까요?')
++      )
++        return
++      converted = !str || !ok ? null : kind === 'number' ? Number(str) : str.replace(' ', 'T')
++    }
++    remember(name, kind)
++    if (converted !== val) update(name, converted)
++    setMenu(null)
++  }
++  function add() {
++    const name = newName.trim()
++    if (!name || parsed.has(name)) {
++      setMessage('사용하지 않은 속성 이름을 입력하세요.')
++      return
++    }
++    remember(name, newKind)
++    update(name, name === 'tags' || newKind === 'list' ? [] : newKind === 'checkbox' ? false : null)
++    setNewName('')
++    setNewKind('auto')
++    setAdding(false)
++  }
++  async function clipboardAction(name: string, action: 'copy' | 'cut' | 'paste') {
++    try {
++      if (action === 'paste') {
++        const doc = parseDocument(await navigator.clipboard.readText())
++        if (doc.errors.length || !isMap(doc.contents) || doc.contents.items.length !== 1)
++          throw Error()
++        const pair = doc.contents.items[0]!
++        const v = simple(pair.value)
++        if (!isScalar(pair.key) || typeof pair.key.value !== 'string' || v === undefined)
++          throw Error()
++        const base = pair.key.value
++        let key = base
++        for (let n = 2; parsed.has(key); n++) key = base + ' ' + n
++        update(key, v)
++      } else {
++        const val = rows.find((row) => row.name === name)?.val
++        if (val === undefined) throw Error()
++        await navigator.clipboard.writeText(stringify(new Map([[name, val]])))
++        if (action === 'cut') update(name, undefined)
++      }
++      setMenu(null)
++    } catch {
++      setMessage('클립보드에서 속성을 읽거나 쓸 수 없습니다.')
++    }
++  }
+   return (
+-    <div className="fm-panel">
+-      <div className="fm-title">{t('fmProperties')}</div>
+-      <textarea
+-        className="fm-textarea"
+-        value={value}
+-        rows={rows}
+-        spellCheck={false}
+-        readOnly={readOnly}
+-        placeholder="key: value"
+-        onChange={(e) => onChange(e.target.value)}
+-      />
+-    </div>
++    <section className="fm-panel md-properties" aria-label="문서 속성">
++      <header>
++        <strong>문서 속성</strong>
++        <button type="button" className="md-yaml-toggle" onClick={() => setRaw(!raw)}>
++          {raw ? '속성 보기' : 'YAML'}
++        </button>
++      </header>
++      {raw || !valid ? (
++        <>
++          {!valid && <small>이 속성 블록은 YAML로 편집할 수 있습니다.</small>}
++          <textarea
++            aria-label="속성 YAML"
++            className="fm-textarea"
++            value={value}
++            readOnly={readOnly}
++            rows={Math.min(15, Math.max(3, value.split('\n').length))}
++            onChange={(e) => onChange(e.target.value)}
++          />
++        </>
++      ) : (
++        <>
++          {rows.map(({ name, val }) => {
++            const tags = name === 'tags'
++            const pref = savedKind(name)
++            const kind = tags ? 'list' : pref === 'auto' ? infer(val ?? null) : pref
++            const list = Array.isArray(val) ? val : val == null || val === '' ? [] : [val]
++            const toggle = () => setMenu(menu === name ? null : name)
++            const commitItem = () => {
++              const item = (Object.hasOwn(draft, name) ? draft[name]! : '').trim()
++              if (item && (!tags || !list.includes(item))) update(name, [...list, item])
++              setDraft((d) => ({ ...d, [name]: '' }))
++            }
++            return (
++              <div key={name} className="md-prop-entry">
++                <div
++                  className="md-prop-row"
++                  onContextMenu={(e) => {
++                    if (!readOnly) {
++                      e.preventDefault()
++                      setMenu(name)
++                    }
++                  }}
++                >
++                  <button
++                    type="button"
++                    className="md-prop-name"
++                    title={name + ' 속성 설정'}
++                    disabled={readOnly}
++                    onClick={toggle}
++                  >
++                    <span aria-hidden="true">{tags ? '♯' : glyph[kind]}</span>
++                    {name}
++                  </button>
++                  {val === undefined ? (
++                    <button type="button" onClick={() => setRaw(true)}>
++                      YAML에서 편집
++                    </button>
++                  ) : kind === 'list' ? (
++                    <div className="md-prop-chips">
++                      {list.map((item, i) => (
++                        <span className="md-prop-chip" key={i}>
++                          {String(item)}
++                          {!readOnly && (
++                            <button
++                              type="button"
++                              aria-label={String(item) + ' 제거'}
++                              onClick={() =>
++                                update(
++                                  name,
++                                  list.filter((_, j) => j !== i),
++                                )
++                              }
++                            >
++                              ×
++                            </button>
++                          )}
++                        </span>
++                      ))}
++                      {tags &&
++                        inlineTags
++                          .filter((t) => !list.includes(t))
++                          .map((t) => (
++                            <button
++                              className="md-inline-tag"
++                              key={t}
++                              type="button"
++                              title="본문 태그"
++                              onClick={onOpenTags}
++                            >
++                              #{t}
++                            </button>
++                          ))}
++                      {!readOnly && (
++                        <input
++                          aria-label={name + ' 항목 추가'}
++                          placeholder={tags ? '+ 태그' : '+ 항목'}
++                          value={Object.hasOwn(draft, name) ? draft[name]! : ''}
++                          onChange={(e) => setDraft({ ...draft, [name]: e.target.value })}
++                          onBlur={commitItem}
++                          onKeyDown={(e) => {
++                            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
++                              e.preventDefault()
++                              commitItem()
++                            }
++                          }}
++                        />
++                      )}
++                    </div>
++                  ) : kind === 'checkbox' ? (
++                    <input
++                      type="checkbox"
++                      aria-label={name}
++                      disabled={readOnly}
++                      checked={val === true}
++                      onChange={(e) => update(name, e.target.checked)}
++                    />
++                  ) : (
++                    <input
++                      aria-label={name}
++                      readOnly={readOnly}
++                      placeholder="값 없음"
++                      type={
++                        kind === 'datetime' ? 'datetime-local' : kind === 'auto' ? 'text' : kind
++                      }
++                      step={kind === 'number' ? 'any' : kind === 'datetime' ? '1' : undefined}
++                      value={String(val ?? '')}
++                      onChange={(e) =>
++                        update(
++                          name,
++                          kind === 'number'
++                            ? e.target.value === ''
++                              ? null
++                              : e.target.valueAsNumber
++                            : e.target.value,
++                        )
++                      }
++                    />
++                  )}
++                </div>
++                {menu === name && (
++                  <div className="md-property-options">
++                    {!tags && val !== undefined && (
++                      <label>
++                        속성 유형{' '}
++                        <select
++                          aria-label={name + ' 속성 유형'}
++                          value={pref}
++                          onChange={(e) => changeKind(name, val, e.target.value as Kind)}
++                        >
++                          {Object.entries(labels).map(([k, label]) => (
++                            <option key={k} value={k}>
++                              {label}
++                            </option>
++                          ))}
++                        </select>
++                      </label>
++                    )}
++                    {val !== undefined && (
++                      <>
++                        <button onClick={() => void clipboardAction(name, 'cut')}>잘라내기</button>
++                        <button onClick={() => void clipboardAction(name, 'copy')}>복사</button>
++                      </>
++                    )}
++                    <button onClick={() => void clipboardAction(name, 'paste')}>붙여넣기</button>
++                    <button
++                      onClick={() => {
++                        update(name, undefined)
++                        setMenu(null)
++                      }}
++                    >
++                      삭제
++                    </button>
++                  </div>
++                )}
++              </div>
++            )
++          })}
++          {!readOnly &&
++            (adding ? (
++              <form
++                onSubmit={(e) => {
++                  e.preventDefault()
++                  add()
++                }}
++              >
++                <input
++                  aria-label="새 속성 이름"
++                  autoFocus
++                  placeholder="속성 이름"
++                  value={newName}
++                  onChange={(e) => setNewName(e.target.value)}
++                />
++                <select
++                  aria-label="새 속성 유형"
++                  value={newKind}
++                  onChange={(e) => setNewKind(e.target.value as Kind)}
++                >
++                  {Object.entries(labels).map(([k, label]) => (
++                    <option key={k} value={k}>
++                      {label}
++                    </option>
++                  ))}
++                </select>
++                <button type="submit">추가</button>
++                <button type="button" onClick={() => setAdding(false)}>
++                  취소
++                </button>
++              </form>
++            ) : (
++              <button type="button" className="md-add-property" onClick={() => setAdding(true)}>
++                ＋ 속성 추가
++              </button>
++            ))}
++        </>
++      )}
++      {message && <small role="status">{message}</small>}
++    </section>
+   )
+ }
 diff --git a/apps/markdown/src/renderer/components/GraphCanvas.tsx b/apps/markdown/src/renderer/components/GraphCanvas.tsx
 new file mode 100644
-index 0000000..4a637d7
+index 0000000..8e53f4f
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/GraphCanvas.tsx
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,375 @@
 +import {
 +  forceLink,
 +  forceManyBody,
@@ -6189,10 +6850,11 @@ index 0000000..4a637d7
 +    repulsion: number
 +    size: number
 +  }
++  onPopout?: (() => void) | undefined
 +  onOpenNote: (path: string) => void
 +}
 +
-+export function GraphCanvas({ layout, depth, settings, onOpenNote }: Props) {
++export function GraphCanvas({ layout, depth, settings, onOpenNote, onPopout }: Props) {
 +  const svg = useRef<SVGSVGElement>(null)
 +  const drawing = useRef<SVGGElement>(null)
 +  const gesture = useRef<Gesture | null>(null)
@@ -6481,6 +7143,7 @@ index 0000000..4a637d7
 +              })}
 +            </g>
 +          </svg>
++          <div className="md-lg-actions">
 +          <button
 +            type="button"
 +            className="md-lg-fit"
@@ -6504,6 +7167,13 @@ index 0000000..4a637d7
 +              <rect x="7" y="8" width="10" height="8" rx="1" />
 +            </svg>
 +          </button>
++          {onPopout && (<button type="button" className="md-lg-fit" title="그래프를 새 창에서 열기"
++              aria-label="그래프를 새 창에서 열기" onClick={onPopout}>
++              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
++                <path d="M14 3h7v7m0-7-10 10M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>
++              </svg>
++            </button>)}
++          </div>
 +        </>
 +      )}
 +    </div>
@@ -6661,10 +7331,10 @@ index 0000000..629502a
 +}
 diff --git a/apps/markdown/src/renderer/components/LocalGraphView.tsx b/apps/markdown/src/renderer/components/LocalGraphView.tsx
 new file mode 100644
-index 0000000..7f8409f
+index 0000000..b12b854
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/LocalGraphView.tsx
-@@ -0,0 +1,542 @@
+@@ -0,0 +1,536 @@
 +import { GraphCanvas } from './GraphCanvas'
 +import { useEffect, useMemo, useRef, useState } from 'react'
 +import type { Editor } from '@tiptap/core'
@@ -7091,14 +7761,7 @@ index 0000000..7f8409f
 +          >
 +            그래프 설정
 +          </button>
-+          {!popup && currentPath && (
-+            <button type="button" className="md-lg-link-btn" title="그래프를 새 창에서 열기"
-+              aria-label="그래프를 새 창에서 열기" onClick={() => void window.markdownApi.openGraphWindow(refs, collectDocTags(fmText, editor))}>
-+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-+                <path d="M14 3h7v7m0-7-10 10M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>
-+              </svg>
-+            </button>
-+          )}
++
 +          <button
 +            className="md-lg-link-btn"
 +            type="button"
@@ -7195,6 +7858,7 @@ index 0000000..7f8409f
 +        )}
 +      </div>
 +      <GraphCanvas
++        onPopout={!popup && currentPath ? () => void window.markdownApi.openGraphWindow(refs, collectDocTags(fmText, editor)) : undefined}
 +        key={currentPath ?? ''}
 +        layout={layout}
 +        depth={depth}
@@ -7592,7 +8256,7 @@ index 0000000..efaa8b9
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..bcae245 100644
+index 6a83202..039437a 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -7666,7 +8330,7 @@ index 6a83202..bcae245 100644
    /** open the image host configuration (genoffice#388) */
    onImageHost: () => void
    frontmatterOpen: boolean
-@@ -76,10 +115,29 @@ interface Props {
+@@ -76,11 +115,28 @@ interface Props {
    /** the markdown source view, distinct from the .txt/.json `sourceMode` */
    sourceViewOpen: boolean
    onToggleSource: () => void
@@ -7689,14 +8353,15 @@ index 6a83202..bcae245 100644
    outlineOpen: boolean
    onToggleOutline: () => void
    backlinksOpen: boolean
-   tagsOpen: boolean
+-  tagsOpen: boolean
+-  onToggleTags: () => void
 +  graphOpen?: boolean
 +  rightPanelOpen?: boolean
 +  onToggleRightPanel?: () => void
-   onToggleTags: () => void
    onToggleBacklinks: () => void
    onOpenGraph: () => void
-@@ -112,6 +170,9 @@ interface Props {
+   /** put a `[[Note#^id]]` for the block at the caret on the clipboard */
+@@ -112,6 +168,9 @@ interface Props {
    quickPrintPrefStore?: QuickPrintPrefStore
    getPrintPageCount?: () => number | null | Promise<number | null>
    onQuickPrintNotice?: (message: string) => void
@@ -7706,7 +8371,7 @@ index 6a83202..bcae245 100644
  }
  
  /** doc + sparkle / pen + sparkle / lines + sparkle, same glyphs as the docs ribbon */
-@@ -164,6 +225,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
+@@ -164,6 +223,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
    )
  }
  
@@ -7732,7 +8397,7 @@ index 6a83202..bcae245 100644
  const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> = {
    'notion-light': 'Notion Light',
    'notion-dark': 'Notion Dark',
-@@ -173,6 +253,460 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
+@@ -173,6 +251,460 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
    newsprint: 'Newsprint',
  }
  
@@ -8193,7 +8858,7 @@ index 6a83202..bcae245 100644
  /** Paper theme picker: a ribbon button with a small theme list. Selecting a
   *  theme persists through the caller and re-scopes the paper via
   *  data-markdown-theme (see markdown-themes.css). */
-@@ -348,26 +882,166 @@ function IconBtn({
+@@ -348,27 +880,165 @@ function IconBtn({
    )
  }
  
@@ -8353,14 +9018,15 @@ index 6a83202..bcae245 100644
    outlineOpen,
    onToggleOutline,
    backlinksOpen,
-   tagsOpen,
+-  tagsOpen,
+-  onToggleTags,
 +  graphOpen,
 +  rightPanelOpen = false,
 +  onToggleRightPanel,
-   onToggleTags,
    onToggleBacklinks,
    onOpenGraph,
-@@ -391,6 +1065,9 @@ export function Ribbon({
+   onCopyBlockLink,
+@@ -391,6 +1061,9 @@ export function Ribbon({
    quickPrintPrefStore,
    getPrintPageCount,
    onQuickPrintNotice,
@@ -8370,7 +9036,7 @@ index 6a83202..bcae245 100644
  }: Props) {
    const { t, lang } = useI18n()
    // Settings › Editors and AI: while AI is off the band has no AI entry at all
-@@ -401,9 +1078,90 @@ export function Ribbon({
+@@ -401,9 +1074,90 @@ export function Ribbon({
    })
    const [linkOpen, setLinkOpen] = useState(false)
    const [linkUrl, setLinkUrl] = useState('')
@@ -8461,7 +9127,7 @@ index 6a83202..bcae245 100644
    const viewRowRef = useRef<HTMLDivElement>(null)
    const moreRef = useRef<HTMLSpanElement>(null)
    const [moreOpen, setMoreOpen] = useState(false)
-@@ -417,10 +1175,12 @@ export function Ribbon({
+@@ -417,10 +1171,12 @@ export function Ribbon({
          empty: e.isEmpty,
          bold: e.isActive('bold'),
          italic: e.isActive('italic'),
@@ -8474,7 +9140,7 @@ index 6a83202..bcae245 100644
          bullet: e.isActive('bulletList'),
          ordered: e.isActive('orderedList'),
          task: e.isActive('taskList'),
-@@ -444,9 +1204,9 @@ export function Ribbon({
+@@ -444,9 +1200,9 @@ export function Ribbon({
    useCloseOnEscape(moreOpen, () => setMoreOpen(false), moreRef)
  
    // editor-shaped commands stand down while the pane hides the selection;
@@ -8486,7 +9152,7 @@ index 6a83202..bcae245 100644
  
    const openLink = () => {
      if (!editor) return
-@@ -531,6 +1291,19 @@ export function Ribbon({
+@@ -531,6 +1287,19 @@ export function Ribbon({
        },
      )
    }
@@ -8506,7 +9172,18 @@ index 6a83202..bcae245 100644
    viewTools.push({
      key: 'theme',
      node: (
-@@ -577,7 +1350,7 @@ export function Ribbon({
+@@ -566,18 +1335,10 @@ export function Ribbon({
+           </IconBtn>
+         ),
+       },
+-      {
+-        key: 'tags',
+-        node: (
+-          <IconBtn title={t('tags')} active={tagsOpen} disabled={disabled} onClick={onToggleTags}>
+-            <IconTag size={ICON} />
+-          </IconBtn>
+-        ),
+-      },
        {
          key: 'graph',
          node: (
@@ -8515,7 +9192,7 @@ index 6a83202..bcae245 100644
              <IconGraph size={ICON} />
            </IconBtn>
          ),
-@@ -644,68 +1417,37 @@ export function Ribbon({
+@@ -644,68 +1405,37 @@ export function Ribbon({
    }, [foldedCount])
  
    return (
@@ -8615,7 +9292,7 @@ index 6a83202..bcae245 100644
          <QuickPrintButton
            lang={lang}
            disabled={disabled}
-@@ -716,255 +1458,1265 @@ export function Ribbon({
+@@ -716,255 +1446,1252 @@ export function Ribbon({
            onQuickPrint={onQuickPrint}
            onNoPrinter={onQuickPrintNotice}
          />
@@ -9876,7 +10553,7 @@ index 6a83202..bcae245 100644
 +                      <span className="rb-big-icon">
 +                        <IconSourceCode size={21} />
 +                      </span>
-+                      <span>소스 보기</span>
++                      <span>소스 모드</span>
 +                    </button>
 +                  )}
 +                </div>
@@ -9969,19 +10646,6 @@ index 6a83202..bcae245 100644
 +                            <IconBacklinks size={14} />
 +                          </span>
 +                          <span>링크(백/아웃)</span>
-+                        </button>
-+                        <button
-+                          type="button"
-+                          className={`rb-small${tagsOpen ? ' active' : ''}`}
-+                          data-tip={formatCommandTip('tags')}
-+                          disabled={disabled}
-+                          onMouseDown={(e) => e.preventDefault()}
-+                          onClick={onToggleTags}
-+                        >
-+                          <span className="rb-small-icon">
-+                            <IconTag size={14} />
-+                          </span>
-+                          <span>태그</span>
 +                        </button>
 +                        <button
 +                          type="button"
@@ -10112,7 +10776,7 @@ index 6a83202..bcae245 100644
        <RibbonCollapseButton state={collapse} label={t('ribbonCollapse')} />
 diff --git a/apps/markdown/src/renderer/components/RightInspectorPane.tsx b/apps/markdown/src/renderer/components/RightInspectorPane.tsx
 new file mode 100644
-index 0000000..1f29f66
+index 0000000..1a73630
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/RightInspectorPane.tsx
 @@ -0,0 +1,254 @@
@@ -10348,7 +11012,7 @@ index 0000000..1f29f66
 +      <div className="md-ri-body">
 +        {activeTab === 'properties' && (
 +          <div className="md-ri-properties">
-+            <FrontmatterPanel value={fmText} onChange={onFrontmatterChange} />
++            <FrontmatterPanel key={filePath ?? ''} path={filePath} value={fmText} onChange={onFrontmatterChange} />
 +          </div>
 +        )}
 +        {activeTab === 'tags' && <TagsPane onOpen={onOpenNote} />}
@@ -13804,10 +14468,10 @@ index 0000000..31730ea
 +})
 diff --git a/apps/markdown/src/renderer/editor/commands.ts b/apps/markdown/src/renderer/editor/commands.ts
 new file mode 100644
-index 0000000..ae63753
+index 0000000..3cf8d5f
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/commands.ts
-@@ -0,0 +1,699 @@
+@@ -0,0 +1,690 @@
 +import type { Editor } from '@tiptap/core'
 +import { applyBlockStyle, toggleList, toggleStyle } from './formatting'
 +import { setBlockTextAlign } from './textAlign'
@@ -13856,7 +14520,6 @@ index 0000000..ae63753
 +  onToggleOutline?: () => void
 +  onToggleFrontmatter?: () => void
 +  onToggleBacklinks?: () => void
-+  onToggleTags?: () => void
 +  onOpenGraph?: () => void
 +  onToggleSpellcheck?: () => void
 +  onCopyBlockLink?: () => void
@@ -14299,7 +14962,7 @@ index 0000000..ae63753
 +  },
 +  {
 +    id: 'sourceView',
-+    label: '소스 보기 전환',
++    label: '소스 모드 전환',
 +    tab: '보기',
 +    group: '화면 모드',
 +    shortcut: 'Ctrl+E',
@@ -14395,7 +15058,7 @@ index 0000000..ae63753
 +    label: '문서 속성(Frontmatter)',
 +    tab: '보기',
 +    group: '탐색 패널',
-+    keywords: ['frontmatter', 'yaml', 'properties', '속성'],
++    keywords: ['frontmatter', 'yaml', 'properties', '속성', 'tags', '태그', 'hashtag', '#'],
 +    run: ({ onToggleFrontmatter }) => onToggleFrontmatter?.(),
 +  },
 +  {
@@ -14405,14 +15068,6 @@ index 0000000..ae63753
 +    group: '탐색 패널',
 +    keywords: ['backlinks', 'links', '역링크'],
 +    run: ({ onToggleBacklinks }) => onToggleBacklinks?.(),
-+  },
-+  {
-+    id: 'tags',
-+    label: '태그 패널',
-+    tab: '보기',
-+    group: '탐색 패널',
-+    keywords: ['tags', 'hashtag', '#'],
-+    run: ({ onToggleTags }) => onToggleTags?.(),
 +  },
 +  {
 +    id: 'graph',
@@ -20527,7 +21182,7 @@ index 7a44d4a..bfb205c 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..1e20173 100644
+index 3226442..e14f7d6 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -20947,7 +21602,7 @@ index 3226442..1e20173 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4523,3880 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4523,3920 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -24771,7 +25426,23 @@ index 3226442..1e20173 100644
 +.md-system-icon { display: inline-flex; vertical-align: middle; width: 16px; height: 16px; flex: none; }
 +.md-system-icon img, .md-system-icon svg { width: 100%; height: 100%; object-fit: contain; }
 +.md-explorer-item-name small { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); }
-+.md-doc-tab.drag-target { box-shadow: inset 0 -3px var(--accent); }
++.md-doc-tab { position: relative; }
++.md-doc-tab.drop-before::before, .md-doc-tab.drop-after::after {
++  content: ''; position: absolute; top: 1px; bottom: 1px; width: 3px; border-radius: 2px;
++  background: var(--accent); pointer-events: none;
++}
++.md-doc-tab.drop-before::before { left: 0; }
++.md-doc-tab.drop-after::after { right: 0; }
++.md-doc-tab-menu { max-height: calc(100vh - 12px); overflow-y: auto; }
++.md-doc-tab-menu-item { gap: 8px; }
++.md-doc-tab-menu-item svg { color: var(--text-secondary, #525761); flex: none; }
++.md-doc-tab-menu-item:disabled { opacity: .45; }
++.md-menu-tick { margin-left: auto; }
++.md-path-copy { display: flex; }
++.md-path-copy .md-doc-tab-menu-item { flex: 1; }
++.md-path-copy > button:last-child { background: transparent; color: inherit; border: none; cursor: pointer; }
++.md-path-formats { padding-left: 12px; }
++
 +.md-doc-tab-tooltip { pointer-events: none; }
 +
 +.md-query-field { display: flex; flex: 1; min-width: 0; }
@@ -24802,7 +25473,8 @@ index 3226442..1e20173 100644
 +.md-lg-canvas-wrap { position: relative; }
 +.md-lg-svg { touch-action: none; user-select: none; cursor: grab; }
 +.md-lg-svg:active, .md-lg-svg:active .md-lg-node { cursor: grabbing; }
-+.md-lg-fit { position: absolute; right: 6px; top: 6px; display: grid; place-items: center;
++.md-lg-actions { position: absolute; right: 6px; top: 6px; display: flex; gap: 4px; }
++.md-lg-fit { display: grid; place-items: center;
 +  width: 26px; height: 26px; color: var(--text-muted); background: var(--surface);
 +  border: 1px solid var(--border); border-radius: 5px; cursor: pointer; }
 +.md-lg-fit:hover, .md-lg-fit:focus-visible { color: var(--accent); border-color: var(--accent); }
@@ -24828,8 +25500,31 @@ index 3226442..1e20173 100644
 +
 +.md-pane-title button:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 +.md-pane-title button[aria-label] { flex: none; }
++
++.md-properties { box-sizing:border-box; margin: 6px 0 16px; padding: 10px 12px; background:var(--surface); color:var(--text); font:13px/1.5 var(--font-ui,system-ui); }
++.md-properties header,.md-properties form,.md-property-options { display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
++.md-properties header { justify-content:space-between; margin-bottom:5px; }
++.md-properties button { background:transparent; color:inherit; border:0; cursor:pointer; font:inherit; }
++.md-properties button:hover { background:var(--surface-subtle); }
++.md-properties .md-yaml-toggle { color:var(--text-muted); font-size:11px; }
++.md-prop-row { display:grid; grid-template-columns:minmax(72px,28%) minmax(0,1fr); gap:8px; align-items:center; min-height:29px; }
++.md-prop-entry + .md-prop-entry { border-top:1px solid color-mix(in srgb,var(--border) 45%,transparent); }
++.md-prop-name { text-align:left; display:flex; align-items:center; gap:7px; overflow-wrap:anywhere; }
++.md-prop-name span { color:var(--text-muted); width:15px; flex:none; text-align:center; }
++.md-properties input:not([type=checkbox]),.md-properties select { min-width:0; padding:3px 5px; border:1px solid transparent; border-radius:4px; color:inherit; background:transparent; font:inherit; }
++.md-properties input:focus,.md-properties select:focus { outline:1px solid var(--accent); }
++.md-properties input[type=checkbox] { justify-self:start; accent-color:var(--accent); }
++.md-property-options,.md-properties form { padding:7px; border-radius:5px; background:var(--surface-subtle); }
++.md-property-options button,.md-properties form button { padding:3px 5px; }
++.md-properties select option { background:var(--surface); color:var(--text); }
++.md-prop-chips { display:flex; align-items:center; flex-wrap:wrap; gap:4px; }
++.md-prop-chip,.md-properties .md-inline-tag { display:inline-flex; align-items:center; padding:1px 6px; border-radius:6px; color:var(--accent); background:var(--surface-subtle); overflow-wrap:anywhere; }
++.md-prop-chip button { padding:0 0 0 5px; }
++.md-prop-chips input { width:75px; max-width:100%; }
++.md-properties .md-add-property { margin-top:6px; color:var(--text-secondary); }
++.md-properties form > input { flex:1 1 80px; }
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
-index 672ab54..f28b452 100644
+index 672ab54..8b37c71 100644
 --- a/apps/markdown/src/shared/ipc.ts
 +++ b/apps/markdown/src/shared/ipc.ts
 @@ -17,6 +17,19 @@ export const MARKDOWN_CHANNELS = {
@@ -24904,7 +25599,7 @@ index 672ab54..f28b452 100644
  }
  
  /** The print preview asks for the very PDF the PDF export writes. */
-@@ -462,7 +485,44 @@ export interface ImageData {
+@@ -462,7 +485,46 @@ export interface ImageData {
  /** API exposed by preload to the renderer (window.markdownApi) */
  import type { MarkdownTheme } from './markdown-theme'
  import type { MarkdownPageRange, MarkdownPrintOptions } from './print-options'
@@ -24942,6 +25637,8 @@ index 672ab54..f28b452 100644
 +}
 +
  export interface MarkdownApi {
++  clearActiveDocument(): Promise<void>
++  copyTabPath(path: string, format: 'absolute' | 'relative' | 'obsidian'): Promise<void>
 +  offerTab(token: string, tab: DocumentTab): void
 +  claimTab(token: string): Promise<DocumentTab | null>
 +  finishTab(token: string, accepted: boolean): Promise<void>
@@ -24949,7 +25646,7 @@ index 672ab54..f28b452 100644
    /** Take the md path pending for this view (queued at tab creation); null = new untitled document */
    consumePending(): Promise<string | null>
    /** A new untitled tab's starting text (a conversion's result), taken once; null otherwise */
-@@ -473,6 +533,20 @@ export interface MarkdownApi {
+@@ -473,6 +535,20 @@ export interface MarkdownApi {
    onNoteAppendReady?(handler: () => void): () => void
    /** open any shell-routed document path (an AI answer's filenav citation) */
    openSourcePath(path: string): Promise<void>
@@ -24970,7 +25667,7 @@ index 672ab54..f28b452 100644
    /**
     * Resolve every `[[target]]` in this document to a file. One walk for the
     * whole batch: a fifty-link document would otherwise pay fifty root
-@@ -514,7 +588,9 @@ export interface MarkdownApi {
+@@ -514,7 +590,9 @@ export interface MarkdownApi {
    wikiBacklinks(path: string): Promise<WikiBacklink[]>
    wikiTags(): Promise<{ tag: string; files: string[] }[]>
    /** The vault's link graph, notes as nodes and resolved links as edges. */
@@ -24981,7 +25678,7 @@ index 672ab54..f28b452 100644
    /** Headless export mode: the PDF path this hidden renderer must export to, null in normal use */
    consumeHeadlessExport(): Promise<string | null>
    /** Headless export mode: report the export outcome so the main process can quit */
-@@ -600,6 +676,17 @@ export interface MarkdownApi {
+@@ -600,6 +678,17 @@ export interface MarkdownApi {
    readImage(src: string): Promise<ImageData | null>
    /** Save a displayed image (md-asset://, data: or remote URL) through a Save dialog */
    saveImageAs(src: string): Promise<{ ok: boolean; path?: string; error?: string }>
@@ -24999,7 +25696,7 @@ index 672ab54..f28b452 100644
    /** Native context menu "View Image" → renderer opens the viewer */
    onViewImage(handler: (src: string) => void): () => void
    /** Shell menu export → renderer serializes and calls exportDocx/exportPdf */
-@@ -631,6 +718,7 @@ export interface MarkdownApi {
+@@ -631,6 +720,7 @@ export interface MarkdownApi {
    getLanguage(): Promise<Lang>
    onLanguageChanged(handler: (lang: Lang) => void): () => void
    getTheme(): Promise<UiTheme>
@@ -27445,18 +28142,354 @@ index 0000000..826660f
 +  document.getElementById(action)?.addEventListener('click', () => void bridge[action]())
 +}
 diff --git a/package-lock.json b/package-lock.json
-index 206bfb8..29dd980 100644
+index 206bfb8..8339058 100644
 --- a/package-lock.json
 +++ b/package-lock.json
-@@ -267,6 +267,8 @@
+@@ -226,7 +226,8 @@
+         "katex": "^0.18.2",
+         "mermaid": "^11.17.2",
+         "pdfjs-dist": "^6.2.108",
+-        "wavedrom": "^3.7.0"
++        "wavedrom": "^3.7.0",
++        "yaml": "^2.9.1"
+       },
+       "devDependencies": {
+         "@codemirror/autocomplete": "^6.20.3",
+@@ -264,9 +265,11 @@
+         "@tiptap/react": "3.31.0",
+         "@tiptap/starter-kit": "3.31.0",
+         "@tiptap/suggestion": "3.31.0",
++        "@types/d3-force": "^3.0.10",
          "@types/react": "^19.2.14",
          "@types/react-dom": "^19.2.3",
          "@vitejs/plugin-react": "^5.0.4",
-+        "@types/d3-force": "^3.0.10",
 +        "d3-force": "^3.0.0",
          "electron": "^43.8.10",
          "electron-vite": "^5.0.0",
          "jsdom": "^28.0.0",
+@@ -739,6 +742,7 @@
+       "integrity": "sha512-RgHBCvtjbOK2gXSNBNIkNoEc9qoVEtau3hj8gEqKQuL3HZAibKarWFEI3Lfm6EYKkLalOh8eSrj9b+ch9H/VBA==",
+       "dev": true,
+       "license": "MIT",
++      "peer": true,
+       "dependencies": {
+         "@babel/code-frame": "^7.29.7",
+         "@babel/generator": "^7.29.7",
+@@ -1270,6 +1274,7 @@
+         }
+       ],
+       "license": "MIT",
++      "peer": true,
+       "engines": {
+         "node": ">=20.19.0"
+       },
+@@ -1316,6 +1321,7 @@
+         }
+       ],
+       "license": "MIT",
++      "peer": true,
+       "engines": {
+         "node": ">=20.19.0"
+       }
+@@ -1698,7 +1704,6 @@
+       "dev": true,
+       "license": "BSD-2-Clause",
+       "optional": true,
+-      "peer": true,
+       "dependencies": {
+         "cross-dirname": "^0.1.0",
+         "debug": "^4.3.4",
+@@ -2338,6 +2343,7 @@
+       "resolved": "https://registry.npmjs.org/@floating-ui/dom/-/dom-1.8.0.tgz",
+       "integrity": "sha512-yXSrzeHZBTZadLOlfyhCkJHNeLJnHRnRInwdZ40L7ZiaAtrBwoYlsDrX3v5zB1Utk7CLfzcOVnVVWoXEky7Ceg==",
+       "license": "MIT",
++      "peer": true,
+       "dependencies": {
+         "@floating-ui/core": "^1.8.0",
+         "@floating-ui/utils": "^0.2.12"
+@@ -3063,6 +3069,7 @@
+       "resolved": "https://registry.npmjs.org/@modelcontextprotocol/server/-/server-2.4.0.tgz",
+       "integrity": "sha512-rgR9yxSaAJ+bcsi/XroT/S2AfPiIWloXAnrdfYSCms9ivVju0ishu/wW0J21Ho6+ZOR1r7RyeRbjiRuF87ix5Q==",
+       "license": "Apache-2.0",
++      "peer": true,
+       "dependencies": {
+         "@modelcontextprotocol/core": "2.4.0",
+         "zod": "^4.2.0"
+@@ -4577,6 +4584,7 @@
+       "resolved": "https://registry.npmjs.org/@tiptap/core/-/core-3.31.0.tgz",
+       "integrity": "sha512-SY3yE2ACharFvk0BKgotV6SbwV8R4tN5fGtWOM6deY4JNF3v6CXOD78RFwjs2HSohGWBRyJVPDvrX9nfi8Nsxg==",
+       "license": "MIT",
++      "peer": true,
+       "funding": {
+         "type": "github",
+         "url": "https://github.com/sponsors/ueberdosis"
+@@ -4814,6 +4822,7 @@
+       "resolved": "https://registry.npmjs.org/@tiptap/extension-list/-/extension-list-3.31.0.tgz",
+       "integrity": "sha512-cED2TPewS3CtzZUdCZNG/qbc6vHJunKRzkFiT8x3RF+pmtIQlrPRH5Y9sbkzLt3yg0ua5KMGFtBH37AHaKUFDw==",
+       "license": "MIT",
++      "peer": true,
+       "funding": {
+         "type": "github",
+         "url": "https://github.com/sponsors/ueberdosis"
+@@ -4949,6 +4958,7 @@
+       "resolved": "https://registry.npmjs.org/@tiptap/extensions/-/extensions-3.31.0.tgz",
+       "integrity": "sha512-WOv9Y1VjhzAYycrIGPygwmLkoO/UdFYFE5uDWN+FJWMui5sLmLrmfKtOOYzeWIevxomFGix/wl5hqaVGIev1+g==",
+       "license": "MIT",
++      "peer": true,
+       "funding": {
+         "type": "github",
+         "url": "https://github.com/sponsors/ueberdosis"
+@@ -4981,6 +4991,7 @@
+       "resolved": "https://registry.npmjs.org/@tiptap/pm/-/pm-3.31.0.tgz",
+       "integrity": "sha512-JGPUSPLDFPjgFZHcNSghVJmEfvYp2SRPZQ1K8AZOuviEsUNvkYmJsBdudeYwUYNzYO38L4Yy0G6UMSuniBDIMg==",
+       "license": "MIT",
++      "peer": true,
+       "dependencies": {
+         "prosemirror-changeset": "^2.4.1",
+         "prosemirror-commands": "^1.7.1",
+@@ -5521,6 +5532,7 @@
+       "resolved": "https://registry.npmjs.org/@types/react/-/react-19.2.17.tgz",
+       "integrity": "sha512-MXfmqaVPEVgkBT/aY0aGCkRWWtByiYQXo3xdQ8r5RzuFrPiRn8Gar2tQdXSUQ2GKV3bkXckek89V8wQBY2Q/Aw==",
+       "license": "MIT",
++      "peer": true,
+       "dependencies": {
+         "csstype": "^3.2.2"
+       }
+@@ -5530,6 +5542,7 @@
+       "resolved": "https://registry.npmjs.org/@types/react-dom/-/react-dom-19.2.3.tgz",
+       "integrity": "sha512-jp2L/eY6fn+KgVVQAOqYItbF0VY/YApe5Mz2F0aykSO8gx31bYCZyvSeYxCHKvzHG5eZjc+zyaS5BrBWya2+kQ==",
+       "license": "MIT",
++      "peer": true,
+       "peerDependencies": {
+         "@types/react": "^19.2.0"
+       }
+@@ -5611,6 +5624,7 @@
+       "integrity": "sha512-CZ4nMxWwgu1HEEFNkeaCptra9QCtkmKdgf3sWh1rl1trIhmxLilgTV4cwcbQ4wemnT4sWQN8CaKOmdYx+g2gMA==",
+       "dev": true,
+       "license": "MIT",
++      "peer": true,
+       "dependencies": {
+         "@typescript-eslint/scope-manager": "8.65.0",
+         "@typescript-eslint/types": "8.65.0",
+@@ -7031,6 +7045,7 @@
+       "resolved": "https://registry.npmjs.org/acorn/-/acorn-8.18.0.tgz",
+       "integrity": "sha512-lGq+9yr1/GuAWaVYIHRjvvySG5/4VfKIvC8EWxStPdcDh/Ka7FG3twP6v4d5BkravUilhIAsG4Qj83t02LWUPQ==",
+       "license": "MIT",
++      "peer": true,
+       "bin": {
+         "acorn": "bin/acorn"
+       },
+@@ -7624,6 +7639,7 @@
+         }
+       ],
+       "license": "MIT",
++      "peer": true,
+       "dependencies": {
+         "baseline-browser-mapping": "^2.11.12",
+         "caniuse-lite": "^1.0.30001809",
+@@ -8308,8 +8324,7 @@
+       "integrity": "sha512-+R08/oI0nl3vfPcqftZRpytksBXDzOUveBq/NBVx0sUp1axwzPQrKinNx5yd5sxPu8j1wIy8AfnVQ+5eFdha6Q==",
+       "dev": true,
+       "license": "MIT",
+-      "optional": true,
+-      "peer": true
++      "optional": true
+     },
+     "node_modules/cross-env": {
+       "version": "10.1.0",
+@@ -8420,6 +8435,7 @@
+       "resolved": "https://registry.npmjs.org/cytoscape/-/cytoscape-3.34.3.tgz",
+       "integrity": "sha512-yfYGhRcGAntq6YBD583j4n0Eg3jIxvWmZtz/5uz9UYkeIStSlMxuUja+ec5j3iBD8nv1rwaOAYMW09tBdkSeaQ==",
+       "license": "MIT",
++      "peer": true,
+       "engines": {
+         "node": ">=0.10"
+       }
+@@ -8829,6 +8845,7 @@
+       "resolved": "https://registry.npmjs.org/d3-selection/-/d3-selection-3.0.0.tgz",
+       "integrity": "sha512-fmTRWbNMmsmWq6xJV8D19U/gw/bwrHfNXxrIN+HfZgnzqTHp9jOmKMhsTUjXOJnZOdZY9Q28y4yebKzqDKlxlQ==",
+       "license": "ISC",
++      "peer": true,
+       "engines": {
+         "node": ">=12"
+       }
+@@ -9145,6 +9162,7 @@
+       "integrity": "sha512-O3zJUFUYHJKgzPqioHxfxzBzlSC1eXCSr79gMSBKBP5AgjjpmrydMsMLotEg9fAJF36vdUncb+4ndRNxoPdlSQ==",
+       "dev": true,
+       "license": "MIT",
++      "peer": true,
+       "dependencies": {
+         "app-builder-lib": "26.15.3",
+         "builder-util": "26.15.3",
+@@ -9593,7 +9611,6 @@
+       "dev": true,
+       "hasInstallScript": true,
+       "license": "MIT",
+-      "peer": true,
+       "dependencies": {
+         "@electron/asar": "^3.2.1",
+         "debug": "^4.1.1",
+@@ -9614,7 +9631,6 @@
+       "integrity": "sha512-YJDaCJZEnBmcbw13fvdAM9AwNOJwOzrE4pqMqBq5nFiEqXUqHwlK4B+3pUw6JNvfSPtX05xFHtYy/1ni01eGCw==",
+       "dev": true,
+       "license": "MIT",
+-      "peer": true,
+       "dependencies": {
+         "graceful-fs": "^4.1.2",
+         "jsonfile": "^4.0.0",
+@@ -9827,6 +9843,7 @@
+       "integrity": "sha512-nuKKvN+oIBO0koN7Tm7dlkmnkc21mtt0QJLwAKzjLq14y6lRTdVG36MZHJ8eQHwdJMwZbQNMlPOYedMq/oVJvQ==",
+       "dev": true,
+       "license": "MIT",
++      "peer": true,
+       "workspaces": [
+         "packages/*"
+       ],
+@@ -10924,6 +10941,7 @@
+       "resolved": "https://registry.npmjs.org/hono/-/hono-4.13.8.tgz",
+       "integrity": "sha512-/Gng7NfoykZl2pjukW5Z6+8Yxm3BPRf86GTbQnt0SbySkvax4fyL4H3HhY1cCpBGmiW9XDRFzRV+CXK2W8QudQ==",
+       "license": "MIT",
++      "peer": true,
+       "engines": {
+         "node": ">=16.9.0"
+       }
+@@ -11509,6 +11527,7 @@
+         "https://github.com/sponsors/katex"
+       ],
+       "license": "MIT",
++      "peer": true,
+       "dependencies": {
+         "commander": "^15.0.0"
+       },
+@@ -11564,7 +11583,8 @@
+           "url": "https://github.com/sponsors/lavrton"
+         }
+       ],
+-      "license": "MIT"
++      "license": "MIT",
++      "peer": true
+     },
+     "node_modules/layout-base": {
+       "version": "1.0.2",
+@@ -11964,7 +11984,6 @@
+       "integrity": "sha512-FP+p8RB8OWpF3YZBCrP5gtADmtXApB5AMLn+vdyA+PyxCjrCs00mjyUozssO33cwDeT3wNGdLxJ5M//YqtHAJw==",
+       "dev": true,
+       "license": "MIT",
+-      "peer": true,
+       "dependencies": {
+         "minimist": "^1.2.6"
+       },
+@@ -12780,7 +12799,6 @@
+       "dev": true,
+       "license": "MIT",
+       "optional": true,
+-      "peer": true,
+       "dependencies": {
+         "commander": "^9.4.0"
+       },
+@@ -12798,7 +12816,6 @@
+       "dev": true,
+       "license": "MIT",
+       "optional": true,
+-      "peer": true,
+       "engines": {
+         "node": "^12.20.0 || >=14"
+       }
+@@ -13261,6 +13278,7 @@
+       "resolved": "https://registry.npmjs.org/react/-/react-19.2.7.tgz",
+       "integrity": "sha512-HNe9WslTbXmFK8o8cmwgAeJFSBvt1bPdHCVKtaaV+WlAN36mpT4hcRpwbf3fY56ar2oIXzsBpOAiIRHAdY0OlQ==",
+       "license": "MIT",
++      "peer": true,
+       "engines": {
+         "node": ">=0.10.0"
+       }
+@@ -13270,6 +13288,7 @@
+       "resolved": "https://registry.npmjs.org/react-dom/-/react-dom-19.2.7.tgz",
+       "integrity": "sha512-t0BRVXvbiE/o20Hfw669rLbMCDWtYZLvmJigy2f0MxsXF+71pxhR3xOkspmsO8h3ZlNzyibAmtCa3l4lYKk6gQ==",
+       "license": "MIT",
++      "peer": true,
+       "dependencies": {
+         "scheduler": "^0.27.0"
+       },
+@@ -13566,7 +13585,6 @@
+       "deprecated": "Rimraf versions prior to v4 are no longer supported",
+       "dev": true,
+       "license": "ISC",
+-      "peer": true,
+       "dependencies": {
+         "glob": "^7.1.3"
+       },
+@@ -13698,6 +13716,7 @@
+       "resolved": "https://registry.npmjs.org/rxjs/-/rxjs-7.8.2.tgz",
+       "integrity": "sha512-dhKf903U/PQZY6boNNtAGdWbG85WAbjT/1xYoZIC7FAY0yWapOBQVsVrDl58W86//e1VpMNBtRV4MaXfdMySFA==",
+       "license": "Apache-2.0",
++      "peer": true,
+       "dependencies": {
+         "tslib": "^2.1.0"
+       }
+@@ -14249,7 +14268,6 @@
+       "integrity": "sha512-yYrrsWnrXMcdsnu/7YMYAofM1ktpL5By7vZhf15CrXijWWrEYZks5AXBudalfSWJLlnen/QUJUB5aoB0kqZUGA==",
+       "dev": true,
+       "license": "MIT",
+-      "peer": true,
+       "dependencies": {
+         "mkdirp": "^0.5.1",
+         "rimraf": "~2.6.2"
+@@ -15126,6 +15144,7 @@
+       "integrity": "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==",
+       "dev": true,
+       "license": "Apache-2.0",
++      "peer": true,
+       "bin": {
+         "tsc": "bin/tsc",
+         "tsserver": "bin/tsserver"
+@@ -15426,6 +15445,7 @@
+       "integrity": "sha512-AHEzTORMbi7/7aXp7w7KZ5+DCUdSeLsJz0grY8xHpc9DHdYb0vQu6DqJfm2tOw3gDExNgPgnJTXxM6syYFHaCA==",
+       "dev": true,
+       "license": "MIT",
++      "peer": true,
+       "dependencies": {
+         "esbuild": "^0.27.0 || ^0.28.0",
+         "fdir": "^6.5.0",
+@@ -16394,6 +16414,21 @@
+       "dev": true,
+       "license": "ISC"
+     },
++    "node_modules/yaml": {
++      "version": "2.9.1",
++      "resolved": "https://registry.npmjs.org/yaml/-/yaml-2.9.1.tgz",
++      "integrity": "sha512-3NxN8+78OdzbT7C/WjGsyfPAtJaN3FNDsWxv7Y7mcDsT/oOmgW8BpyQQFFBnvZE3j9Y2Sdz1ULFLezL7Eb2yFw==",
++      "license": "ISC",
++      "bin": {
++        "yaml": "bin.mjs"
++      },
++      "engines": {
++        "node": ">= 14.6"
++      },
++      "funding": {
++        "url": "https://github.com/sponsors/eemeli"
++      }
++    },
+     "node_modules/yargs": {
+       "version": "17.7.3",
+       "resolved": "https://registry.npmjs.org/yargs/-/yargs-17.7.3.tgz",
+@@ -16449,6 +16484,7 @@
+       "resolved": "https://registry.npmjs.org/zod/-/zod-4.4.3.tgz",
+       "integrity": "sha512-ytENFjIJFl2UwYglde2jchW2Hwm4GJFLDiSXWdTrJQBIN9Fcyp7n4DhxJEiWNAJMV1/BqWfW/kkg71UDcHJyTQ==",
+       "license": "MIT",
++      "peer": true,
+       "funding": {
+         "url": "https://github.com/sponsors/colinhacks"
+       }
+@@ -17032,7 +17068,7 @@
+     },
+     "vendor/rhwp-core": {
+       "name": "@rhwp/core",
+-      "version": "0.9.1-ieum.43",
++      "version": "0.9.1-ieum.44",
+       "license": "MIT"
+     }
+   }
 diff --git a/packages/i18n/src/product.ts b/packages/i18n/src/product.ts
 index 107e3a2..7779521 100644
 --- a/packages/i18n/src/product.ts
