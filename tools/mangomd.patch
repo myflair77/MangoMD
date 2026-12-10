@@ -11712,11 +11712,11 @@ index 0000000..00be0ae
 +}
 diff --git a/apps/markdown/src/renderer/components/SearchPane.tsx b/apps/markdown/src/renderer/components/SearchPane.tsx
 new file mode 100644
-index 0000000..6373f33
+index 0000000..be66b0e
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/SearchPane.tsx
 @@ -0,0 +1,434 @@
-+import { compileSearch, SEARCH_HINT, termPattern } from '../../shared/search-expression'
++import { compileSearch, CONTENT_SEARCH_HINT, termPattern } from '../../shared/search-expression'
 +import { SystemFileIcon } from './SystemFileIcon'
 +import { useEffect, useMemo, useRef, useState } from 'react'
 +import type { Editor } from '@tiptap/core'
@@ -11979,8 +11979,8 @@ index 0000000..6373f33
 +              type="text"
 +              className="md-search-input"
 +              aria-label="내용 검색어"
-+              placeholder={SEARCH_HINT}
-+              title={SEARCH_HINT}
++              placeholder={CONTENT_SEARCH_HINT}
++              title={CONTENT_SEARCH_HINT}
 +              value={query}
 +              onChange={(e) => {
 +                setQuery(e.target.value)
@@ -27569,11 +27569,13 @@ index 5a58906..3c337f6 100644
  
 diff --git a/apps/markdown/src/shared/search-expression.ts b/apps/markdown/src/shared/search-expression.ts
 new file mode 100644
-index 0000000..6748e4d
+index 0000000..b76fa5f
 --- /dev/null
 +++ b/apps/markdown/src/shared/search-expression.ts
-@@ -0,0 +1,118 @@
-+export const SEARCH_HINT = 'or(또는), &(그리고), !(제외)와 이를 조합한 탐색 가능'
+@@ -0,0 +1,120 @@
++const operatorsHint = 'or(또는), &(그리고), !(제외)와 이를 조합한'
++export const SEARCH_HINT = operatorsHint + ' 탐색 가능'
++export const CONTENT_SEARCH_HINT = operatorsHint + ' 검색 가능'
 +
 +type Expression =
 +  | { kind: 'term'; value: string }
