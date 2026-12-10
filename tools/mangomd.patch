@@ -22928,7 +22928,7 @@ index 0000000..cc522c5
 +}
 +
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..81775fb 100644
+index 3226442..b2d7689 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -23368,7 +23368,7 @@ index 3226442..81775fb 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4527,4081 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4527,4057 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -25336,19 +25336,6 @@ index 3226442..81775fb 100644
 +  z-index: 65;
 +}
 +
-+.ribbon.ribbon-collapsed.md-ribbon-peeking [data-ribbon-body] {
-+  display: flex !important;
-+  position: absolute;
-+  top: 100%;
-+  left: 0;
-+  right: 0;
-+  z-index: 65;
-+  background: var(--surface);
-+  border-bottom: 1px solid var(--border-strong);
-+  box-shadow: 0 10px 28px var(--md-shadow-color, rgba(0, 0, 0, 0.14));
-+}
-+
-+
 +/* ---- MS Word Rounded White Card Ribbon + HWP Page Tab (v0.2.3) ---- */
 +
 +.ribbon {
@@ -25374,25 +25361,10 @@ index 3226442..81775fb 100644
 +  padding: 4px 10px;
 +}
 +
++/* A temporarily expanded ribbon reserves the same space as a pinned ribbon. */
 +.ribbon.ribbon-collapsed.md-ribbon-peeking .md-ribbon-card-shell[data-ribbon-body] {
-+  display: block !important;
-+  position: absolute;
-+  top: 100%;
-+  left: 0;
-+  right: 0;
-+  z-index: 65;
-+  padding: 4px 10px 8px;
-+  background: transparent;
-+  border-bottom: none;
-+  box-shadow: none;
++  display: block;
 +}
-+
-+.ribbon.ribbon-collapsed.md-ribbon-peeking .md-ribbon-card-shell > .ribbon-body {
-+  box-shadow: 0 12px 32px var(--md-shadow-color, rgba(0, 0, 0, 0.16));
-+  border-color: var(--border-strong);
-+}
-+
-+
 +
 +/* Wider MS Word-style Live Style Gallery cards */
 +.md-style-card {
@@ -27436,7 +27408,11 @@ index 3226442..81775fb 100644
 +.md-paper-dialog button[type=submit] { background: var(--accent); color: white; }
 +@media (max-width: 400px) { .md-paper-dialog fieldset { grid-template-columns: minmax(0,1fr); } }
 +
-+.md-ribbon-primary { display: flex; align-items: center; flex: none; padding-inline: 3px; }
++/* Reserve the group-caption row so standalone commands align with neighbouring commands. */
++.md-ribbon-primary { display: grid; grid-template-rows: 1fr auto; align-items: center; flex: none; padding-inline: 3px; }
++.md-ribbon-primary::after { content: ''; height: calc(10.5px * 1.2 + 2px); }
++.md-ribbon-compact .md-ribbon-primary::after { display: none; }
++@media screen { html, body, #root { overflow: clip; } }
 +
 +.doc-page.md-no-outline:not(.md-page-view), .doc-page.md-page-view.md-no-outline {
 +  position: relative;
