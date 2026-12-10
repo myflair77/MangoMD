@@ -74,7 +74,12 @@ builder
     config: {
       appId: 'org.mangomd.desktop',
       productName: 'MangoMD',
-      publish: { provider: 'generic', url: 'https://mangomd.vercel.app/' },
+      publish: {
+        provider: 'generic',
+        url: 'https://mangomd.vercel.app/',
+        // GitHub release assets support single HTTP byte ranges.
+        useMultipleRangeRequest: false,
+      },
       electronVersion: electronPkg.version,
       electronDist: path.join(upstream, 'node_modules/electron/dist'),
       directories: { output: path.join(root, 'release') },

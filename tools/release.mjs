@@ -16,7 +16,9 @@ for await (const chunk of createReadStream(path)) {
 }
 const sha256 = hash.digest('hex')
 const sha512 = updateHash.digest('base64')
-await writeFile(join(root, 'release/SHA256SUMS.txt'), sha256 + '  ' + file + '\n')
+const blockmap = file + '.blockmap'
+const mapHash = createHash('sha256').update(await readFile(path + '.blockmap')).digest('hex')
+await writeFile(join(root, 'release/SHA256SUMS.txt'), sha256 + '  ' + file + '\n' + mapHash + '  ' + blockmap + '\n')
 await writeFile(
   join(root, 'vercel/release.json'),
   JSON.stringify({ version, file, bytes: (await stat(path)).size, sha256, sha512 }, null, 2) + '\n',

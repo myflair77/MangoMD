@@ -29415,7 +29415,7 @@ index 0000000..8c229a4
 +}
 diff --git a/apps/shell/src/main/mango-update.ts b/apps/shell/src/main/mango-update.ts
 new file mode 100644
-index 0000000..20c23a9
+index 0000000..ec09804
 --- /dev/null
 +++ b/apps/shell/src/main/mango-update.ts
 @@ -0,0 +1,95 @@
@@ -29428,7 +29428,7 @@ index 0000000..20c23a9
 +  updater.installDirectory = dirname(process.execPath)
 +  updater.autoDownload = false
 +  updater.autoInstallOnAppQuit = false
-+  updater.disableDifferentialDownload = true
++  updater.disableDifferentialDownload = false
 +  updater.disableWebInstaller = true
 +  let busy = false
 +  let ready = false
