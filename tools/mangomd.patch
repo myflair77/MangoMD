@@ -1671,10 +1671,14 @@ index 0000000..b4ebae8
 +  }
 +}
 diff --git a/apps/markdown/src/main/print-document.ts b/apps/markdown/src/main/print-document.ts
-index bc39b32..518aef1 100644
+index bc39b32..fbb333c 100644
 --- a/apps/markdown/src/main/print-document.ts
 +++ b/apps/markdown/src/main/print-document.ts
-@@ -4,6 +4,7 @@ import { join } from 'node:path'
+@@ -1,9 +1,11 @@
++import { sheetGeometry } from '../shared/paper-setup'
+ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+ import { tmpdir } from 'node:os'
+ import { join } from 'node:path'
  import { BrowserWindow } from 'electron'
  import {
    MARKDOWN_PRINT_OPTIONS,
@@ -1682,20 +1686,36 @@ index bc39b32..518aef1 100644
    type MarkdownPageRange,
    type MarkdownPrintOptions,
  } from '../shared/print-options'
-@@ -41,7 +42,7 @@ export async function printMarkdownDocument(
+@@ -29,6 +31,7 @@ export async function printMarkdownDocument(
+     const htmlPath = join(workDir, 'print.html')
+     await writeFile(htmlPath, html, 'utf8')
+     await win.loadFile(htmlPath)
++    const g = options.paper && sheetGeometry(options.paper)
+     const margin = options.marginIn
+     // Windows attaches the native dialog to the printed window, so it must be visible.
+     if (process.platform === 'win32') {
+@@ -41,9 +44,9 @@ export async function printMarkdownDocument(
          {
            silent: false,
            printBackground: options.printBackground,
 -          pageSize: options.pageSize,
-+          pageSize: toPrintPageSize(options.pageSize),
-           landscape: options.landscape,
-           margins: {
+-          landscape: options.landscape,
+-          margins: {
++          pageSize: g ? { width: Math.round(g.width * 1000), height: Math.round(g.height * 1000) } : toPrintPageSize(options.pageSize),
++          landscape: g ? false : options.landscape,
++          margins: g ? { marginType: 'none' } : {
              marginType: 'custom',
+             top: margin,
+             bottom: margin,
 diff --git a/apps/markdown/src/main/print-pdf.ts b/apps/markdown/src/main/print-pdf.ts
-index ff7e567..544915b 100644
+index ff7e567..ec8b4ea 100644
 --- a/apps/markdown/src/main/print-pdf.ts
 +++ b/apps/markdown/src/main/print-pdf.ts
-@@ -4,10 +4,14 @@ import { join } from 'node:path'
+@@ -1,13 +1,18 @@
++import { sheetGeometry } from '../shared/paper-setup'
+ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+ import { tmpdir } from 'node:os'
+ import { join } from 'node:path'
  import { BrowserWindow } from 'electron'
  import {
    MARKDOWN_PRINT_OPTIONS,
@@ -1710,24 +1730,28 @@ index ff7e567..544915b 100644
  /**
   * Shared pagination for PDF and PNG export. Document scripts remain disabled.
   * `pages` keeps only that range of the same pagination (the advanced print
-@@ -29,11 +33,24 @@ export async function printMarkdownPdf(
+@@ -28,12 +33,27 @@ export async function printMarkdownPdf(
+     const htmlPath = join(workDir, 'print.html')
      await writeFile(htmlPath, html, 'utf8')
      await printWin.loadFile(htmlPath)
++    const geometry = options.paper && sheetGeometry(options.paper)
      const margin = options.marginIn
 +    const showPageNumbers = options.showPageNumbers !== false
      return await printWin.webContents.printToPDF({
 -      pageSize: options.pageSize,
-+      pageSize: toPdfPageSize(options.pageSize),
++      pageSize: geometry ? { width: geometry.width / 25.4, height: geometry.height / 25.4 } : toPdfPageSize(options.pageSize),
++      ...(geometry ? { preferCSSPageSize: true } : {}),
        printBackground: options.printBackground,
-       landscape: options.landscape,
+-      landscape: options.landscape,
 -      margins: { top: margin, bottom: margin, left: margin, right: margin },
++      landscape: geometry ? false : options.landscape,
 +      margins: {
 +        top: margin,
 +        bottom: showPageNumbers ? Math.max(margin, 0.45) : margin,
 +        left: margin,
 +        right: margin,
 +      },
-+      ...(showPageNumbers
++      ...(showPageNumbers && !geometry
 +        ? {
 +            displayHeaderFooter: true,
 +            headerTemplate: '<span></span>',
@@ -2211,7 +2235,7 @@ index 20ae7ca..2b1f54c 100644
      if (hit) out.set(item.raw, { path: hit, fragment: item.fragment, found: true })
      else remaining.push(item)
 diff --git a/apps/markdown/src/preload/index.ts b/apps/markdown/src/preload/index.ts
-index 9e79b3e..fc9858f 100644
+index 9e79b3e..4f3177b 100644
 --- a/apps/markdown/src/preload/index.ts
 +++ b/apps/markdown/src/preload/index.ts
 @@ -1,28 +1,14 @@
@@ -2405,7 +2429,20 @@ index 9e79b3e..fc9858f 100644
    getMarkdownTheme: async () => {
      const result: unknown = await ipcRenderer.invoke(MARKDOWN_CHANNELS.getMarkdownTheme)
      return normalizeMarkdownTheme(result)
-@@ -211,6 +176,7 @@ const api: MarkdownApi = {
+@@ -186,6 +151,12 @@ const api: MarkdownApi = {
+     ipcRenderer.on(MARKDOWN_CHANNELS.exportRequest, listener)
+     return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.exportRequest, listener)
+   },
++  onPropertiesRequest: (handler) => {
++    const listener = () => handler()
++    ipcRenderer.on(MARKDOWN_CHANNELS.propertiesRequest, listener)
++    return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.propertiesRequest, listener)
++  },
++
+   onPrintRequest: (handler) => {
+     const listener = () => handler()
+     ipcRenderer.on(MARKDOWN_CHANNELS.printRequest, listener)
+@@ -211,6 +182,7 @@ const api: MarkdownApi = {
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.languageChanged, listener)
    },
    getTheme: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.getTheme),
@@ -2413,7 +2450,7 @@ index 9e79b3e..fc9858f 100644
    onThemeChanged: (handler) => {
      const listener = (_e: Electron.IpcRendererEvent, theme: UiTheme) => handler(theme)
      ipcRenderer.on(MARKDOWN_CHANNELS.themeChanged, listener)
-@@ -231,73 +197,25 @@ const api: MarkdownApi = {
+@@ -231,73 +203,25 @@ const api: MarkdownApi = {
      ipcRenderer.on(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
    },
@@ -2499,7 +2536,7 @@ index 9e79b3e..fc9858f 100644
 +    .catch(() => window.alert('연결 프로그램에서 파일을 열 수 없습니다.'))
 +})
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..6a8d003 100644
+index a202798..edad592 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -51,11 +51,13 @@ import { applySourceText } from './markdown/sourceView'
@@ -2547,7 +2584,7 @@ index a202798..6a8d003 100644
  import { AiAskPopover } from './components/AiAskPopover'
  import { useAiVisible } from './ai-visibility'
  import { AiPanel, type AiPreset, type MarkdownAiDeps } from './ai/AiPanel'
-@@ -95,7 +103,29 @@ import type { DiagramLanguage } from './editor/diagrams'
+@@ -95,7 +103,27 @@ import type { DiagramLanguage } from './editor/diagrams'
  import type { ExportFormat, SaveMode } from '../shared/ipc'
  import { uiOp } from './editor/ops'
  import { hasRedactionIn } from './editor/Redaction'
@@ -2559,11 +2596,9 @@ index a202798..6a8d003 100644
 +  savePageViewPrefs,
 +  type PageViewPrefs,
 +} from './page-view-prefs'
-+import {
-+  MARKDOWN_MARGIN_PRESETS,
-+  marginInchesToPx,
-+  paperPixelSize,
-+} from '../shared/print-options'
++import { defaultPaper, sheetGeometry, type PaperSetup } from '../shared/paper-setup'
++import { readDocumentPaper, writeDocumentPaper, newDocumentMetadata } from './document-paper'
++import { PaperSetupDialog } from './components/PaperSetupDialog'
  import { appendMarkdownAtEnd, joinNoteAppends } from './note-append'
 +import { formatLocalDate } from './editor/dateInsert'
 +import { nextFitScalePercent, resolveHeaderFooterText } from './editor/wordcraftFeatures'
@@ -2577,7 +2612,7 @@ index a202798..6a8d003 100644
  
  type LoadStatus = 'loading' | 'ready' | 'error'
  type SaveState = 'idle' | 'saving' | 'saved' | 'failed'
-@@ -175,6 +205,21 @@ export function exportBaseName(path: string | null, editor: Editor): string {
+@@ -175,6 +203,21 @@ export function exportBaseName(path: string | null, editor: Editor): string {
    )
  }
  
@@ -2599,7 +2634,7 @@ index a202798..6a8d003 100644
  export default function App() {
    const { lang, t } = useI18n()
    // Fallback focus ping: the shell is told whenever this window gains focus
-@@ -195,6 +240,11 @@ export default function App() {
+@@ -195,6 +238,11 @@ export default function App() {
    const [sourceRev, setSourceRev] = useState(0)
  
    const [dirty, setDirty] = useState(false)
@@ -2611,7 +2646,7 @@ index a202798..6a8d003 100644
    const [saveState, setSaveState] = useState<SaveState>('idle')
    const exportingImagesRef = useRef(false)
    /** Save As hands Word/ODT/page-image targets to the export code defined below it */
-@@ -207,8 +257,43 @@ export default function App() {
+@@ -207,8 +255,43 @@ export default function App() {
    } | null>(null)
    const [slashState, setSlashState] = useState<SlashMenuState | null>(null)
    const [wikiSuggestState, setWikiSuggestState] = useState<WikiSuggestState | null>(null)
@@ -2656,7 +2691,7 @@ index a202798..6a8d003 100644
    // Persisted so a closed AI panel stays closed on next launch (docs/slides parity)
    const [aiOpen, setAiOpen] = useState(() => aiPanelInitiallyOpen('mdapp.showAi'))
    // In a split, a secondary pane's panel is forced to the rail; the focus pane keeps its own state
-@@ -227,17 +312,115 @@ export default function App() {
+@@ -227,17 +310,127 @@ export default function App() {
    const [autoSave, setAutoSave] = useAutoSavePref('mdapp.autoSave', window.markdownApi)
    const [showFind, setShowFind] = useState(false)
    const [findFocus, setFindFocus] = useState<FindFocusRequest>({ field: 'find', nonce: 0 })
@@ -2731,7 +2766,18 @@ index a202798..6a8d003 100644
 +      showToast('복사한 서식을 적용했습니다.')
 +    }
 +  }, [formatSnap, sourceMode])
-+  const [pageViewPrefs, setPageViewPrefs] = useState<PageViewPrefs>(() => loadPageViewPrefs())
++  const [viewPrefs, setPageViewPrefs] = useState<PageViewPrefs>(() => loadPageViewPrefs())
++  const [paperDialogOpen, setPaperDialogOpen] = useState(false)
++  const documentPaper = useMemo(() => readDocumentPaper(fmText), [fmText])
++  const paper = useMemo(() => documentPaper ?? {
++    ...defaultPaper(viewPrefs.pageSize, viewPrefs.landscape, viewPrefs.marginPreset),
++    header: viewPrefs.headerText, footer: viewPrefs.footerText, numbers: viewPrefs.showPageNumbers,
++  }, [documentPaper, viewPrefs])
++  const pageViewPrefs = useMemo(() => ({ ...viewPrefs, paper,
++    pageSize: paper.size === 'custom' ? viewPrefs.pageSize : paper.size, landscape: paper.landscape,
++    showPageNumbers: paper.numbers, headerText: paper.header, footerText: paper.footer,
++  }), [viewPrefs, paper])
++  const geometry = sheetGeometry(paper)
 +  const pageViewPrefsRef = useRef(pageViewPrefs)
 +  pageViewPrefsRef.current = pageViewPrefs
 +  const [pageViewMetrics, setPageViewMetrics] = useState<PageViewMetrics>({
@@ -2741,10 +2787,11 @@ index a202798..6a8d003 100644
 +  })
 +  const [currentPage, setCurrentPage] = useState(1)
 +  const updatePageViewPrefs = useCallback((next: PageViewPrefs) => {
-+    pageViewPrefsRef.current = next
-+    setPageViewPrefs(next)
-+    savePageViewPrefs(next)
-+  }, [])
++    const updated = { ...viewPrefs, enabled:next.enabled, outline:next.outline, fitScalePercent:next.fitScalePercent,
++      lineHeightPercent:next.lineHeightPercent, watermarkText:next.watermarkText }
++    setPageViewPrefs(updated)
++    savePageViewPrefs(updated)
++  }, [viewPrefs])
 +  useEffect(() => {
 +    refreshPageView(editorRef.current?.view)
 +  }, [pageViewPrefs])
@@ -2779,7 +2826,7 @@ index a202798..6a8d003 100644
    const sourceViewOpenRef = useRef(false)
    const pendingSourceRef = useRef<string | null>(null)
    const sourceApplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-@@ -332,6 +515,20 @@ export default function App() {
+@@ -332,6 +525,20 @@ export default function App() {
      })()
    }, [])
  
@@ -2800,7 +2847,7 @@ index a202798..6a8d003 100644
    /**
     * Land on the heading a wiki link pointed at. The fragment waited in main
     * for this path — the shell activates an open tab without waking anything —
-@@ -372,7 +569,7 @@ export default function App() {
+@@ -372,7 +579,7 @@ export default function App() {
            return
          }
          void window.markdownApi.rememberWikiFragment(result.path, result.fragment)
@@ -2809,7 +2856,7 @@ index a202798..6a8d003 100644
          // a link into the note already on screen opens no tab; jump here
          if (filePathRef.current === result.path) jumpToWikiFragment(result.path)
        })
-@@ -396,13 +593,35 @@ export default function App() {
+@@ -396,13 +603,35 @@ export default function App() {
      return buildExtensions({
        slashController: controller,
        slashItems: () =>
@@ -2847,12 +2894,12 @@ index a202798..6a8d003 100644
            // a link into the note already on screen opens no tab; jump here
            if (filePathRef.current === path) jumpToWikiFragment(path)
          },
-@@ -423,8 +642,28 @@ export default function App() {
+@@ -423,8 +652,28 @@ export default function App() {
          onCopied: (link) => showToast(translate('blockLinkCopied', { link })),
          onNothing: () => showToast(translate('blockLinkNone'), 'error'),
        },
 +      pageView: {
-+        getConfig: () => pageViewPrefsRef.current,
++        getConfig: () => ({ ...pageViewPrefsRef.current, documentTitle: filePathRef.current?.split(/[\\\\/]/).pop() ?? '제목 없음' }),
 +        onMetrics: (metrics) => {
 +          setPageViewMetrics((prev) => {
 +            if (
@@ -2877,7 +2924,7 @@ index a202798..6a8d003 100644
  
    // status-bar text statistics: Word's CJK counting rule (asian chars count
    // one by one, non-asian words by whitespace) shared with the docs status bar
-@@ -457,20 +696,55 @@ export default function App() {
+@@ -457,20 +706,56 @@ export default function App() {
      })
    }, [editor, spellcheck])
  
@@ -2925,12 +2972,13 @@ index a202798..6a8d003 100644
 +    const scroller = scrollRef.current
 +    if (!scroller) return
 +    const updateCurrentPage = () => {
-+      const step = Math.max(1, pageViewMetrics.pageStepPx * (zoom / 100))
-+      const anchor = scroller.scrollTop + scroller.clientHeight * 0.25
-+      const next = Math.min(
-+        Math.max(1, Math.floor(anchor / step) + 1),
-+        Math.max(1, pageViewMetrics.totalPages),
-+      )
++      const anchor = scroller.getBoundingClientRect().top + scroller.clientHeight * 0.25
++      let next = 1
++      const boundaries = scroller.querySelectorAll<HTMLElement>('.md-pv-break-widget, .md-pv-inline-break')
++      for (const boundary of boundaries) {
++        const line = boundary.querySelector('.md-pv-page-gap') ?? boundary
++        if (line.getBoundingClientRect().top <= anchor) next = Math.max(next, Number(boundary.dataset.page) + 1)
++      }
 +      setCurrentPage((prev) => (prev === next ? prev : next))
 +    }
 +    updateCurrentPage()
@@ -2941,7 +2989,7 @@ index a202798..6a8d003 100644
    /**
     * Read `path` and put it on the surface its extension calls for. Shared by
     * the initial load and by a rename that crossed surfaces, so a file cannot
-@@ -495,7 +769,6 @@ export default function App() {
+@@ -495,7 +780,6 @@ export default function App() {
          setDocStats(statsOf(text))
          setFilePath(path)
          setFmText('')
@@ -2949,7 +2997,7 @@ index a202798..6a8d003 100644
          setOutlineItems([])
          return
        }
-@@ -523,7 +796,6 @@ export default function App() {
+@@ -523,7 +807,6 @@ export default function App() {
        setFilePath(path)
        const inner = frontmatterInner(envelope.frontmatter)
        setFmText(inner)
@@ -2957,7 +3005,7 @@ index a202798..6a8d003 100644
      },
      [editor, roundTripEnabled],
    )
-@@ -539,8 +811,12 @@ export default function App() {
+@@ -539,15 +822,21 @@ export default function App() {
          // any content loads; the original path stays the save target
          const recovered = (await window.markdownApi.recoveryOpen?.()) ?? null
          if (cancelled) return
@@ -2971,7 +3019,17 @@ index a202798..6a8d003 100644
            if (cancelled) return
            loadFromPath(path, raw)
            jumpToWikiFragment(path)
-@@ -564,7 +840,11 @@ export default function App() {
+         } else if (recovered) {
+           loadFromPath(null, recovered.text, recovered.originalPath)
+         } else {
+-          envelopeRef.current = { ...EMPTY_ENVELOPE }
++          const inner = newDocumentMetadata()
++          envelopeRef.current = { ...EMPTY_ENVELOPE, frontmatter: buildFrontmatterRaw(inner) }
++          setFmText(inner)
+         }
+         // a new tab that starts with given text (a conversion's result, T17), taken once: unsaved
+         const seed = path || recovered ? null : ((await window.markdownApi.takeSeed?.()) ?? null)
+@@ -564,7 +853,11 @@ export default function App() {
          statusRef.current = 'ready'
          setStatus('ready')
          // a restored copy is unsaved work: the file on disk is untouched
@@ -2984,7 +3042,7 @@ index a202798..6a8d003 100644
        } catch (err) {
          console.error('[markdown] load failed:', err)
          if (!cancelled) {
-@@ -664,15 +944,11 @@ export default function App() {
+@@ -664,15 +957,11 @@ export default function App() {
      pendingSourceRef.current = null
      const current = editorRef.current
      if (!current || statusRef.current !== 'ready') return
@@ -3000,7 +3058,7 @@ index a202798..6a8d003 100644
    }, [])
  
    const closeSource = useCallback(() => {
-@@ -745,15 +1021,18 @@ export default function App() {
+@@ -745,15 +1034,18 @@ export default function App() {
    // re-parse is debounced; the pane itself updates immediately.
    const onSourceChange = useCallback(
      (text: string) => {
@@ -3019,7 +3077,7 @@ index a202798..6a8d003 100644
  
    const onSourceFocusChange = useCallback(() => {
      flushSource()
-@@ -827,9 +1106,14 @@ export default function App() {
+@@ -827,9 +1119,14 @@ export default function App() {
          const imageSources = imageSourcesFromEditor(current)
          // Save As can write the rendered document as a PDF instead; the HTML
          // comes from what is on screen (pending edits included)
@@ -3035,7 +3093,7 @@ index a202798..6a8d003 100644
              : undefined
          const result = await window.markdownApi.save({
            text,
-@@ -837,7 +1121,7 @@ export default function App() {
+@@ -837,7 +1134,7 @@ export default function App() {
            mode,
            suggestedName,
            auto,
@@ -3044,7 +3102,7 @@ index a202798..6a8d003 100644
          })
          if (result.ok && 'path' in result) {
            // A PDF target is an export of this document: its path, unsaved edits
-@@ -851,6 +1135,10 @@ export default function App() {
+@@ -851,6 +1148,10 @@ export default function App() {
            // keeps its path and unsaved edits like the PDF answer above
            if (result.exportAs) {
              setSaveState('idle')
@@ -3055,7 +3113,7 @@ index a202798..6a8d003 100644
              void runExportRef.current(result.exportAs, undefined, result.path)
              return true
            }
-@@ -950,11 +1238,13 @@ export default function App() {
+@@ -950,11 +1251,13 @@ export default function App() {
                ),
              ].map((image) => image.decode().catch(() => {})),
            )
@@ -3070,7 +3128,7 @@ index a202798..6a8d003 100644
            )
            if (!result.ok) throw new Error(result.error)
            if ('canceled' in result) {
-@@ -978,10 +1268,12 @@ export default function App() {
+@@ -978,10 +1281,12 @@ export default function App() {
        }
        try {
          if (format === 'pdf') {
@@ -3084,7 +3142,7 @@ index a202798..6a8d003 100644
              ...(outPath ? { outPath } : {}),
            })
            if (!result.ok) console.error('[markdown] pdf export failed:', result.error)
-@@ -1099,9 +1391,10 @@ export default function App() {
+@@ -1099,9 +1404,10 @@ export default function App() {
      } else {
        selectionRoot = selectionPrintRoot(current.view)
      }
@@ -3097,7 +3155,7 @@ index a202798..6a8d003 100644
        title,
      }
    }, [sourceMode])
-@@ -1126,7 +1419,7 @@ export default function App() {
+@@ -1126,7 +1432,7 @@ export default function App() {
          editor: {
            html: snap.html,
            pages: null,
@@ -3106,7 +3164,7 @@ index a202798..6a8d003 100644
            name: snap.title,
          },
          job: { deviceName: '', copies: 1, collate: true, duplex: 'simplex' },
-@@ -1148,7 +1441,7 @@ export default function App() {
+@@ -1148,7 +1454,7 @@ export default function App() {
      try {
        const res = await window.markdownApi.renderPrintPreview({
          html: snap.html,
@@ -3115,15 +3173,33 @@ index a202798..6a8d003 100644
        })
        if (!res.ok) return null
        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-@@ -1170,11 +1463,120 @@ export default function App() {
+@@ -1161,20 +1467,142 @@ export default function App() {
      }
-   }, [runExport, printDoc])
+   }, [buildMarkdownPrintSnapshot])
  
--  const openFind = useCallback((replace: boolean) => {
--    if (statusRef.current !== 'ready') return
--    setShowFind(true)
--    setFindFocus((f) => ({ field: replace ? 'replace' : 'find', nonce: f.nonce + 1 }))
--  }, [])
++  const showDocumentProperties = useCallback(() => {
++      if (sourceMode) return
++      if (sourceViewOpenRef.current && !splitViewOpen) toggleSource()
++      setDocFmOpen(true)
++      requestAnimationFrame(() => {
++        const panel = document.querySelector('.editor-scroll .md-properties')
++        panel?.querySelector<HTMLButtonElement>('[aria-expanded="false"].md-properties-disclosure')?.click()
++        panel?.scrollIntoView({block:'start', behavior:'instant'})
++      })
++  }, [sourceMode, splitViewOpen, toggleSource])
++
+   useEffect(() => {
+     const offExport = window.markdownApi.onExportRequest((format) => void runExport(format))
++    const offProperties = window.markdownApi.onPropertiesRequest?.(showDocumentProperties)
+     const offPrint = window.markdownApi.onPrintRequest(() => void printDoc())
+     return () => {
+       offExport()
+       offPrint()
++      offProperties?.()
+     }
+-  }, [runExport, printDoc])
++  }, [runExport, printDoc, showDocumentProperties])
++
 +  const openFind = useCallback(
 +    (replace: boolean) => {
 +      if (statusRef.current !== 'ready') return
@@ -3138,7 +3214,12 @@ index a202798..6a8d003 100644
 +    },
 +    [sourceMode, selectLeftTab],
 +  )
-+
+ 
+-  const openFind = useCallback((replace: boolean) => {
+-    if (statusRef.current !== 'ready') return
+-    setShowFind(true)
+-    setFindFocus((f) => ({ field: replace ? 'replace' : 'find', nonce: f.nonce + 1 }))
+-  }, [])
 +  const toggleSplitView = useCallback(() => {
 +    if (sourceMode || statusRef.current !== 'ready') return
 +    if (splitViewOpen) {
@@ -3241,7 +3322,7 @@ index a202798..6a8d003 100644
  
    useEffect(() => {
      const offSave = window.markdownApi.onSaveRequest((mode) => {
-@@ -1276,7 +1678,7 @@ export default function App() {
+@@ -1276,7 +1704,7 @@ export default function App() {
        } else if (key === 'o' && event.shiftKey) {
          // VS Code's document-symbol shortcut: the heading outline
          event.preventDefault()
@@ -3250,7 +3331,7 @@ index a202798..6a8d003 100644
        } else if (key === '=' || key === '+') {
          event.preventDefault()
          zoomIn()
-@@ -1408,14 +1810,25 @@ export default function App() {
+@@ -1408,14 +1836,25 @@ export default function App() {
      current.view.dispatch(current.state.tr.setSelection(selection).scrollIntoView())
      current.view.focus()
    }, [])
@@ -3281,7 +3362,7 @@ index a202798..6a8d003 100644
    const askSendNow = useCallback((text: string): void => {
      setAiOpen(true)
      setAiPreset((prev) => ({ text, nonce: (prev?.nonce ?? 0) + 1 }))
-@@ -1428,7 +1841,6 @@ export default function App() {
+@@ -1428,7 +1867,6 @@ export default function App() {
      getFrontmatter: () => frontmatterInner(envelopeRef.current.frontmatter),
      setFrontmatter: (inner) => {
        onFrontmatterChange(inner)
@@ -3289,7 +3370,7 @@ index a202798..6a8d003 100644
      },
      // snapshots carry body + the raw frontmatter block (structured, no
      // file-text round-trip) so a rollback also reverts set_frontmatter and
-@@ -1443,7 +1855,6 @@ export default function App() {
+@@ -1443,7 +1881,6 @@ export default function App() {
        envelopeRef.current.frontmatter = snapshot.frontmatter
        const inner = frontmatterInner(snapshot.frontmatter)
        setFmText(inner)
@@ -3297,7 +3378,7 @@ index a202798..6a8d003 100644
        current.commands.setContent(snapshot.body, { contentType: 'markdown' })
        sourceMapRef.current = buildSourceMap(current, current.state.doc, snapshot.body)
        markDirty()
-@@ -1456,7 +1867,255 @@ export default function App() {
+@@ -1456,7 +1893,255 @@ export default function App() {
      },
    }
  
@@ -3521,7 +3602,7 @@ index a202798..6a8d003 100644
 +    const remaining = tabs.filter(tab => !closing.includes(tab))
 +    if (!remaining.length) {
 +      await window.markdownApi.clearActiveDocument()
-+      loadFromPath(null, '')
++      loadFromPath(null, buildFrontmatterRaw(newDocumentMetadata()))
 +      dirtyRef.current = false
 +      setDirty(false)
 +      window.markdownApi.setDirty(false)
@@ -3553,7 +3634,7 @@ index a202798..6a8d003 100644
    /**
     * The document as a skill's template (spec 5.7): a .md, .markdown or .txt
     * file, or a new one, as a save would write it now. A redaction mark the
-@@ -1514,9 +2173,14 @@ export default function App() {
+@@ -1514,9 +2199,14 @@ export default function App() {
      replaceAll: t('replaceAll'),
    }
  
@@ -3568,9 +3649,17 @@ index a202798..6a8d003 100644
          <div className="center-note">{t('loadError')}</div>
        </div>
      )
-@@ -1525,12 +2189,14 @@ export default function App() {
+@@ -1524,13 +2214,22 @@ export default function App() {
+ 
    return (
      <div className={`app${presenting ? ' md-presenting' : ''}`}>
++      {paperDialogOpen && <PaperSetupDialog paper={paper} onClose={() => setPaperDialogOpen(false)}
++        onApply={(next: PaperSetup, useDefault: boolean) => {
++          const raw = writeDocumentPaper(frontmatterInner(envelopeRef.current.frontmatter), next)
++          onFrontmatterChange(raw)
++          if (useDefault) localStorage.setItem('mangomd:new-paper', JSON.stringify(next))
++          setPaperDialogOpen(false)
++        }} />}
        <Ribbon
 +        windowTitle={windowTitle}
          editor={editor}
@@ -3583,7 +3672,7 @@ index a202798..6a8d003 100644
          autoSave={autoSave}
          onToggleAutoSave={setAutoSave}
          imageEnabled={Boolean(filePath)}
-@@ -1539,18 +2205,39 @@ export default function App() {
+@@ -1539,18 +2238,39 @@ export default function App() {
          editorFont={editorFont}
          onEditorFont={pickEditorFont}
          onInsertImage={insertImage}
@@ -3633,10 +3722,13 @@ index a202798..6a8d003 100644
          onCopyBlockLink={() => editor?.commands.copyBlockLink()}
          spellcheck={spellcheck}
          onToggleSpellcheck={() => setSpellcheck((v) => !v)}
-@@ -1573,9 +2260,14 @@ export default function App() {
+@@ -1573,9 +2293,17 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
++        leftPanelOpen={leftPanelOpen} onLeftPanel={toggleLeftPanel}
++        onPaperSetup={() => setPaperDialogOpen(true)}
++        onZoomIn={zoomIn} onZoomOut={zoomOut} zoomValue={zoom}
 +        pageViewPrefs={pageViewPrefs}
 +        onChangePageViewPrefs={updatePageViewPrefs}
 +        onInsertPageBreak={() => {
@@ -3649,7 +3741,7 @@ index a202798..6a8d003 100644
          {aiOn && (
            <div
              className={`ai-dock${aiPanelOpen ? '' : ' collapsed'}${
-@@ -1611,24 +2303,45 @@ export default function App() {
+@@ -1611,24 +2339,45 @@ export default function App() {
              )}
            </div>
          )}
@@ -3710,7 +3802,7 @@ index a202798..6a8d003 100644
            {showFind && findTarget && (
              <FindPanel
                target={findTarget}
-@@ -1643,6 +2356,17 @@ export default function App() {
+@@ -1643,6 +2392,17 @@ export default function App() {
                editor still owns a live ProseMirror view, and unmounting
                EditorContent tears it down, so the canvas stays mounted and only
                hidden while SourcePane sits beside it. */}
@@ -3728,7 +3820,7 @@ index a202798..6a8d003 100644
            {sourceMode ? (
              <div className="source-editor">
                <PlainTextEditor
-@@ -1658,25 +2382,121 @@ export default function App() {
+@@ -1658,25 +2418,107 @@ export default function App() {
                />
              </div>
            ) : (
@@ -3776,23 +3868,19 @@ index a202798..6a8d003 100644
                >
 -                <div className="doc-page" style={{ zoom: zoom / 100 }}>
 -                  {fmOpen && <FrontmatterPanel value={fmText} onChange={onFrontmatterChange} />}
++                  {pageViewPrefs.enabled && docFmOpen && <FrontmatterPanel collapsible key={filePath ?? ''} path={filePath}
++                    value={fmText} onChange={onFrontmatterChange}
++                    inlineTags={inlineDocTags} onOpenTags={() => selectRightTab('tags')} />}
 +                <div
-+                  className={`doc-page${pageViewPrefs.enabled ? ' md-page-view' : ''}${showFormatMarks ? ' md-show-format-marks' : ''}${focusMode ? ' md-focus-mode' : ''}`}
-+                  style={
-+                    pageViewPrefs.enabled
-+                      ? ({
-+                          zoom: zoom / 100,
-+                          '--pv-width': `${paperPixelSize(pageViewPrefs.pageSize, pageViewPrefs.landscape).widthPx}px`,
-+                          '--pv-height': `${paperPixelSize(pageViewPrefs.pageSize, pageViewPrefs.landscape).heightPx}px`,
-+                          '--pv-margin': `${marginInchesToPx(MARKDOWN_MARGIN_PRESETS[pageViewPrefs.marginPreset])}px`,
-+                          '--md-fit-scale': String(pageViewPrefs.fitScalePercent / 100),
-+                          '--md-line-height': String(pageViewPrefs.lineHeightPercent / 100),
-+                        } as React.CSSProperties)
-+                      : ({
-+                          zoom: zoom / 100,
-+                          '--md-line-height': String(pageViewPrefs.lineHeightPercent / 100),
-+                        } as React.CSSProperties)
-+                  }
++                  className={`doc-page${pageViewPrefs.enabled ? ' md-page-view' : ''}${pageViewPrefs.outline ? ' md-outline' : ' md-no-outline'}${showFormatMarks ? ' md-show-format-marks' : ''}${focusMode ? ' md-focus-mode' : ''}`}
++                  style={{
++                    zoom: zoom / 100, '--pv-width': geometry.width + 'mm', '--pv-height': geometry.height + 'mm',
++                    '--pv-left': geometry.left + 'mm', '--pv-right': geometry.right + 'mm',
++                    '--pv-margin': geometry.top + 'mm', '--pv-bottom': geometry.bottom + 'mm',
++                    '--pv-header-offset': paper.headerOffset + 'mm', '--pv-footer-offset': paper.footerOffset + 'mm',
++                    '--md-fit-scale': pageViewPrefs.fitScalePercent / 100,
++                    '--md-line-height': pageViewPrefs.lineHeightPercent / 100,
++                  } as React.CSSProperties}
 +                >
 +                  {pageViewPrefs.enabled && pageViewPrefs.watermarkText.trim() && (
 +                    <div className="md-pv-watermark" aria-hidden="true">
@@ -3804,30 +3892,20 @@ index a202798..6a8d003 100644
 +                      {resolveHeaderFooterText(pageViewPrefs.headerText, {
 +                        title: fileName ?? '제목 없음',
 +                        date: formatLocalDate(new Date(), 'iso'),
-+                        page: currentPage,
++                        page: 1,
 +                        total: pageViewMetrics.totalPages,
 +                      })}
 +                    </div>
 +                  )}
-+                  {docFmOpen && <FrontmatterPanel collapsible key={filePath ?? ''} path={filePath}
++                  {!pageViewPrefs.enabled && docFmOpen && <FrontmatterPanel collapsible key={filePath ?? ''} path={filePath}
 +                    value={fmText} onChange={onFrontmatterChange}
 +                    inlineTags={inlineDocTags} onOpenTags={() => selectRightTab('tags')} />}
                    <EditorContent editor={editor} />
-+                  {pageViewPrefs.enabled && pageViewPrefs.footerText.trim() && (
-+                    <div className="md-pv-page-footer" aria-hidden="true">
-+                      {resolveHeaderFooterText(pageViewPrefs.footerText, {
-+                        title: fileName ?? '제목 없음',
-+                        date: formatLocalDate(new Date(), 'iso'),
-+                        page: currentPage,
-+                        total: pageViewMetrics.totalPages,
-+                      })}
-+                    </div>
-+                  )}
 +                  {pageViewPrefs.enabled &&
 +                    pageViewMetrics.inlineBreaks.map((brk) => (
 +                      <div
 +                        key={`pv-inline-${brk.pageNumber}-${brk.topPx}`}
-+                        className="md-pv-inline-break"
++                        className="md-pv-inline-break" data-page={brk.pageNumber}
 +                        style={{ top: `${brk.topPx}px` }}
 +                        aria-hidden="true"
 +                      >
@@ -3856,7 +3934,7 @@ index a202798..6a8d003 100644
            <footer className="status-bar">
              <div className="status-left">
                {quickPrintNotice && (
-@@ -1696,6 +2516,16 @@ export default function App() {
+@@ -1696,6 +2538,16 @@ export default function App() {
                    {t('statusChars', {
                      n: docStats.chars,
                    })}
@@ -3873,7 +3951,7 @@ index a202798..6a8d003 100644
                  </span>
                )}
              </div>
-@@ -1735,6 +2565,19 @@ export default function App() {
+@@ -1735,6 +2587,19 @@ export default function App() {
              </div>
            </footer>
          </div>
@@ -3893,7 +3971,7 @@ index a202798..6a8d003 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1748,16 +2591,6 @@ export default function App() {
+@@ -1748,16 +2613,6 @@ export default function App() {
        )}
        <RedactMenu editor={editor} enabled={redactEnabled && aiOn} />
        <ToastHost />
@@ -3910,7 +3988,7 @@ index a202798..6a8d003 100644
        {imageHostOpen && (
          <ImageHostDialog onClose={() => setImageHostOpen(false)} onSaved={() => {}} />
        )}
-@@ -1781,6 +2614,74 @@ export default function App() {
+@@ -1781,6 +2636,76 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -3954,6 +4032,8 @@ index a202798..6a8d003 100644
 +            toggleSource()
 +          },
 +          onToggleSplitView: toggleSplitView,
++          onPaperSetup: () => setPaperDialogOpen(true),
++          onTogglePageOutline: () => updatePageViewPrefs({...pageViewPrefsRef.current, outline:!pageViewPrefsRef.current.outline}),
 +          onTogglePageView: () =>
 +            updatePageViewPrefs({ ...pageViewPrefsRef.current, enabled: !pageViewPrefsRef.current.enabled }),
 +          onFitOnePage: () =>
@@ -3971,7 +4051,7 @@ index a202798..6a8d003 100644
 +          onOpenVersionHistory: () => setHistoryOpen(true),
 +          onFormatPainter: handleFormatPainter,
 +          onToggleOutline: () => toggleRightTab('outline'),
-+          onToggleFrontmatter: () => setDocFmOpen((v) => !v),
++          onToggleFrontmatter: showDocumentProperties,
 +          onToggleBacklinks: () => toggleRightTab('backlinks'),
 +          onOpenGraph: () => toggleRightTab('graph'),
 +          onToggleSpellcheck: () => setSpellcheck((v) => !v),
@@ -3985,7 +4065,7 @@ index a202798..6a8d003 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2699,7 @@ export default function App() {
+@@ -1798,6 +2723,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -6940,11 +7020,12 @@ index 0000000..67ecf9b
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/FrontmatterPanel.tsx b/apps/markdown/src/renderer/components/FrontmatterPanel.tsx
-index c319018..4c22f9a 100644
+index c319018..7a5d18e 100644
 --- a/apps/markdown/src/renderer/components/FrontmatterPanel.tsx
 +++ b/apps/markdown/src/renderer/components/FrontmatterPanel.tsx
-@@ -1,32 +1,485 @@
+@@ -1,32 +1,486 @@
 -import { useI18n } from '../i18n/locale'
++import { PAPER_KEY } from '../../shared/paper-setup'
 +import { useEffect, useId, useMemo, useState } from 'react'
 +import { ChildTagInput } from './ChildTagInput'
 +import { isMap, isNode, isScalar, isSeq, parseDocument, stringify } from 'yaml'
@@ -7107,7 +7188,7 @@ index c319018..4c22f9a 100644
 +    setMessage('')
 +  }
 +  const rows = isMap(parsed.contents)
-+    ? parsed.contents.items.map((pair) => ({
++    ? parsed.contents.items.filter(pair => !isScalar(pair.key) || pair.key.value !== PAPER_KEY).map((pair) => ({
 +        name: String((pair.key as { value: string }).value),
 +        val: simple(pair.value),
 +      }))
@@ -7146,7 +7227,7 @@ index c319018..4c22f9a 100644
 +  }
 +  function add() {
 +    const name = newName.trim()
-+    if (!name || parsed.has(name)) {
++    if (!name || name === PAPER_KEY || parsed.has(name)) {
 +      setMessage('사용하지 않은 속성 이름을 입력하세요.')
 +      return
 +    }
@@ -8673,6 +8754,78 @@ index 64585c2..73e130a 100644
      </>
    )
  }
+diff --git a/apps/markdown/src/renderer/components/PaperSetupDialog.tsx b/apps/markdown/src/renderer/components/PaperSetupDialog.tsx
+new file mode 100644
+index 0000000..e458a30
+--- /dev/null
++++ b/apps/markdown/src/renderer/components/PaperSetupDialog.tsx
+@@ -0,0 +1,66 @@
++import { useEffect, useRef, useState } from 'react'
++import { MARKDOWN_PAPER_SIZES, PAPER_DIMENSIONS_MM, type MarkdownPaperSize } from '../../shared/print-options'
++import { presetMargins, sheetGeometry, validPaper, type PaperSetup } from '../../shared/paper-setup'
++
++interface Props {
++  paper: PaperSetup
++  onApply: (paper: PaperSetup, useDefault: boolean) => void
++  onClose: () => void
++}
++
++export function PaperSetupDialog({paper, onApply, onClose}: Props) {
++  const dialog = useRef<HTMLDialogElement>(null)
++  const [draft, setDraft] = useState(paper)
++  const [useDefault, setDefault] = useState(false)
++  const [error, setError] = useState('')
++  useEffect(() => { dialog.current?.showModal() }, [])
++  function change(patch: Partial<PaperSetup>) { setDraft(prev => ({ ...prev, ...patch })) }
++  function measure(key: 'width'|'height'|'top'|'bottom'|'left'|'right'|'gutter'|'headerOffset'|'footerOffset', label: string) {
++    return <label>{label}<input type="number" step="0.01" min={key === 'width' || key === 'height' ? 25 : 0}
++      max="1200" required value={Number.isFinite(draft[key]) ? draft[key] : ''}
++      onChange={e => change({[key]: e.target.valueAsNumber, ...(['width','height'].includes(key) ? {size: 'custom' as const} : {})})}/></label>
++  }
++  function preview(even: boolean) {
++    const g = sheetGeometry(draft, even)
++    return <figure key={String(even)}><svg role="img" aria-label={even ? '짝수 쪽 미리보기' : '용지 미리보기'}
++      viewBox={`0 0 ${g.width || 210} ${g.height || 297}`}>
++      <rect width="100%" height="100%" fill="white" />
++      <rect x={g.left || 0} y={g.top || 0} width={Math.max(0,g.width-g.left-g.right)||0}
++        height={Math.max(0,g.height-g.top-g.bottom)||0} fill="#eaf2ff" stroke="#557cad" strokeWidth="0.8"/>
++    </svg>{draft.binding === 'mirror' && <figcaption>{even ? '짝수 쪽' : '홀수 쪽'}</figcaption>}</figure>
++  }
++  return <dialog className="md-paper-dialog" aria-labelledby="md-paper-title" ref={dialog} onCancel={onClose}>
++    <form onSubmit={e => { e.preventDefault()
++      if (!validPaper(draft)) { setError('여백을 제외한 본문의 폭과 높이를 10mm 이상 확보해 주세요.'); return }
++      try { onApply(draft, useDefault) } catch (err) { setError(String((err as Error).message)) }
++    }}>
++      <h2 id="md-paper-title">편집 용지</h2>
++      <div className="md-paper-body"><fieldset><legend>용지 (mm)</legend>
++        <label>종류<select value={draft.size} onChange={e => {
++          const size = e.target.value as PaperSetup['size']
++          if (size === 'custom') change({size})
++          else { const dim = PAPER_DIMENSIONS_MM[size as MarkdownPaperSize]; change({size, width:dim.widthMm, height:dim.heightMm}) }
++        }}>{[...MARKDOWN_PAPER_SIZES,'custom'].map(s => <option key={s} value={s}>{s === 'custom' ? '사용자 지정' : s}</option>)}</select></label>
++        <label>방향<select value={draft.landscape ? 'landscape':'portrait'} onChange={e => change({landscape:e.target.value==='landscape'})}>
++          <option value="portrait">세로</option><option value="landscape">가로</option></select></label>
++        {measure('width','용지 폭')}{measure('height','용지 길이')}
++      </fieldset>
++      <fieldset><legend>본문 여백 (mm)</legend><div className="md-paper-presets">
++        {(['narrow','normal','wide'] as const).map((key,i) => <button key={key} type="button" onClick={() => change(presetMargins(key))}>{['좁게','보통','넓게'][i]}</button>)}</div>
++        {measure('top','위쪽')}{measure('bottom','아래쪽')}{measure('left',draft.binding==='mirror'?'안쪽':'왼쪽')}{measure('right',draft.binding==='mirror'?'바깥쪽':'오른쪽')}
++      </fieldset>
++      <div className="md-paper-preview">{draft.binding === 'mirror' && preview(true)}{preview(false)}</div>
++      <details><summary>머리말·꼬리말 및 제본</summary><fieldset>
++        <label>제본 위치<select value={draft.binding} onChange={e=>change({binding:e.target.value as PaperSetup['binding']})}>
++          <option value="left">왼쪽</option><option value="mirror">맞쪽 안쪽</option><option value="top">위쪽</option></select></label>
++        {measure('gutter','제본 여백 (mm)')}
++        <label>머리말<input maxLength={120} value={draft.header} onChange={e=>change({header:e.target.value})}/></label>{measure('headerOffset','위에서 (mm)')}
++        <label>꼬리말<input maxLength={120} value={draft.footer} onChange={e=>change({footer:e.target.value})}/></label>{measure('footerOffset','아래에서 (mm)')}
++        <label><input type="checkbox" checked={draft.numbers} onChange={e=>change({numbers:e.target.checked})}/>쪽 번호</label>
++      </fieldset></details></div>
++      <label><input type="checkbox" checked={useDefault} onChange={e=>setDefault(e.target.checked)}/>새 문서의 기본값으로 사용</label>
++      {error && <p role="alert">{error}</p>}
++      <footer><button type="button" onClick={onClose}>취소</button><button type="submit">확인</button></footer>
++    </form></dialog>
++}
++
 diff --git a/apps/markdown/src/renderer/components/QuickOpenModal.tsx b/apps/markdown/src/renderer/components/QuickOpenModal.tsx
 new file mode 100644
 index 0000000..bfd9808
@@ -8917,7 +9070,7 @@ index 0000000..efaa8b9
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..f4f1ba8 100644
+index 6a83202..233197e 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -9022,17 +9175,23 @@ index 6a83202..f4f1ba8 100644
    onToggleBacklinks: () => void
    onOpenGraph: () => void
    /** put a `[[Note#^id]]` for the block at the caret on the clipboard */
-@@ -112,6 +168,9 @@ interface Props {
+@@ -112,6 +168,15 @@ interface Props {
    quickPrintPrefStore?: QuickPrintPrefStore
    getPrintPageCount?: () => number | null | Promise<number | null>
    onQuickPrintNotice?: (message: string) => void
++  onPaperSetup: () => void
++  onZoomIn: () => void
++  onZoomOut: () => void
++  zoomValue: number
++  onLeftPanel: () => void
++  leftPanelOpen: boolean
 +  pageViewPrefs: PageViewPrefs
 +  onChangePageViewPrefs: (next: PageViewPrefs) => void
 +  onInsertPageBreak: () => void
  }
  
  /** doc + sparkle / pen + sparkle / lines + sparkle, same glyphs as the docs ribbon */
-@@ -164,6 +223,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
+@@ -164,6 +229,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
    )
  }
  
@@ -9058,7 +9217,7 @@ index 6a83202..f4f1ba8 100644
  const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> = {
    'notion-light': 'Notion Light',
    'notion-dark': 'Notion Dark',
-@@ -173,6 +251,460 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
+@@ -173,6 +257,460 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
    newsprint: 'Newsprint',
  }
  
@@ -9519,7 +9678,7 @@ index 6a83202..f4f1ba8 100644
  /** Paper theme picker: a ribbon button with a small theme list. Selecting a
   *  theme persists through the caller and re-scopes the paper via
   *  data-markdown-theme (see markdown-themes.css). */
-@@ -348,27 +880,165 @@ function IconBtn({
+@@ -348,27 +886,165 @@ function IconBtn({
    )
  }
  
@@ -9687,17 +9846,18 @@ index 6a83202..f4f1ba8 100644
    onToggleBacklinks,
    onOpenGraph,
    onCopyBlockLink,
-@@ -391,6 +1061,9 @@ export function Ribbon({
+@@ -391,6 +1067,10 @@ export function Ribbon({
    quickPrintPrefStore,
    getPrintPageCount,
    onQuickPrintNotice,
++  onPaperSetup, onZoomIn, onZoomOut, zoomValue, onLeftPanel, leftPanelOpen,
 +  pageViewPrefs,
 +  onChangePageViewPrefs,
 +  onInsertPageBreak,
  }: Props) {
    const { t, lang } = useI18n()
    // Settings › Editors and AI: while AI is off the band has no AI entry at all
-@@ -401,9 +1074,90 @@ export function Ribbon({
+@@ -401,9 +1081,90 @@ export function Ribbon({
    })
    const [linkOpen, setLinkOpen] = useState(false)
    const [linkUrl, setLinkUrl] = useState('')
@@ -9788,7 +9948,7 @@ index 6a83202..f4f1ba8 100644
    const viewRowRef = useRef<HTMLDivElement>(null)
    const moreRef = useRef<HTMLSpanElement>(null)
    const [moreOpen, setMoreOpen] = useState(false)
-@@ -417,10 +1171,12 @@ export function Ribbon({
+@@ -417,10 +1178,12 @@ export function Ribbon({
          empty: e.isEmpty,
          bold: e.isActive('bold'),
          italic: e.isActive('italic'),
@@ -9801,7 +9961,7 @@ index 6a83202..f4f1ba8 100644
          bullet: e.isActive('bulletList'),
          ordered: e.isActive('orderedList'),
          task: e.isActive('taskList'),
-@@ -444,9 +1200,9 @@ export function Ribbon({
+@@ -444,9 +1207,9 @@ export function Ribbon({
    useCloseOnEscape(moreOpen, () => setMoreOpen(false), moreRef)
  
    // editor-shaped commands stand down while the pane hides the selection;
@@ -9813,7 +9973,7 @@ index 6a83202..f4f1ba8 100644
  
    const openLink = () => {
      if (!editor) return
-@@ -531,6 +1287,19 @@ export function Ribbon({
+@@ -531,6 +1294,19 @@ export function Ribbon({
        },
      )
    }
@@ -9833,7 +9993,7 @@ index 6a83202..f4f1ba8 100644
    viewTools.push({
      key: 'theme',
      node: (
-@@ -566,18 +1335,10 @@ export function Ribbon({
+@@ -566,18 +1342,10 @@ export function Ribbon({
            </IconBtn>
          ),
        },
@@ -9853,19 +10013,19 @@ index 6a83202..f4f1ba8 100644
              <IconGraph size={ICON} />
            </IconBtn>
          ),
-@@ -618,6 +1379,20 @@ export function Ribbon({
+@@ -618,6 +1386,20 @@ export function Ribbon({
    const foldedPresets = aiPresets.slice(aiPresets.length - fold.aiFold)
    const foldedCount = foldedTools.length + foldedPresets.length
    const styleLabel = t(BLOCK_STYLE_LABEL[state?.style ?? 'paragraph'])
 +  const pageOutlineButton = (
 +    <button
 +      type="button"
-+      className={`rb-big${pageViewPrefs.enabled ? ' active' : ''}`}
-+      aria-pressed={pageViewPrefs.enabled}
-+      data-tip="용지 여백과 쪽 경계를 보면서 편집"
++      className={`rb-big${pageViewPrefs.outline ? ' active' : ''}`}
++      aria-pressed={pageViewPrefs.outline}
++      data-tip="편집 화면의 용지 여백 표시"
 +      disabled={disabled || (sourceViewOpen && !splitViewOpen)}
 +      onMouseDown={(e) => e.preventDefault()}
-+      onClick={() => onChangePageViewPrefs({ ...pageViewPrefs, enabled: !pageViewPrefs.enabled })}
++      onClick={() => onChangePageViewPrefs({ ...pageViewPrefs, outline: !pageViewPrefs.outline })}
 +    >
 +      <span className="rb-big-icon"><IconPageView size={22} /></span>
 +      <span>쪽 윤곽</span>
@@ -9874,7 +10034,7 @@ index 6a83202..f4f1ba8 100644
  
    const presetButton = ({ kind, btn, prompt }: (typeof aiPresets)[number]) => (
      <button
-@@ -644,68 +1419,37 @@ export function Ribbon({
+@@ -644,68 +1426,37 @@ export function Ribbon({
    }, [foldedCount])
  
    return (
@@ -9974,7 +10134,7 @@ index 6a83202..f4f1ba8 100644
          <QuickPrintButton
            lang={lang}
            disabled={disabled}
-@@ -716,255 +1460,1239 @@ export function Ribbon({
+@@ -716,255 +1467,1108 @@ export function Ribbon({
            onQuickPrint={onQuickPrint}
            onNoPrinter={onQuickPrintNotice}
          />
@@ -10661,11 +10821,7 @@ index 6a83202..f4f1ba8 100644
 +                    disabled={off}
 +                    onMouseDown={(e) => e.preventDefault()}
 +                    onClick={() => editor && uiOp(editor, { op: 'insertTable', after: 'selection' })}
-                   >
--                    {foldedPresets.map(presetButton)}
--                    {foldedPresets.length > 0 && <div className="rb-sep" />}
--                    {foldedTools.map(({ key, node }) => (
--                      <Fragment key={key}>{node}</Fragment>
++                  >
 +                    <span className="rb-big-icon">
 +                      <IconTable size={22} />
 +                    </span>
@@ -10729,7 +10885,11 @@ index 6a83202..f4f1ba8 100644
 +                    disabled={off}
 +                    onMouseDown={(e) => e.preventDefault()}
 +                    onClick={() => editor && insertCallout(editor, 'NOTE')}
-+                  >
+                   >
+-                    {foldedPresets.map(presetButton)}
+-                    {foldedPresets.length > 0 && <div className="rb-sep" />}
+-                    {foldedTools.map(({ key, node }) => (
+-                      <Fragment key={key}>{node}</Fragment>
 +                    <span className="rb-big-icon">
 +                      <IconCalloutBtn size={22} />
 +                    </span>
@@ -10941,9 +11101,17 @@ index 6a83202..f4f1ba8 100644
 +          {activeTab === 'page' && !sourceMode && (
 +            <>
 +              {/* 쪽 탭 구획 1: 페이지 보기 토글 */}
-+              <ResponsiveRibbonGroup label="쪽 설정" icon={<IconPageView size={19} />}>
++              <div className="md-ribbon-primary"><button type="button" className="rb-big" onClick={onPaperSetup} disabled={off}>
++                    <span className="rb-big-icon"><IconMargins size={22}/></span><span>편집 용지…</span>
++                  </button></div>
++              <div className="rb-sep" />
++              <ResponsiveRibbonGroup label="페이지 구성" icon={<IconPageView size={19} />}>
 +                <div className="ribbon-group-items">
-+                  {pageOutlineButton}
++                  <button type="button" className={`rb-big${pageViewPrefs.enabled ? ' active' : ''}`}
++                    aria-pressed={pageViewPrefs.enabled} disabled={disabled || (sourceViewOpen && !splitViewOpen)}
++                    onMouseDown={e => e.preventDefault()} onClick={() => onChangePageViewPrefs({...pageViewPrefs, enabled: !pageViewPrefs.enabled})}>
++                    <span className="rb-big-icon"><IconPageView size={22}/></span><span>페이지 나누어 보기</span>
++                  </button>
 +                  <button
 +                    type="button"
 +                    className="rb-big"
@@ -10955,101 +11123,15 @@ index 6a83202..f4f1ba8 100644
 +                    <span className="rb-big-icon">
 +                      <IconPageBreakBtn size={22} />
 +                    </span>
-+                    <span>쪽 나누기</span>
++                    <span>쪽 나누기 삽입</span>
 +                  </button>
 +                </div>
 +              </ResponsiveRibbonGroup>
 +
 +              <div className="rb-sep" />
 +
-+              {/* 쪽 탭 구획 2: 용지 크기 · 방향 (인라인 원클릭) */}
-+              <ResponsiveRibbonGroup label="용지 · 방향" icon={<IconPageSize size={19} />}>
-+                <div className="ribbon-group-items">
-+                  <div className="rb-col">
-+                    <div className="rb-row md-page-seg-row">
-+                      {MARKDOWN_PAPER_SIZES.map((size) => (
-+                        <button
-+                          key={size}
-+                          type="button"
-+                          className={`md-page-chip${pageViewPrefs.pageSize === size ? ' active' : ''}`}
-+                          disabled={disabled}
-+                          onMouseDown={(e) => e.preventDefault()}
-+                          onClick={() =>
-+                            onChangePageViewPrefs({ ...pageViewPrefs, enabled: true, pageSize: size })
-+                          }
-+                        >
-+                          {size}
-+                        </button>
-+                      ))}
-+                    </div>
-+                    <div className="rb-row md-page-seg-row">
-+                      <button
-+                        type="button"
-+                        className={`md-page-chip${!pageViewPrefs.landscape ? ' active' : ''}`}
-+                        disabled={disabled}
-+                        onMouseDown={(e) => e.preventDefault()}
-+                        onClick={() =>
-+                          onChangePageViewPrefs({ ...pageViewPrefs, enabled: true, landscape: false })
-+                        }
-+                      >
-+                        세로
-+                      </button>
-+                      <button
-+                        type="button"
-+                        className={`md-page-chip${pageViewPrefs.landscape ? ' active' : ''}`}
-+                        disabled={disabled}
-+                        onMouseDown={(e) => e.preventDefault()}
-+                        onClick={() =>
-+                          onChangePageViewPrefs({ ...pageViewPrefs, enabled: true, landscape: true })
-+                        }
-+                      >
-+                        가로
-+                      </button>
-+                      <label className="md-page-check-inline">
-+                        <input
-+                          type="checkbox"
-+                          checked={pageViewPrefs.showPageNumbers}
-+                          onChange={(e) =>
-+                            onChangePageViewPrefs({
-+                              ...pageViewPrefs,
-+                              showPageNumbers: e.target.checked,
-+                            })
-+                          }
-+                        />
-+                        <span>쪽 번호</span>
-+                      </label>
-+                    </div>
-+                  </div>
-+                </div>
-+              </ResponsiveRibbonGroup>
-+
-+              <div className="rb-sep" />
-+
-+              {/* 쪽 탭 구획 3: 여백 · 한 쪽 줄이기 */}
-+              <ResponsiveRibbonGroup label="여백 · 한 쪽 줄이기" icon={<IconMargins size={19} />}>
-+                <div className="ribbon-group-items">
-+                  <div className="rb-col">
-+                    <div className="rb-row md-page-seg-row">
-+                      {MARGIN_PRESET_LABELS.map((item) => (
-+                        <button
-+                          key={item.id}
-+                          type="button"
-+                          className={`md-page-chip${pageViewPrefs.marginPreset === item.id ? ' active' : ''}`}
-+                          disabled={disabled}
-+                          onMouseDown={(e) => e.preventDefault()}
-+                          onClick={() =>
-+                            onChangePageViewPrefs({
-+                              ...pageViewPrefs,
-+                              enabled: true,
-+                              marginPreset: item.id,
-+                            })
-+                          }
-+                        >
-+                          여백 {item.label}
-+                        </button>
-+                      ))}
-+                    </div>
-+                    <div className="rb-row md-page-seg-row">
++              <ResponsiveRibbonGroup label="인쇄 배율" icon={<IconPageSize size={19} />}>
++                <div className="ribbon-group-items"><div className="rb-col"><div className="rb-row md-page-seg-row">
 +                      {([100, 94, 88, 82] as const).map((pct) => (
 +                        <button
 +                          key={pct}
@@ -11117,63 +11199,15 @@ index 6a83202..f4f1ba8 100644
 +
 +              <div className="rb-sep" />
 +
-+              {/* 쪽 탭 구획 5: 머리글 · 바닥글 */}
-+              <ResponsiveRibbonGroup label="머리글 · 바닥글" icon={<IconHeader size={19} />}>
-+                <div className="ribbon-group-items">
-+                  <div className="rb-col">
-+                    <input
-+                      type="text"
-+                      className="md-ribbon-hf-input"
-+                      value={pageViewPrefs.headerText}
-+                      placeholder="머리글 ({제목}, {날짜})"
-+                      disabled={disabled}
-+                      onChange={(e) =>
-+                        onChangePageViewPrefs({ ...pageViewPrefs, headerText: e.target.value })
-+                      }
-+                    />
-+                    <input
-+                      type="text"
-+                      className="md-ribbon-hf-input"
-+                      value={pageViewPrefs.footerText}
-+                      placeholder="바닥글 ({제목}, {날짜})"
-+                      disabled={disabled}
-+                      onChange={(e) =>
-+                        onChangePageViewPrefs({ ...pageViewPrefs, footerText: e.target.value })
-+                      }
-+                    />
-+                  </div>
-+                </div>
-+              </ResponsiveRibbonGroup>
-+
-+              <div className="rb-sep" />
-+
-+              {/* 쪽 탭 구획 5: 인쇄 / PDF */}
-+              <ResponsiveRibbonGroup label="출력" icon={<IconSave size={19} />}>
-+                <div className="ribbon-group-items">
-+                  <button
-+                    type="button"
-+                    className="rb-big"
-+                    data-tip="PDF로 저장 / 인쇄 미리보기 (Ctrl+P)"
-+                    disabled={disabled}
-+                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={() => onOpenPrintDialog('pdf')}
-+                  >
-+                    <span className="rb-big-icon">
-+                      <IconSave size={21} />
-+                    </span>
-+                    <span>PDF 저장</span>
-+                  </button>
-+                </div>
-+              </ResponsiveRibbonGroup>
 +            </>
 +          )}
 +
 +          {activeTab === 'view' && (
 +            <>
++              {!sourceMode && <div className="md-ribbon-primary">{pageOutlineButton}</div>}
 +              {/* 보기 탭 구획 1: 화면 모드 */}
 +              <ResponsiveRibbonGroup label="화면 모드" icon={<IconWholePage size={19} />}>
 +                <div className="ribbon-group-items" ref={viewRowRef}>
-+                  {!sourceMode && pageOutlineButton}
 +                  {!sourceMode && (
 +                    <button
 +                      type="button"
@@ -11207,7 +11241,7 @@ index 6a83202..f4f1ba8 100644
 +                          <path d="M12 4v16" />
 +                        </svg>
 +                      </span>
-+                      <span>분할 보기</span>
++                      <span>편집·소스 분할 보기</span>
 +                    </button>
 +                  )}
 +                  {!sourceMode && (
@@ -11235,6 +11269,10 @@ index 6a83202..f4f1ba8 100644
 +                  {/* 보기 탭 구획 2: 탐색 패널 */}
 +                  <ResponsiveRibbonGroup label="탐색 · 기록" icon={<IconOutlineView size={19} />}>
 +                    <div className="ribbon-group-items">
++                      <div className="rb-col">
++                        <button className="rb-small" aria-pressed={leftPanelOpen} onClick={onLeftPanel}>좌측 패널</button>
++                        <button className="rb-small" aria-pressed={rightPanelOpen} onClick={onToggleRightPanel}>우측 패널</button>
++                      </div>
 +                      {onToggleExplorer && (
 +                        <button
 +                          type="button"
@@ -11275,19 +11313,6 @@ index 6a83202..f4f1ba8 100644
 +                            <span>빠른 열기</span>
 +                          </button>
 +                        )}
-+                        <button
-+                          type="button"
-+                          className={`rb-small${frontmatterOpen ? ' active' : ''}`}
-+                          data-tip={formatCommandTip('frontmatter')}
-+                          disabled={disabled}
-+                          onMouseDown={(e) => e.preventDefault()}
-+                          onClick={onToggleFrontmatter}
-+                        >
-+                          <span className="rb-small-icon">
-+                            <IconProperties size={14} />
-+                          </span>
-+                          <span>문서 속성</span>
-+                        </button>
 +                        {onOpenVersionHistory && (
 +                          <button
 +                            type="button"
@@ -11340,6 +11365,10 @@ index 6a83202..f4f1ba8 100644
 +              {/* 보기 탭 구획 3: 표시 · 디자인 */}
 +              <ResponsiveRibbonGroup label="표시 · 디자인" icon={<IconPalette size={19} />}>
 +                <div className="ribbon-group-items">
++                  <div className="rb-row">
++                    <button type="button" className="qa-btn" aria-label="축소" onClick={onZoomOut}>−</button>
++                    <span>{zoomValue}%</span><button type="button" className="qa-btn" aria-label="확대" onClick={onZoomIn}>+</button>
++                  </div>
 +                  <div className="rb-col">
 +                    <div className="rb-row">
 +                      <ThemePicker
@@ -14389,6 +14418,53 @@ index 0000000..a875955
 +  }
 +  return { nodes, roots, allowed }
 +}
+diff --git a/apps/markdown/src/renderer/document-paper.ts b/apps/markdown/src/renderer/document-paper.ts
+new file mode 100644
+index 0000000..35f8904
+--- /dev/null
++++ b/apps/markdown/src/renderer/document-paper.ts
+@@ -0,0 +1,41 @@
++import { isMap, isNode, parseDocument } from 'yaml'
++import { PAPER_KEY, validPaper, type PaperSetup } from '../shared/paper-setup'
++
++export function readDocumentPaper(source: string): PaperSetup | undefined {
++  if (!source.includes(PAPER_KEY)) return
++  try {
++    const doc = parseDocument(source)
++    if (doc.errors.length || !isMap(doc.contents)) return
++    const entry = doc.get(PAPER_KEY, true)
++    if (!isMap(entry)) return
++    const value = entry.toJSON()
++    return validPaper(value) ? value : undefined
++  } catch { return }
++}
++
++export function writeDocumentPaper(source: string, paper: PaperSetup) {
++  const doc = parseDocument(source || '{}')
++  if (doc.errors.length || (doc.contents && !isMap(doc.contents)))
++    throw new Error('속성의 YAML 구문을 먼저 확인해 주세요.')
++  const entry = PAPER_KEY + ': ' + JSON.stringify(paper)
++  if (!doc.contents || !source.trim()) return [source.trimEnd(), entry].filter(Boolean).join('\n')
++  if (!doc.contents.flow) {
++    const pair = doc.contents.items.find(({ key }) => isNode(key) && key.toJSON() === PAPER_KEY)
++    if (!pair) return [source.trimEnd(), entry].filter(Boolean).join('\n')
++    if (isNode(pair.key) && isNode(pair.value) && pair.key.range && pair.value.range) {
++      const start = pair.key.range[0]
++      const end = pair.value.range[1]
++      return source.slice(0, start) + entry + (source[end - 1] === '\n' ? '\n' : '') + source.slice(end)
++    }
++  }
++  doc.set(PAPER_KEY, paper)
++  return doc.toString({lineWidth:0}).trimEnd()
++}
++
++export function newDocumentMetadata() {
++  try {
++    const saved = JSON.parse(localStorage.getItem('mangomd:new-paper') || 'null')
++    return validPaper(saved) ? writeDocumentPaper('', saved) : ''
++  } catch { return '' }
++}
++
 diff --git a/apps/markdown/src/renderer/editor/blockDragHandle.ts b/apps/markdown/src/renderer/editor/blockDragHandle.ts
 index 65ca4d7..f2346e4 100644
 --- a/apps/markdown/src/renderer/editor/blockDragHandle.ts
@@ -16005,10 +16081,10 @@ index 0000000..31730ea
 +})
 diff --git a/apps/markdown/src/renderer/editor/commands.ts b/apps/markdown/src/renderer/editor/commands.ts
 new file mode 100644
-index 0000000..3cf8d5f
+index 0000000..13b61af
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/commands.ts
-@@ -0,0 +1,690 @@
+@@ -0,0 +1,700 @@
 +import type { Editor } from '@tiptap/core'
 +import { applyBlockStyle, toggleList, toggleStyle } from './formatting'
 +import { setBlockTextAlign } from './textAlign'
@@ -16032,7 +16108,7 @@ index 0000000..3cf8d5f
 +import { setAllHeadingFolds } from './headingFold'
 +import { uiOp } from './ops'
 +
-+export type CommandTab = '홈' | '삽입' | '보기' | '도구'
++export type CommandTab = '파일' | '홈' | '삽입' | '쪽' | '보기' | '도구'
 +
 +export interface CommandContext {
 +  editor: Editor | null
@@ -16043,6 +16119,8 @@ index 0000000..3cf8d5f
 +  onImageHost?: () => void
 +  onToggleSource?: () => void
 +  onToggleSplitView?: () => void
++  onTogglePageOutline?: () => void
++  onPaperSetup?: () => void
 +  onTogglePageView?: () => void
 +  onFitOnePage?: () => void
 +  onToggleFormatMarks?: () => void
@@ -16412,9 +16490,9 @@ index 0000000..3cf8d5f
 +  },
 +  {
 +    id: 'pageBreak',
-+    label: '페이지 나누기',
-+    tab: '삽입',
-+    group: '링크 · 구분',
++    label: '쪽 나누기 삽입',
++    tab: '쪽',
++    group: '페이지 구성',
 +    slashHint: '/페이지',
 +    keywords: ['pagebreak', 'page', '쪽나누기'],
 +    requiresEditor: true,
@@ -16473,24 +16551,32 @@ index 0000000..3cf8d5f
 +
 +  // ---- 보기 ----
 +  {
++    id: 'paperSetup', label: '편집 용지', tab: '쪽', group: '페이지 구성',
++    keywords: ['용지','여백','제본','용지 크기'], run: ({onPaperSetup}) => onPaperSetup?.(),
++  },
++  {
++    id: 'pageOutline', label: '쪽 윤곽', tab: '보기', group: '화면 모드',
++    keywords: ['쪽','여백 표시'], run: ({onTogglePageOutline}) => onTogglePageOutline?.(),
++  },
++  {
 +    id: 'pageView',
-+    label: '페이지 보기 전환',
-+    tab: '보기',
-+    group: '화면 모드',
++    label: '페이지 나누어 보기',
++    tab: '쪽',
++    group: '페이지 구성',
 +    keywords: ['pageview', 'a4', '쪽보기', '인쇄미리보기'],
 +    run: ({ onTogglePageView }) => onTogglePageView?.(),
 +  },
 +  {
 +    id: 'fitOnePage',
 +    label: '한 쪽 줄이기 (축소 비율 순환)',
-+    tab: '보기',
-+    group: '화면 모드',
++    tab: '쪽',
++    group: '인쇄 배율',
 +    keywords: ['fit', 'onepage', 'shrink', '한쪽', '축소', '페이지맞춤'],
 +    run: ({ onFitOnePage }) => onFitOnePage?.(),
 +  },
 +  {
 +    id: 'splitView',
-+    label: '좌우 분할 보기 (원본 ↔ 미리보기)',
++    label: '편집·소스 분할 보기',
 +    tab: '보기',
 +    group: '화면 모드',
 +    shortcut: 'Ctrl+Shift+E',
@@ -16592,9 +16678,9 @@ index 0000000..3cf8d5f
 +  },
 +  {
 +    id: 'frontmatter',
-+    label: '문서 속성(Frontmatter)',
-+    tab: '보기',
-+    group: '탐색 패널',
++    label: '현재 문서 속성',
++    tab: '파일',
++    group: '문서',
 +    keywords: ['frontmatter', 'yaml', 'properties', '속성', 'tags', '태그', 'hashtag', '#'],
 +    run: ({ onToggleFrontmatter }) => onToggleFrontmatter?.(),
 +  },
@@ -19246,10 +19332,12 @@ index 0000000..a0acc49
 +})
 diff --git a/apps/markdown/src/renderer/editor/pageView.ts b/apps/markdown/src/renderer/editor/pageView.ts
 new file mode 100644
-index 0000000..0dbfae7
+index 0000000..a789086
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/pageView.ts
-@@ -0,0 +1,723 @@
+@@ -0,0 +1,761 @@
++import { sheetGeometry, type PaperSetup } from '../../shared/paper-setup'
++import { resolveHeaderFooterText } from './wordcraftFeatures'
 +import { Extension } from '@tiptap/core'
 +import { Plugin, PluginKey } from '@tiptap/pm/state'
 +import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
@@ -19262,6 +19350,9 @@ index 0000000..0dbfae7
 +} from '../../shared/print-options'
 +
 +export interface PageViewConfig {
++  paper?: PaperSetup
++  documentTitle?: string
++  outline?: boolean
 +  enabled: boolean
 +  pageSize: MarkdownPaperSize
 +  landscape: boolean
@@ -19285,6 +19376,7 @@ index 0000000..0dbfae7
 +}
 +
 +export interface PageViewLayoutState {
++  configKey?: string
 +  breaks: PageBreakMark[]
 +  lastPageFillerPx: number
 +  totalPages: number
@@ -19323,7 +19415,7 @@ index 0000000..0dbfae7
 +
 +function sameLayout(a: PageViewLayoutState, b: PageViewLayoutState): boolean {
 +  if (
-+    a.enabled !== b.enabled ||
++    a.enabled !== b.enabled || a.configKey !== b.configKey ||
 +    a.totalPages !== b.totalPages ||
 +    a.pageHeightPx !== b.pageHeightPx ||
 +    a.marginPx !== b.marginPx ||
@@ -19411,11 +19503,16 @@ index 0000000..0dbfae7
 +  view: EditorView,
 +  config: PageViewConfig,
 +): { layout: PageViewLayoutState; inlineBreaks: InlinePageBreak[] } {
-+  const { widthPx: pageWidthPx, heightPx: pageHeightPx } = paperPixelSize(
++  const stock = paperPixelSize(
 +    config.pageSize,
 +    config.landscape,
 +  )
-+  const marginPx = marginInchesToPx(MARKDOWN_MARGIN_PRESETS[config.marginPreset])
++  const g = config.paper && sheetGeometry(config.paper)
++  const px = (mm: number) => mm * 96 / 25.4
++  const pageWidthPx = g ? Math.round(px(g.width)) : stock.widthPx
++  const pageHeightPx = g ? Math.round(px(g.height)) : stock.heightPx
++  const marginPx = g ? px(g.top) : marginInchesToPx(MARKDOWN_MARGIN_PRESETS[config.marginPreset])
++  const leftPx = config.outline === false ? 0 : g ? px(g.left) : marginPx
 +  if (!config.enabled) {
 +    return {
 +      layout: {
@@ -19433,7 +19530,7 @@ index 0000000..0dbfae7
 +  // Match print-pdf.ts bottom margin floor (0.45in when page numbers are on) and keep
 +  // a 12px safety buffer so sub-pixel font differences in Chromium printToPDF never
 +  // spill a trailing line onto an extra page before the explicit page break.
-+  const bottomMarginPx = config.showPageNumbers
++  const bottomMarginPx = g ? px(g.bottom) : config.showPageNumbers
 +    ? Math.max(marginPx, marginInchesToPx(0.45))
 +    : marginPx
 +  const contentHeightPx = Math.max(120, pageHeightPx - marginPx - bottomMarginPx - 28)
@@ -19658,7 +19755,7 @@ index 0000000..0dbfae7
 +        fillerPx,
 +        pageNumber: currentPage,
 +        manual: true,
-+        indentLeftPx: marginPx,
++        indentLeftPx: leftPx,
 +        pageWidthPx,
 +      })
 +      currentPage += 1
@@ -19677,7 +19774,7 @@ index 0000000..0dbfae7
 +      const listLeft =
 +        listDom instanceof HTMLElement && docPageEl
 +          ? offsetLeftWithin(listDom, docPageEl) + listPadLeft
-+          : marginPx + listPadLeft
++          : leftPx + listPadLeft
 +
 +      if (usedPx > 0) {
 +        prevMarginBottom = Math.max(prevMarginBottom, listMarginTop)
@@ -19688,7 +19785,7 @@ index 0000000..0dbfae7
 +        const bPos =
 +          itemIndex === 0 ? (breakPosOverride ?? pos) : itemPos
 +        const bIndent =
-+          itemIndex === 0 ? (breakIndentOverride ?? marginPx) : Math.round(listLeft)
++          itemIndex === 0 ? (breakIndentOverride ?? leftPx) : Math.round(listLeft)
 +        walkNode(itemNode, itemPos, bPos, bIndent)
 +      })
 +
@@ -19703,12 +19800,12 @@ index 0000000..0dbfae7
 +      const itemLeft =
 +        itemDom instanceof HTMLElement && docPageEl
 +          ? offsetLeftWithin(itemDom, docPageEl)
-+          : (breakIndentOverride ?? marginPx)
++          : (breakIndentOverride ?? leftPx)
 +
 +      node.forEach((childNode, childOffset, childIndex) => {
 +        const childPos = pos + 1 + childOffset
 +        const bPos = childIndex === 0 ? (breakPosOverride ?? pos) : childPos
-+        const bIndent = childIndex === 0 ? (breakIndentOverride ?? marginPx) : Math.round(itemLeft)
++        const bIndent = childIndex === 0 ? (breakIndentOverride ?? leftPx) : Math.round(itemLeft)
 +        walkNode(childNode, childPos, bPos, bIndent)
 +      })
 +      return
@@ -19717,13 +19814,13 @@ index 0000000..0dbfae7
 +    if (node.type.name === 'codeBlock') {
 +      const dom = view.nodeDOM(pos)
 +      if (!(dom instanceof HTMLElement)) return
-+      placeCodeBlock(node, pos, dom, breakPosOverride ?? pos, breakIndentOverride ?? marginPx)
++      placeCodeBlock(node, pos, dom, breakPosOverride ?? pos, breakIndentOverride ?? leftPx)
 +      return
 +    }
 +
 +    const dom = view.nodeDOM(pos)
 +    if (!(dom instanceof HTMLElement)) return
-+    placeUnit(breakPosOverride ?? pos, dom, breakIndentOverride ?? marginPx)
++    placeUnit(breakPosOverride ?? pos, dom, breakIndentOverride ?? leftPx)
 +  }
 +
 +  view.state.doc.forEach((node, offset) => {
@@ -19735,6 +19832,7 @@ index 0000000..0dbfae7
 +
 +  return {
 +    layout: {
++      configKey: JSON.stringify([config.paper, config.documentTitle, config.outline]),
 +      breaks,
 +      lastPageFillerPx,
 +      totalPages,
@@ -19747,11 +19845,16 @@ index 0000000..0dbfae7
 +  }
 +}
 +
++function runningText(template: string, config: PageViewConfig, page: number, total: number) {
++  return resolveHeaderFooterText(template, {title: config.documentTitle ?? '', date: new Date().toLocaleDateString('sv-SE'), page, total})
++}
++
 +function buildBreakWidget(
 +  mark: PageBreakMark,
 +  totalPages: number,
 +  marginPx: number,
 +  showPageNumbers: boolean,
++  config: PageViewConfig,
 +): HTMLElement {
 +  const wrap = document.createElement('div')
 +  wrap.className = 'md-pv-break-widget'
@@ -19771,7 +19874,8 @@ index 0000000..0dbfae7
 +
 +  const footer = document.createElement('div')
 +  footer.className = 'md-pv-page-footer'
-+  footer.style.height = `${marginPx}px`
++  footer.style.height = 'var(--pv-bottom, ' + marginPx + 'px)'
++  if (config.paper?.footer) footer.append(runningText(config.paper.footer, config, Number(wrap.dataset.page), totalPages))
 +  if (showPageNumbers) {
 +    const num = document.createElement('span')
 +    num.className = 'md-pv-page-number'
@@ -19788,6 +19892,7 @@ index 0000000..0dbfae7
 +  const topPad = document.createElement('div')
 +  topPad.className = 'md-pv-page-header'
 +  topPad.style.height = `${marginPx}px`
++  if (config.paper?.header) topPad.textContent = runningText(config.paper.header, config, mark.pageNumber + 1, totalPages)
 +  wrap.appendChild(topPad)
 +
 +  return wrap
@@ -19798,6 +19903,7 @@ index 0000000..0dbfae7
 +  totalPages: number,
 +  marginPx: number,
 +  showPageNumbers: boolean,
++  config: PageViewConfig,
 +): HTMLElement {
 +  const wrap = document.createElement('div')
 +  wrap.className = 'md-pv-footer-widget'
@@ -19813,7 +19919,8 @@ index 0000000..0dbfae7
 +
 +  const footer = document.createElement('div')
 +  footer.className = 'md-pv-page-footer md-pv-page-footer-last'
-+  footer.style.height = `${marginPx}px`
++  footer.style.height = 'var(--pv-bottom, ' + marginPx + 'px)'
++  if (config.paper?.footer) footer.append(runningText(config.paper.footer, config, Number(wrap.dataset.page), totalPages))
 +  if (showPageNumbers) {
 +    const num = document.createElement('span')
 +    num.className = 'md-pv-page-number'
@@ -19867,6 +19974,17 @@ index 0000000..0dbfae7
 +            if (!layout || !layout.enabled) return DecorationSet.empty
 +            const docSize = state.doc.content.size
 +            const decos: Decoration[] = []
++            const config = getConfig()
++            if (config.paper?.binding === 'mirror' && config.outline !== false) {
++              let boundary = 0
++              let page = 1
++              state.doc.forEach((node, pos) => {
++                while (boundary < layout.breaks.length && layout.breaks[boundary]!.pos <= pos)
++                  page = layout.breaks[boundary++]!.pageNumber + 1
++                if (page % 2 === 0)
++                  decos.push(Decoration.node(pos, pos + node.nodeSize, {class: 'md-even-sheet'}))
++              })
++            }
 +            for (const mark of layout.breaks) {
 +              const safePos = Math.min(Math.max(0, mark.pos), docSize)
 +              decos.push(
@@ -19877,11 +19995,11 @@ index 0000000..0dbfae7
 +                      mark,
 +                      layout.totalPages,
 +                      layout.marginPx,
-+                      layout.showPageNumbers,
++                      layout.showPageNumbers, getConfig(),
 +                    ),
 +                  {
 +                    side: -1,
-+                    key: `pv-break-${mark.pageNumber}-${mark.fillerPx}-${mark.indentLeftPx}-${mark.pageWidthPx}-${layout.totalPages}-${layout.marginPx}-${layout.showPageNumbers ? 1 : 0}`,
++                    key: `pv-break-${layout.configKey}-${mark.pageNumber}-${mark.fillerPx}-${mark.indentLeftPx}-${mark.pageWidthPx}-${layout.totalPages}-${layout.marginPx}-${layout.showPageNumbers ? 1 : 0}`,
 +                    ignoreSelection: true,
 +                  },
 +                ),
@@ -19895,11 +20013,11 @@ index 0000000..0dbfae7
 +                    layout.lastPageFillerPx,
 +                    layout.totalPages,
 +                    layout.marginPx,
-+                    layout.showPageNumbers,
++                    layout.showPageNumbers, getConfig(),
 +                  ),
 +                {
 +                  side: 1,
-+                  key: `pv-end-${layout.totalPages}-${layout.lastPageFillerPx}-${layout.marginPx}-${layout.showPageNumbers ? 1 : 0}`,
++                  key: `pv-end-${layout.configKey}-${layout.totalPages}-${layout.lastPageFillerPx}-${layout.marginPx}-${layout.showPageNumbers ? 1 : 0}`,
 +                  ignoreSelection: true,
 +                },
 +              ),
@@ -19915,7 +20033,13 @@ index 0000000..0dbfae7
 +            raf = 0
 +            if (destroyed) return
 +            const config = getConfig()
-+            const { layout: next, inlineBreaks } = computePageLayout(editorView, config)
++            // Measure at the printed text width; show the compact view at the window width.
++            const sheet = config.enabled && config.outline === false ? editorView.dom.closest<HTMLElement>('.md-page-view') : null
++            sheet?.setAttribute('data-measure-paper', '')
++            let measured: ReturnType<typeof computePageLayout>
++            try { measured = computePageLayout(editorView, config) }
++            finally { sheet?.removeAttribute('data-measure-paper') }
++            const { layout: next, inlineBreaks } = measured
 +            const prev = pageViewKey.getState(editorView.state) ?? EMPTY_STATE
 +            onMetrics({
 +              totalPages: next.totalPages,
@@ -22007,10 +22131,11 @@ index 78f2d60..fd7755b 100644
    if (!target.ok || 'canceled' in target) return target
    let task: import('pdfjs-dist').PDFDocumentLoadingTask | undefined
 diff --git a/apps/markdown/src/renderer/export/printHtml.ts b/apps/markdown/src/renderer/export/printHtml.ts
-index 3fe20d0..e6f130e 100644
+index 3fe20d0..b8249ca 100644
 --- a/apps/markdown/src/renderer/export/printHtml.ts
 +++ b/apps/markdown/src/renderer/export/printHtml.ts
-@@ -1,6 +1,8 @@
+@@ -1,6 +1,9 @@
++import { paperCss } from '../print/paper-css'
  import katexCss from 'katex/dist/katex.min.css?inline'
 -import { MARKDOWN_PRINT_OPTIONS } from '../../shared/print-options'
 +import { MARKDOWN_PRINT_OPTIONS, type MarkdownPrintOptions } from '../../shared/print-options'
@@ -22020,7 +22145,7 @@ index 3fe20d0..e6f130e 100644
  
  /** `[[target|alias]]` as one whole literal; mirrors the editor's link regex */
  const WIKI_ALIAS_RE = /^\[\[[^[\]|\n]+\|([^[\]\n]+)\]\]$/
-@@ -11,21 +13,52 @@ const WIKI_ALIAS_RE = /^\[\[[^[\]|\n]+\|([^[\]\n]+)\]\]$/
+@@ -11,21 +14,52 @@ const WIKI_ALIAS_RE = /^\[\[[^[\]|\n]+\|([^[\]\n]+)\]\]$/
   * margin win over the `margins` that printToPDF and print() are given, so a
   * margin of 0 here put the text on the paper's edge, where printers clip it.
   */
@@ -22079,7 +22204,7 @@ index 3fe20d0..e6f130e 100644
  h1 { font-size: 2em; padding-bottom: 0.25em; border-bottom: 1px solid #e4e7eb; }
  h2 { font-size: 1.5em; }
  h3 { font-size: 1.25em; }
-@@ -35,11 +68,35 @@ ul, ol { padding-left: 1.6em; margin: 0.6em 0; }
+@@ -35,11 +69,35 @@ ul, ol { padding-left: 1.6em; margin: 0.6em 0; }
  li > p { margin: 0.15em 0; }
  blockquote { margin: 0.8em 0; padding: 0.1em 1em; border-left: 3px solid #d0d5db; color: #57606a; }
  code { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 0.875em; background: rgba(129,139,152,0.14); border-radius: 4px; padding: 0.15em 0.35em; }
@@ -22116,7 +22241,7 @@ index 3fe20d0..e6f130e 100644
  .md-diagram-preview { margin: 0.8em 0; text-align: center; break-inside: avoid; }
  .md-diagram-preview svg { max-width: 100%; height: auto; }
  .tableWrapper { margin: 0.8em 0; }
-@@ -57,20 +114,71 @@ sup.md-footnote-ref { color: #0a69da; font-size: 0.78em; }
+@@ -57,20 +115,71 @@ sup.md-footnote-ref { color: #0a69da; font-size: 0.78em; }
  .md-footnote-def-label { white-space: pre; }
  .md-footnote-def-body > p { margin: 0.15em 0; }
  .md-footnote-def + .md-footnote-def { margin-top: 0.2em; }
@@ -22190,7 +22315,7 @@ index 3fe20d0..e6f130e 100644
    const clone = editorRoot.cloneNode(true) as HTMLElement
    clone.removeAttribute('contenteditable')
    for (const el of clone.querySelectorAll('[contenteditable]'))
-@@ -83,11 +191,45 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -83,11 +192,45 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
      if (mark.tagName === 'SPAN' && mark.attributes.length === 0)
        mark.replaceWith(...mark.childNodes)
    }
@@ -22199,7 +22324,7 @@ index 3fe20d0..e6f130e 100644
 +  // valid HTML5 CSS page breaks so exported PDFs and prints match Page View 1:1.
 +  // - Inside <pre><code>: split the <pre> cleanly at each widget and put break-before on the next <pre>.
 +  // - Between blocks or <li> items: attach break-before directly to the next sibling element.
-+  const preservePageViewBreaks = Boolean(editorRoot.closest('.md-page-view'))
++  const preservePageViewBreaks = !options?.paper && Boolean(editorRoot.closest('.md-page-view'))
 +  if (preservePageViewBreaks) {
 +    for (const pre of Array.from(clone.querySelectorAll<HTMLElement>('pre'))) {
 +      if (pre.querySelector('.md-pv-break-widget')) {
@@ -22238,7 +22363,7 @@ index 3fe20d0..e6f130e 100644
    // an aliased wiki link prints as its alias, from the literal rather than the
    // view's hidden spans: a link under the caret has none, as it shows its syntax
    for (const link of clone.querySelectorAll('a.wiki-link')) {
-@@ -107,6 +249,39 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -107,6 +250,39 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
    // <base> lets the inlined KaTeX CSS resolve its relative font URLs from the
    // print iframe (which otherwise has no document URL to resolve against)
    const escapedBase = document.baseURI.replace(/"/g, '&quot;')
@@ -22266,8 +22391,8 @@ index 3fe20d0..e6f130e 100644
 +      fontFamily,
 +      fitScalePercent,
 +      lineHeightPercent,
-+      headerText,
-+      footerText,
++      options?.paper ? '' : headerText,
++      options?.paper ? '' : footerText,
 +    ) +
 +    (watermarkText
 +      ? `\n.md-print-watermark { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 9999; font-size: 72pt; font-weight: 700; color: rgba(100, 116, 139, 0.13); transform: rotate(-32deg); letter-spacing: 0.15em; white-space: nowrap; }\n`
@@ -22278,12 +22403,13 @@ index 3fe20d0..e6f130e 100644
    return [
      '<!doctype html>',
      '<html>',
-@@ -115,9 +290,9 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -115,9 +291,10 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
      `<base href="${escapedBase}">`,
      `<title>${escapedTitle}</title>`,
      `<style>${katexCss}</style>`,
 -    `<style>${PRINT_CSS}</style>`,
 +    `<style>${printCss}</style>`,
++    `<style id="md-paper-geometry">${options?.paper ? paperCss(options.paper, title) : ''} </style>`,
      '</head>',
 -    `<body>${clone.innerHTML}</body>`,
 +    `<body>${watermarkHtml}${clone.innerHTML}</body>`,
@@ -22338,10 +22464,11 @@ index b5d92c7..a5ac33d 100644
    )
 diff --git a/apps/markdown/src/renderer/page-view-prefs.ts b/apps/markdown/src/renderer/page-view-prefs.ts
 new file mode 100644
-index 0000000..71a70eb
+index 0000000..14930a7
 --- /dev/null
 +++ b/apps/markdown/src/renderer/page-view-prefs.ts
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,111 @@
++import type { PaperSetup } from '../shared/paper-setup'
 +import {
 +  MARKDOWN_MARGIN_PRESETS,
 +  MARKDOWN_PAPER_SIZES,
@@ -22351,6 +22478,8 @@ index 0000000..71a70eb
 +} from '../shared/print-options'
 +
 +export interface PageViewPrefs {
++  outline: boolean
++  paper?: PaperSetup
 +  enabled: boolean
 +  pageSize: MarkdownPaperSize
 +  landscape: boolean
@@ -22369,6 +22498,7 @@ index 0000000..71a70eb
 +}
 +
 +export const DEFAULT_PAGE_VIEW_PREFS: PageViewPrefs = {
++  outline: true,
 +  enabled: false,
 +  pageSize: 'A4',
 +  landscape: false,
@@ -22397,6 +22527,7 @@ index 0000000..71a70eb
 +    if (!raw) return { ...DEFAULT_PAGE_VIEW_PREFS }
 +    const parsed = JSON.parse(raw) as Partial<PageViewPrefs>
 +    return {
++      outline: parsed.outline !== false,
 +      enabled: parsed.enabled === true,
 +      pageSize: isPaperSize(parsed.pageSize) ? parsed.pageSize : DEFAULT_PAGE_VIEW_PREFS.pageSize,
 +      landscape: parsed.landscape === true,
@@ -22435,6 +22566,7 @@ index 0000000..71a70eb
 +
 +export function pageViewPrefsToPrintOptions(prefs: PageViewPrefs): MarkdownPrintOptions {
 +  return {
++    paper: prefs.paper,
 +    pageSize: prefs.pageSize,
 +    marginIn: MARKDOWN_MARGIN_PRESETS[prefs.marginPreset],
 +    landscape: prefs.landscape,
@@ -22448,10 +22580,16 @@ index 0000000..71a70eb
 +  }
 +}
 diff --git a/apps/markdown/src/renderer/print/PrintPreviewDialog.tsx b/apps/markdown/src/renderer/print/PrintPreviewDialog.tsx
-index 7a44d4a..bfb205c 100644
+index 7a44d4a..aa1e33c 100644
 --- a/apps/markdown/src/renderer/print/PrintPreviewDialog.tsx
 +++ b/apps/markdown/src/renderer/print/PrintPreviewDialog.tsx
-@@ -14,6 +14,7 @@ import {
+@@ -1,3 +1,5 @@
++import { paperCss } from './paper-css'
++import { presetMargins, type PaperSetup } from '../../shared/paper-setup'
+ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+ import type { JSX } from 'react'
+ import type { PDFDocumentProxy } from 'pdfjs-dist'
+@@ -14,6 +16,7 @@ import {
  import {
    buildOverlayBundle,
    LivePrintPreview,
@@ -22459,7 +22597,7 @@ index 7a44d4a..bfb205c 100644
    PrintJobFields,
    PrintLayoutPanel,
    PrintLayoutSchematic,
-@@ -34,10 +35,15 @@ import {
+@@ -34,10 +37,15 @@ import {
  } from '@genoffice/ui'
  import { useI18n } from '../i18n/locale'
  import {
@@ -22475,7 +22613,7 @@ index 7a44d4a..bfb205c 100644
  } from '../../shared/print-options'
  import type { MarkdownPrintLayoutJob } from '../../shared/ipc'
  
-@@ -57,9 +63,34 @@ export interface PrintPreviewContent {
+@@ -57,9 +65,34 @@ export interface PrintPreviewContent {
  interface Props extends Omit<PrintPreviewContent, 'selectionHtml'> {
    selectionHtml?: string | null
    initialDestination?: string
@@ -22510,7 +22648,7 @@ index 7a44d4a..bfb205c 100644
  /** Why the last arranged print or save failed, put in words when it is shown. */
  interface LayoutFailure {
    kind: 'print' | 'save' | 'save-images'
-@@ -95,6 +126,7 @@ export function PrintPreviewDialog({
+@@ -95,6 +128,7 @@ export function PrintPreviewDialog({
    selectionHtml = null,
    title,
    initialDestination,
@@ -22518,20 +22656,20 @@ index 7a44d4a..bfb205c 100644
    onClose,
  }: Props): JSX.Element {
    const { t, lang } = useI18n()
-@@ -115,8 +147,18 @@ export function PrintPreviewDialog({
+@@ -115,8 +149,18 @@ export function PrintPreviewDialog({
    const [pageCount, setPageCount] = useState(0)
    const [page, setPage] = useState(1)
    const [fit, setFit] = useState(true)
 -  const [paper, setPaper] = useState<MarkdownPaperSize>('A4')
 -  const [landscape, setLandscape] = useState(false)
-+  const [paper, setPaper] = useState<MarkdownPaperSize>(
-+    initialOptions?.pageSize ?? MARKDOWN_PRINT_OPTIONS.pageSize,
++  const [paper, setPaper] = useState<PaperSetup['size']>(
++    initialOptions?.paper?.size ?? initialOptions?.pageSize ?? MARKDOWN_PRINT_OPTIONS.pageSize,
 +  )
 +  const [landscape, setLandscape] = useState(
 +    initialOptions?.landscape ?? MARKDOWN_PRINT_OPTIONS.landscape,
 +  )
-+  const [marginPreset, setMarginPreset] = useState<MarkdownMarginPreset>(
-+    marginPresetFromInches(initialOptions?.marginIn ?? MARKDOWN_PRINT_OPTIONS.marginIn),
++  const [marginPreset, setMarginPreset] = useState<MarkdownMarginPreset | 'document'>(
++    initialOptions?.paper ? 'document' : marginPresetFromInches(initialOptions?.marginIn ?? MARKDOWN_PRINT_OPTIONS.marginIn),
 +  )
 +  const [showPageNumbers, setShowPageNumbers] = useState<boolean>(
 +    initialOptions?.showPageNumbers ?? MARKDOWN_PRINT_OPTIONS.showPageNumbers ?? true,
@@ -22539,7 +22677,7 @@ index 7a44d4a..bfb205c 100644
    const [rangeMode, setRangeMode] = useState<RangeMode>('all')
    const [customRange, setCustomRange] = useState('')
    const [rendering, setRendering] = useState(true)
-@@ -125,26 +167,40 @@ export function PrintPreviewDialog({
+@@ -125,26 +169,45 @@ export function PrintPreviewDialog({
    const [paneSize, setPaneSize] = useState({ width: 0, height: 0 })
    const dialogRef = useRef<HTMLDivElement | null>(null)
    const paneRef = useRef<HTMLDivElement | null>(null)
@@ -22552,25 +22690,30 @@ index 7a44d4a..bfb205c 100644
    // the "Selection" range prints the selection's own document, paginated from page 1
 -  const printHtml = rangeMode === 'selection' && selectionHtml !== null ? selectionHtml : html
 +  const rawPrintHtml = rangeMode === 'selection' && selectionHtml !== null ? selectionHtml : html
-+  const marginIn = MARKDOWN_MARGIN_PRESETS[marginPreset]
++  const marginIn = marginPreset === 'document' ? initialOptions?.marginIn ?? MARKDOWN_PRINT_OPTIONS.marginIn : MARKDOWN_MARGIN_PRESETS[marginPreset]
 +  const printOptions = useMemo<MarkdownPrintOptions>(
 +    () => ({
 +      ...MARKDOWN_PRINT_OPTIONS,
-+      pageSize: paper,
++      ...initialOptions,
++      pageSize: paper === 'custom' ? 'A4' : paper,
++      paper: initialOptions?.paper ? { ...initialOptions.paper, size:paper, landscape, numbers:showPageNumbers,
++        ...(marginPreset === 'document' ? {} : presetMargins(marginPreset)) } : undefined,
 +      landscape,
 +      marginIn,
 +      showPageNumbers,
 +    }),
-+    [paper, landscape, marginIn, showPageNumbers],
++    [initialOptions, paper, landscape, marginIn, marginPreset, showPageNumbers],
 +  )
 +  const printHtml = useMemo(() => {
++    if (printOptions.paper) return rawPrintHtml.replace(/(<style id="md-paper-geometry">)[\s\S]*?(<\/style>)/,
++      (_, start, end) => start + paperCss(printOptions.paper!, title) + end)
 +    const bottomIn = showPageNumbers ? Math.max(marginIn, 0.45) : marginIn
 +    if (!/@page\s*\{/.test(rawPrintHtml)) return rawPrintHtml
 +    return rawPrintHtml.replace(
 +      /@page\s*\{\s*margin:[^;]+;/,
 +      `@page {\n  margin: ${marginIn}in ${marginIn}in ${bottomIn}in ${marginIn}in;`,
 +    )
-+  }, [rawPrintHtml, marginIn, showPageNumbers])
++  }, [rawPrintHtml, marginIn, showPageNumbers, printOptions, title])
  
    useEffect(() => {
      let alive = true
@@ -22587,7 +22730,7 @@ index 7a44d4a..bfb205c 100644
          })
          if (!alive) return
          if (!result.ok) {
-@@ -165,6 +221,7 @@ export function PrintPreviewDialog({
+@@ -165,6 +228,7 @@ export function PrintPreviewDialog({
          }
          setJobPageSize(first ? { widthPt: first.width, heightPt: first.height } : null)
          setDoc(pdf)
@@ -22595,7 +22738,7 @@ index 7a44d4a..bfb205c 100644
          setPageCount(pdf.numPages)
          setPage((current) => Math.min(Math.max(current, 1), Math.max(pdf.numPages, 1)))
        } catch (cause) {
-@@ -179,11 +236,10 @@ export function PrintPreviewDialog({
+@@ -179,11 +243,10 @@ export function PrintPreviewDialog({
      return () => {
        alive = false
      }
@@ -22608,7 +22751,7 @@ index 7a44d4a..bfb205c 100644
        if (doc) void doc.loadingTask.destroy()
      },
      [doc],
-@@ -203,46 +259,9 @@ export function PrintPreviewDialog({
+@@ -203,46 +266,9 @@ export function PrintPreviewDialog({
      dialogRef.current?.focus()
    }, [])
  
@@ -22658,7 +22801,7 @@ index 7a44d4a..bfb205c 100644
  
    const range = useMemo((): MarkdownPageRange | null | 'invalid' => {
      if (rangeMode === 'all' || rangeMode === 'selection') return null
-@@ -282,10 +301,10 @@ export function PrintPreviewDialog({
+@@ -282,10 +308,10 @@ export function PrintPreviewDialog({
      (): MarkdownPrintLayoutJob => ({
        html: printHtml,
        pages,
@@ -22671,7 +22814,7 @@ index 7a44d4a..bfb205c 100644
    )
  
    useEffect(() => {
-@@ -370,7 +389,7 @@ export function PrintPreviewDialog({
+@@ -370,7 +396,7 @@ export function PrintPreviewDialog({
      [job, lang, onClose, printLayout, t],
    )
  
@@ -22680,7 +22823,7 @@ index 7a44d4a..bfb205c 100644
    const previewCacheKey = `${editorKey}|${JSON.stringify(effectiveLayout)}`
    const fetchFaces = useCallback(
      async (
-@@ -441,7 +460,7 @@ export function PrintPreviewDialog({
+@@ -441,7 +467,7 @@ export function PrintPreviewDialog({
        const result = await window.markdownApi.printDocument({
          html: printHtml,
          pages,
@@ -22689,7 +22832,7 @@ index 7a44d4a..bfb205c 100644
        })
        if (result.ok) {
          onClose()
-@@ -513,12 +532,13 @@ export function PrintPreviewDialog({
+@@ -513,12 +539,13 @@ export function PrintPreviewDialog({
          <header className="md-print-header">{t('appPrintPreviewTitle')}</header>
          <div className="md-print-body">
            <div className="md-print-preview" ref={paneRef}>
@@ -22705,12 +22848,13 @@ index 7a44d4a..bfb205c 100644
                      lang={lang}
                      pages={layoutPages}
                      options={effectiveLayout}
-@@ -646,8 +666,11 @@ export function PrintPreviewDialog({
+@@ -646,8 +673,12 @@ export function PrintPreviewDialog({
                  value={paper}
                  onChange={(event) => setPaper(event.target.value as MarkdownPaperSize)}
                >
 -                <option value="A4">A4</option>
 -                <option value="Letter">Letter</option>
++                {initialOptions?.paper?.size === 'custom' && <option value="custom">사용자 지정 ({initialOptions.paper.width} × {initialOptions.paper.height} mm)</option>}
 +                {MARKDOWN_PAPER_SIZES.map((size) => (
 +                  <option key={size} value={size}>
 +                    {size}
@@ -22719,7 +22863,7 @@ index 7a44d4a..bfb205c 100644
                </select>
              </label>
              <label className="md-print-field">
-@@ -660,6 +683,25 @@ export function PrintPreviewDialog({
+@@ -660,6 +691,26 @@ export function PrintPreviewDialog({
                  <option value="landscape">{t('appPrintPreviewLandscape')}</option>
                </select>
              </label>
@@ -22729,6 +22873,7 @@ index 7a44d4a..bfb205c 100644
 +                value={marginPreset}
 +                onChange={(event) => setMarginPreset(event.target.value as MarkdownMarginPreset)}
 +              >
++                {initialOptions?.paper && <option value="document">문서 설정</option>}
 +                <option value="narrow">좁게</option>
 +                <option value="normal">보통</option>
 +                <option value="wide">넓게</option>
@@ -22745,8 +22890,45 @@ index 7a44d4a..bfb205c 100644
              <PrintLayoutPanel
                lang={lang}
                value={effectiveLayout}
+diff --git a/apps/markdown/src/renderer/print/paper-css.ts b/apps/markdown/src/renderer/print/paper-css.ts
+new file mode 100644
+index 0000000..cc522c5
+--- /dev/null
++++ b/apps/markdown/src/renderer/print/paper-css.ts
+@@ -0,0 +1,31 @@
++import { sheetGeometry, type PaperSetup } from '../../shared/paper-setup'
++
++function stringToken(text: string) {
++  return '"' + text.replace(/[\\"<>\u0000-\u001f]/g, c => '\\' + c.charCodeAt(0).toString(16) + ' ') + '"'
++}
++
++function runningText(template: string, title: string) {
++  const date = new Date().toLocaleDateString('sv-SE')
++  return template.split(/(\{(?:쪽|전체|제목|날짜)\})/).map(part => {
++    if (part === '{쪽}') return 'counter(page)'
++    if (part === '{전체}') return 'counter(pages)'
++    return stringToken(part === '{제목}' ? title : part === '{날짜}' ? date : part)
++  }).join(' ')
++}
++
++export function paperCss(p: PaperSetup, title: string) {
++  const g = sheetGeometry(p)
++  const footer = [p.footer, p.numbers ? '{쪽} / {전체}' : ''].filter(Boolean).join('   ')
++  const rules = [
++    '@page { size: ' + g.width + 'mm ' + g.height + 'mm; margin: ' + [g.top,g.right,g.bottom,g.left].join('mm ') + 'mm;',
++    '@top-center { content: ' + (p.header ? runningText(p.header,title) : 'none') + '; vertical-align: top; padding-top: ' + p.headerOffset + 'mm; font: 9pt sans-serif; }',
++    '@bottom-center { content: ' + (footer ? runningText(footer,title) : 'none') + '; vertical-align: bottom; padding-bottom: ' + p.footerOffset + 'mm; font: 9pt sans-serif; }',
++    '}',
++  ]
++  if (p.binding === 'mirror') {
++    const even = sheetGeometry(p,true)
++    rules.push('@page :left { margin-left: ' + even.left + 'mm; margin-right: ' + even.right + 'mm; }')
++  }
++  return rules.join('\n')
++}
++
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..cb37bf7 100644
+index 3226442..f345356 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -23186,7 +23368,7 @@ index 3226442..cb37bf7 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4527,4014 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4527,4071 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -27201,8 +27383,65 @@ index 3226442..cb37bf7 100644
 +.md-tag-window-row { position:absolute; inset-inline:0; overflow:hidden; }
 +.md-tag-window-row > :is(.md-tag-row,.md-tag-document) { height:100%; box-sizing:border-box; }
 +.md-tag-window-row .md-tag-document span,.md-tag-window-row .md-tag-document small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
++
++/* Document paper settings and the independent on-screen margin switch. */
++.doc-page.md-outline:not(.md-page-view) {
++  padding-left: var(--pv-left); padding-right: var(--pv-right);
++}
++.doc-page.md-no-outline:not(.md-page-view) {
++  max-width: none; padding: 12px 8px 40px; box-shadow: none;
++}
++.doc-page.md-page-view { padding-left: var(--pv-left); padding-right: var(--pv-right); }
++.md-page-view .md-even-sheet { position: relative; left: calc(var(--pv-right) - var(--pv-left)); }
++.doc-page.md-page-view::before, .md-pv-break-widget .md-pv-page-header::before { left: calc(var(--pv-left) - 12px); }
++.doc-page.md-page-view::after, .md-pv-break-widget .md-pv-page-header::after { right: calc(var(--pv-right) - 12px); }
++.md-page-view > .md-pv-page-header {
++  position: absolute; top: var(--pv-header-offset); left: var(--pv-left); right: var(--pv-right); width: auto; padding: 0;
++}
++.md-page-view .md-pv-break-widget .md-pv-page-header { padding: var(--pv-header-offset) 0 0; box-sizing: border-box; }
++.md-page-view .md-pv-page-footer { border: 0; margin-top: 0; padding: 0 0 var(--pv-footer-offset);
++  gap: 1em; box-sizing: border-box; }
++.editor-scroll:has(.md-page-view.md-no-outline) { background: var(--surface); padding: 0 8px; }
++.doc-page.md-page-view.md-no-outline {
++  padding: 8px 0; min-height: 100%; margin: 0;
++  width: auto; box-shadow: none; border: none;
++}
++.doc-page.md-no-outline::before, .doc-page.md-no-outline::after,
++.md-no-outline .md-pv-filler, .md-no-outline .md-pv-page-footer,
++.md-no-outline .md-pv-page-header, .md-no-outline .md-pv-footer-widget { display: none; }
++.md-no-outline .md-pv-break-widget { max-width: 100%; }
++.md-no-outline .md-pv-page-gap {
++  width: 100%; height: 1px !important; margin: 4px 0; border: 0; border-top: 1px dashed var(--border-strong); box-shadow: none;
++}
++.md-paper-dialog { width: min(480px, 96vw); max-height: 94vh; box-sizing: border-box;
++  padding: 16px; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong);
++  border-radius: 8px; }
++.md-paper-dialog::backdrop { background: rgb(0 0 0 / 35%); }
++.md-paper-dialog form { display: grid; gap: 10px; }
++.md-paper-dialog h2 { font-size: 17px; margin: 0; }
++.md-paper-body { display: grid; gap: 8px; }
++.md-paper-dialog fieldset { min-width: 0; margin: 0; padding: 8px;
++  display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px;
++  border: 1px solid var(--border); border-radius: 5px; }
++.md-paper-dialog label { display: flex; align-items: center; gap: 5px; font-size: 12px; }
++.md-paper-dialog label > :is(input:not([type=checkbox]),select) { margin-left: auto; min-width: 0; width: 48%; }
++.md-paper-dialog :is(input,select,button) { color: inherit; background: var(--surface); }
++.md-paper-preview { display: flex; justify-content: center; gap: 8px; padding: 8px; background: var(--canvas); }
++.md-paper-preview figure { margin: 0; text-align: center; }
++.md-paper-preview svg { height: 100px; max-width: min(150px,36vw); filter: drop-shadow(0 1px 2px #777); }
++.md-paper-dialog summary { cursor: pointer; }
++.md-paper-presets { grid-column: 1/-1; display: flex; gap: 4px; }
++.md-paper-dialog footer { display: flex; gap: 6px; justify-content: flex-end; }
++.md-paper-dialog button { border: 1px solid var(--border-strong); padding: 4px 10px; border-radius: 4px; }
++.md-paper-dialog button[type=submit] { background: var(--accent); color: white; }
++@media (max-width: 400px) { .md-paper-dialog fieldset { grid-template-columns: minmax(0,1fr); } }
++
++.md-ribbon-primary { display: flex; align-items: center; flex: none; padding-inline: 3px; }
++
++.doc-page.md-page-view.md-no-outline[data-measure-paper] { width: calc(var(--pv-width) - var(--pv-left) - var(--pv-right)); }
++.md-page-view.md-no-outline .md-pv-break-widget { overflow: hidden; }
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
-index 672ab54..1201fa2 100644
+index 672ab54..861ec23 100644
 --- a/apps/markdown/src/shared/ipc.ts
 +++ b/apps/markdown/src/shared/ipc.ts
 @@ -5,6 +5,7 @@ import type { AiToolCapabilities } from '@genoffice/ai-search'
@@ -27233,7 +27472,7 @@ index 672ab54..1201fa2 100644
    resolveWikiLinks: 'markdown:resolve-wiki-links',
    /** remember the `#fragment` of a wiki link, so the note opens on its heading */
    rememberWikiFragment: 'markdown:remember-wiki-fragment',
-@@ -52,6 +66,9 @@ export const MARKDOWN_CHANNELS = {
+@@ -52,12 +66,16 @@ export const MARKDOWN_CHANNELS = {
    saveImage: 'markdown:save-image',
    readImage: 'markdown:read-image',
    saveImageAs: 'markdown:save-image-as',
@@ -27243,7 +27482,14 @@ index 672ab54..1201fa2 100644
    getImageHost: 'markdown:get-image-host',
    setImageHost: 'markdown:set-image-host',
    getMarkdownTheme: 'markdown:get-theme',
-@@ -75,6 +92,7 @@ export const MARKDOWN_CHANNELS = {
+   setMarkdownTheme: 'markdown:set-theme',
+   uploadImage: 'markdown:upload-image',
+   viewImage: 'genoffice:view-image',
++  propertiesRequest: 'markdown:properties-request',
+   exportRequest: 'markdown:export-request',
+   exportDocx: 'markdown:export-docx',
+   exportOdt: 'markdown:export-odt',
+@@ -75,6 +93,7 @@ export const MARKDOWN_CHANNELS = {
    getLanguage: 'app:get-language',
    languageChanged: 'app:language-changed',
    getTheme: 'app:get-theme',
@@ -27251,7 +27497,7 @@ index 672ab54..1201fa2 100644
    themeChanged: 'app:theme-changed',
    getDocumentTheme: 'app:get-document-theme',
    documentThemeChanged: 'app:document-theme-changed',
-@@ -168,6 +186,7 @@ export interface WikiBacklink {
+@@ -168,6 +187,7 @@ export interface WikiBacklink {
  }
  
  export interface WikiGraphNode {
@@ -27259,7 +27505,7 @@ index 672ab54..1201fa2 100644
    /** absolute path */
    path: string
    /** stem, the label a node carries */
-@@ -177,6 +196,7 @@ export interface WikiGraphNode {
+@@ -177,6 +197,7 @@ export interface WikiGraphNode {
  }
  
  export interface WikiGraphEdge {
@@ -27267,7 +27513,7 @@ index 672ab54..1201fa2 100644
    /** absolute path of the linking note */
    from: string
    /** absolute path of the linked note */
-@@ -281,6 +301,8 @@ export interface SaveMarkdownRequest {
+@@ -281,6 +302,8 @@ export interface SaveMarkdownRequest {
     * Its presence also offers Word, ODT and page images in the dialog (`exportAs`).
     */
    pdfHtml?: string
@@ -27276,7 +27522,7 @@ index 672ab54..1201fa2 100644
  }
  
  /**
-@@ -404,6 +426,8 @@ export interface ExportPdfRequest {
+@@ -404,6 +427,8 @@ export interface ExportPdfRequest {
    suggestedName: string
    /** headless export mode only: write here instead of opening the save dialog */
    outPath?: string
@@ -27285,7 +27531,7 @@ index 672ab54..1201fa2 100644
  }
  
  /** The print preview asks for the very PDF the PDF export writes. */
-@@ -462,7 +486,52 @@ export interface ImageData {
+@@ -462,7 +487,52 @@ export interface ImageData {
  /** API exposed by preload to the renderer (window.markdownApi) */
  import type { MarkdownTheme } from './markdown-theme'
  import type { MarkdownPageRange, MarkdownPrintOptions } from './print-options'
@@ -27338,7 +27584,7 @@ index 672ab54..1201fa2 100644
    /** Take the md path pending for this view (queued at tab creation); null = new untitled document */
    consumePending(): Promise<string | null>
    /** A new untitled tab's starting text (a conversion's result), taken once; null otherwise */
-@@ -473,6 +542,20 @@ export interface MarkdownApi {
+@@ -473,6 +543,20 @@ export interface MarkdownApi {
    onNoteAppendReady?(handler: () => void): () => void
    /** open any shell-routed document path (an AI answer's filenav citation) */
    openSourcePath(path: string): Promise<void>
@@ -27359,7 +27605,7 @@ index 672ab54..1201fa2 100644
    /**
     * Resolve every `[[target]]` in this document to a file. One walk for the
     * whole batch: a fifty-link document would otherwise pay fifty root
-@@ -512,9 +595,17 @@ export interface MarkdownApi {
+@@ -512,9 +596,17 @@ export interface MarkdownApi {
    wikiHeads(request: WikiHeadsRequest): Promise<WikiHeadEntry[]>
    /** Notes whose links resolve to `path` (the backlinks panel); '' answers []. */
    wikiBacklinks(path: string): Promise<WikiBacklink[]>
@@ -27378,7 +27624,7 @@ index 672ab54..1201fa2 100644
    /** Headless export mode: the PDF path this hidden renderer must export to, null in normal use */
    consumeHeadlessExport(): Promise<string | null>
    /** Headless export mode: report the export outcome so the main process can quit */
-@@ -600,6 +691,17 @@ export interface MarkdownApi {
+@@ -600,11 +692,23 @@ export interface MarkdownApi {
    readImage(src: string): Promise<ImageData | null>
    /** Save a displayed image (md-asset://, data: or remote URL) through a Save dialog */
    saveImageAs(src: string): Promise<{ ok: boolean; path?: string; error?: string }>
@@ -27396,7 +27642,13 @@ index 672ab54..1201fa2 100644
    /** Native context menu "View Image" → renderer opens the viewer */
    onViewImage(handler: (src: string) => void): () => void
    /** Shell menu export → renderer serializes and calls exportDocx/exportPdf */
-@@ -631,6 +733,7 @@ export interface MarkdownApi {
+   onExportRequest(handler: (format: ExportFormat) => void): () => void
+   /** Shell menu Print → renderer builds the print HTML and opens the system print dialog */
++  onPropertiesRequest(handler: () => void): () => void
+   onPrintRequest(handler: () => void): () => void
+   exportDocx(request: ExportDocxRequest): Promise<ExportResult>
+   /** save dialog (.odt) → docx → ODT → confirmation when something changes → write */
+@@ -631,6 +735,7 @@ export interface MarkdownApi {
    getLanguage(): Promise<Lang>
    onLanguageChanged(handler: (lang: Lang) => void): () => void
    getTheme(): Promise<UiTheme>
@@ -27406,10 +27658,11 @@ index 672ab54..1201fa2 100644
    onDocumentThemeChanged(handler: (theme: DocTheme) => void): () => void
 diff --git a/apps/markdown/src/shared/note-properties.ts b/apps/markdown/src/shared/note-properties.ts
 new file mode 100644
-index 0000000..3c604b8
+index 0000000..328e82e
 --- /dev/null
 +++ b/apps/markdown/src/shared/note-properties.ts
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,34 @@
++import { PAPER_KEY } from './paper-setup'
 +import { isMap, isScalar, isSeq, type YAMLMap } from 'yaml'
 +
 +export const editorPropertyTypes = {
@@ -27436,18 +27689,78 @@ index 0000000..3c604b8
 +export function mapProperties(map: YAMLMap): NoteProperty[] {
 +  const result: NoteProperty[] = []
 +  for (const { key, value } of map.items) {
-+    if (!isScalar(key) || typeof key.value !== 'string' || !key.value) continue
++    if (!isScalar(key) || typeof key.value !== 'string' || !key.value || key.value === PAPER_KEY) continue
 +    const kind = key.value === 'tags' ? 'tags' : isSeq(value) ? 'list'
 +      : isMap(value) || !isScalar(value) || value.value === null ? 'auto' : inferPropertyType(value.value)
 +    result.push({ name: key.value, kind })
 +  }
 +  return result
 +}
+diff --git a/apps/markdown/src/shared/paper-setup.ts b/apps/markdown/src/shared/paper-setup.ts
+new file mode 100644
+index 0000000..9664568
+--- /dev/null
++++ b/apps/markdown/src/shared/paper-setup.ts
+@@ -0,0 +1,53 @@
++import { MARKDOWN_MARGIN_PRESETS, PAPER_DIMENSIONS_MM, type MarkdownMarginPreset, type MarkdownPaperSize } from './print-options'
++
++export const PAPER_KEY = 'mangomd-paper'
++export interface PaperSetup {
++  size: MarkdownPaperSize | 'custom'
++  width: number
++  height: number
++  landscape: boolean
++  top: number
++  bottom: number
++  left: number
++  right: number
++  gutter: number
++  binding: 'left' | 'mirror' | 'top'
++  headerOffset: number
++  footerOffset: number
++  header: string
++  footer: string
++  numbers: boolean
++}
++
++export function presetMargins(preset: MarkdownMarginPreset) {
++  const mm = Math.round(MARKDOWN_MARGIN_PRESETS[preset] * 25.4 * 100) / 100
++  return { top: mm, bottom: mm, left: mm, right: mm }
++}
++
++export function defaultPaper(size: MarkdownPaperSize = 'A4', landscape = false, preset: MarkdownMarginPreset = 'normal'): PaperSetup {
++  const { widthMm: width, heightMm: height } = PAPER_DIMENSIONS_MM[size]
++  return { size, width, height, landscape, ...presetMargins(preset), gutter: 0, binding: 'left',
++    headerOffset: 5, footerOffset: 5, header: '', footer: '', numbers: true }
++}
++
++export function sheetGeometry(p: PaperSetup, even = false) {
++  const stock = p.size === 'custom' ? { widthMm: p.width, heightMm: p.height } : PAPER_DIMENSIONS_MM[p.size]
++  const inner = p.left + (p.binding === 'top' ? 0 : p.gutter)
++  const swap = even && p.binding === 'mirror'
++  return { width: p.landscape ? stock.heightMm : stock.widthMm, height: p.landscape ? stock.widthMm : stock.heightMm,
++    top: p.top + (p.binding === 'top' ? p.gutter : 0), bottom: p.bottom,
++    left: swap ? p.right : inner, right: swap ? inner : p.right }
++}
++
++export function validPaper(value: unknown): value is PaperSetup {
++  if (!value || typeof value !== 'object') return false
++  const p = value as PaperSetup
++  if (!(p.size === 'custom' || Object.hasOwn(PAPER_DIMENSIONS_MM, p.size)) ||
++      !['left','mirror','top'].includes(p.binding) || typeof p.landscape !== 'boolean' ||
++      typeof p.numbers !== 'boolean' || typeof p.header !== 'string' || typeof p.footer !== 'string' ||
++      p.header.length > 120 || p.footer.length > 120) return false
++  if (![p.width,p.height].every(n => Number.isFinite(n) && n >= 25 && n <= 1200) ||
++      ![p.top,p.bottom,p.left,p.right,p.gutter,p.headerOffset,p.footerOffset].every(n => Number.isFinite(n) && n >= 0 && n <= 1200)) return false
++  const g = sheetGeometry(p)
++  return g.width - g.left - g.right >= 10 && g.height - g.top - g.bottom >= 10
++}
 diff --git a/apps/markdown/src/shared/print-options.ts b/apps/markdown/src/shared/print-options.ts
-index 5a58906..3c337f6 100644
+index 5a58906..19e3537 100644
 --- a/apps/markdown/src/shared/print-options.ts
 +++ b/apps/markdown/src/shared/print-options.ts
-@@ -1,34 +1,143 @@
+@@ -1,34 +1,146 @@
++import { validPaper, type PaperSetup } from './paper-setup'
  /**
 - * The one set of print settings the preview, the PDF export and the printer
 - * share. A4 with 0.6 in margins is what the PDF export already wrote.
@@ -27525,6 +27838,7 @@ index 5a58906..3c337f6 100644
 +}
  
  export interface MarkdownPrintOptions {
++  readonly paper?: PaperSetup
    readonly pageSize: MarkdownPaperSize
    readonly marginIn: number
    readonly landscape: boolean
@@ -27572,6 +27886,7 @@ index 5a58906..3c337f6 100644
    return {
 -    pageSize: asked.pageSize === 'Letter' ? 'Letter' : 'A4',
 -    marginIn: MARKDOWN_PRINT_OPTIONS.marginIn,
++    ...(validPaper(asked.paper) ? {paper: asked.paper} : {}),
 +    pageSize: normalizePaperSize(asked.pageSize),
 +    marginIn: normalizeMarginIn(asked.marginIn),
      landscape: asked.landscape === true,
@@ -28220,6 +28535,36 @@ index 0000000..3ee1aea
 +    ).toBe('보고서 - 2026-12-06 (1/3)')
 +  })
 +})
+diff --git a/apps/markdown/tests/document-paper.test.ts b/apps/markdown/tests/document-paper.test.ts
+new file mode 100644
+index 0000000..1257ab5
+--- /dev/null
++++ b/apps/markdown/tests/document-paper.test.ts
+@@ -0,0 +1,24 @@
++import { describe, expect, it } from 'vitest'
++import { defaultPaper, sheetGeometry, validPaper } from '../src/shared/paper-setup'
++import { readDocumentPaper, writeDocumentPaper } from '../src/renderer/document-paper'
++
++describe('document paper', () => {
++  it('updates only the reserved key and preserves surrounding YAML', () => {
++    const source = '# keep\nisbn: "0042"\ntags: [one, two]'
++    const stock = defaultPaper()
++    const initial = writeDocumentPaper(source, stock) + '\nafter: 123 # keep'
++    const updated = { ...stock, left: 21, header: 'a: b "c"' }
++    const result = writeDocumentPaper(initial, updated)
++    expect(readDocumentPaper(result)).toEqual(updated)
++    expect(result.startsWith(source + '\n')).toBe(true)
++    expect(result.endsWith('\nafter: 123 # keep')).toBe(true)
++    expect(() => writeDocumentPaper('[invalid',stock)).toThrow()
++  })
++  it('mirrors inside and outside margins without changing line width', () => {
++    const paper = {...defaultPaper(), binding:'mirror' as const, gutter:4, left:20, right:11}
++    expect(sheetGeometry(paper)).toMatchObject({left:24,right:11})
++    expect(sheetGeometry(paper,true)).toMatchObject({left:11,right:24})
++    expect(validPaper({...paper, size:'custom', width:36})).toBe(false)
++  })
++})
++
 diff --git a/apps/markdown/tests/korean-bold-and-underline.test.ts b/apps/markdown/tests/korean-bold-and-underline.test.ts
 new file mode 100644
 index 0000000..fb53b49
@@ -29593,10 +29938,10 @@ index 0000000..83fae5c
 +}
 diff --git a/apps/shell/src/main/mango.ts b/apps/shell/src/main/mango.ts
 new file mode 100644
-index 0000000..47b012f
+index 0000000..627d3e8
 --- /dev/null
 +++ b/apps/shell/src/main/mango.ts
-@@ -0,0 +1,484 @@
+@@ -0,0 +1,516 @@
 +import { setAppChoiceSource, APP_CHOICE_CHANNELS } from '@genoffice/electron-utils/app-choice'
 +import { setAiRunGuard } from '@genoffice/electron-utils/ai-run-guard'
 +import {
@@ -29607,9 +29952,10 @@ index 0000000..47b012f
 +  dialog,
 +  ipcMain,
 +  shell,
++  type MenuItemConstructorOptions,
 +  type WebContents,
 +} from 'electron'
-+import { existsSync, realpathSync } from 'node:fs'
++import { existsSync, realpathSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
 +import { readFile } from 'node:fs/promises'
 +import { basename, dirname, extname, join, resolve } from 'node:path'
 +import { getUiLang, setUiLang } from '@genoffice/i18n'
@@ -29699,9 +30045,31 @@ index 0000000..47b012f
 +  }
 +}
 +
++const recentName = () => join(app.getPath('userData'), 'recent-markdown.json')
++let recentPaths: string[] | undefined
++function recentDocuments() {
++  if (!recentPaths) {
++    try {
++      const stored = JSON.parse(readFileSync(recentName(), 'utf8'))
++      recentPaths = Array.isArray(stored) ? stored.filter(textPath).slice(0, 12) : []
++    } catch { recentPaths = [] }
++  }
++  return recentPaths
++}
++function rememberDocument(path: string) {
++  const previous = recentDocuments()
++  if (previous[0] === path) return
++  recentPaths = [path, ...previous.filter(p => p.toLowerCase() !== path.toLowerCase())].slice(0,12)
++  try {
++    writeFileSync(recentName() + '.tmp', JSON.stringify(recentPaths))
++    renameSync(recentName() + '.tmp', recentName())
++  } catch { /* The list still works for this session. */ }
++}
++
 +function openMarkdown(path?: string, forceNewWindow = false, query?: Record<string, string>) {
 +  if (path !== undefined) {
 +    if (!textPath(path)) return false
++    rememberDocument(path)
 +    if (!forceNewWindow) {
 +      const current = findEditor(path)
 +      if (current) {
@@ -29840,6 +30208,7 @@ index 0000000..47b012f
 +    openGeneratedPath: openResult,
 +  })
 +  setMarkdownFileSavedHook((wc, path) => {
++    rememberDocument(path)
 +    editors.get(wc.id)?.setTitle(basename(path) + ' — MangoMD')
 +  })
 +  registerMarkdownIpc()
@@ -29897,9 +30266,8 @@ index 0000000..47b012f
 +      return
 +    const [width, height] = win.getContentSize()
 +    const zoom = win.webContents.getZoomFactor()
-+    Menu.getApplicationMenu()
-+      ?.getMenuItemById('mango-' + menu)
-+      ?.submenu?.popup({
++    const popup = menu === 'file' ? Menu.buildFromTemplate(fileMenuItems()) : Menu.getApplicationMenu()?.getMenuItemById('mango-' + menu)?.submenu
++    popup?.popup({
 +        window: win,
 +        x: Math.max(0, Math.min(width - 1, Math.round(x * zoom))),
 +        y: Math.max(0, Math.min(height - 1, Math.round(y * zoom))),
@@ -29938,14 +30306,14 @@ index 0000000..47b012f
 +    ),
 +  )
 +
-+  Menu.setApplicationMenu(
-+    Menu.buildFromTemplate([
-+      {
-+        id: 'mango-file',
-+        label: '파일',
-+        submenu: [
++  function fileMenuItems(): MenuItemConstructorOptions[] {
++    const recents = recentDocuments()
++    return [
 +          { label: '새 문서', accelerator: 'CmdOrCtrl+N', click: action(newMarkdown) },
 +          { label: '문서 열기…', accelerator: 'CmdOrCtrl+O', click: action(chooseMarkdown) },
++          { label: '최근 문서', submenu: recents.length ? recents.map(path => ({
++            label: path.replaceAll('&', '&&'), click: action(() => openMarkdown(path)),
++          })) : [{label:'최근 문서 없음', enabled:false}] },
 +          {
 +            label: '저장',
 +            accelerator: 'CmdOrCtrl+S',
@@ -29956,6 +30324,7 @@ index 0000000..47b012f
 +            accelerator: 'CmdOrCtrl+Shift+S',
 +            click: editing((wc) => requestMarkdownSave(wc, 'saveAs')),
 +          },
++          { label: '현재 문서 속성', click: editing(wc => wc.send(MARKDOWN_CHANNELS.propertiesRequest)) },
 +          { type: 'separator' },
 +          {
 +            label: '내보내기',
@@ -29982,7 +30351,15 @@ index 0000000..47b012f
 +          { type: 'separator' },
 +          { label: '시작 화면', click: showHome },
 +          { label: '창 닫기', role: 'close' },
-+        ],
++        ]
++  }
++
++  Menu.setApplicationMenu(
++    Menu.buildFromTemplate([
++      {
++        id: 'mango-file',
++        label: '파일',
++        submenu: fileMenuItems(),
 +      },
 +      {
 +        id: 'mango-settings',
