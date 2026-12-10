@@ -2536,7 +2536,7 @@ index 9e79b3e..4f3177b 100644
 +    .catch(() => window.alert('연결 프로그램에서 파일을 열 수 없습니다.'))
 +})
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..793c17f 100644
+index a202798..3cfd1b3 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -51,11 +51,13 @@ import { applySourceText } from './markdown/sourceView'
@@ -2826,7 +2826,15 @@ index a202798..793c17f 100644
    const sourceViewOpenRef = useRef(false)
    const pendingSourceRef = useRef<string | null>(null)
    const sourceApplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-@@ -332,6 +525,20 @@ export default function App() {
+@@ -283,6 +476,7 @@ export default function App() {
+     }
+   }, [])
+   const [outlineItems, setOutlineItems] = useState<OutlineItem[]>([])
++  const [lineDraft,setLineDraft] = useState<string|null>(null)
+   const [zoom, setZoom] = useState(100)
+ 
+   const statusRef = useRef<LoadStatus>('loading')
+@@ -332,6 +526,20 @@ export default function App() {
      })()
    }, [])
  
@@ -2847,7 +2855,7 @@ index a202798..793c17f 100644
    /**
     * Land on the heading a wiki link pointed at. The fragment waited in main
     * for this path — the shell activates an open tab without waking anything —
-@@ -372,7 +579,7 @@ export default function App() {
+@@ -372,7 +580,7 @@ export default function App() {
            return
          }
          void window.markdownApi.rememberWikiFragment(result.path, result.fragment)
@@ -2856,7 +2864,7 @@ index a202798..793c17f 100644
          // a link into the note already on screen opens no tab; jump here
          if (filePathRef.current === result.path) jumpToWikiFragment(result.path)
        })
-@@ -396,13 +603,35 @@ export default function App() {
+@@ -396,13 +604,35 @@ export default function App() {
      return buildExtensions({
        slashController: controller,
        slashItems: () =>
@@ -2894,7 +2902,7 @@ index a202798..793c17f 100644
            // a link into the note already on screen opens no tab; jump here
            if (filePathRef.current === path) jumpToWikiFragment(path)
          },
-@@ -423,8 +652,28 @@ export default function App() {
+@@ -423,8 +653,28 @@ export default function App() {
          onCopied: (link) => showToast(translate('blockLinkCopied', { link })),
          onNothing: () => showToast(translate('blockLinkNone'), 'error'),
        },
@@ -2924,7 +2932,7 @@ index a202798..793c17f 100644
  
    // status-bar text statistics: Word's CJK counting rule (asian chars count
    // one by one, non-asian words by whitespace) shared with the docs status bar
-@@ -457,20 +706,56 @@ export default function App() {
+@@ -457,20 +707,56 @@ export default function App() {
      })
    }, [editor, spellcheck])
  
@@ -2989,7 +2997,7 @@ index a202798..793c17f 100644
    /**
     * Read `path` and put it on the surface its extension calls for. Shared by
     * the initial load and by a rename that crossed surfaces, so a file cannot
-@@ -495,7 +780,6 @@ export default function App() {
+@@ -495,7 +781,6 @@ export default function App() {
          setDocStats(statsOf(text))
          setFilePath(path)
          setFmText('')
@@ -2997,7 +3005,7 @@ index a202798..793c17f 100644
          setOutlineItems([])
          return
        }
-@@ -523,7 +807,6 @@ export default function App() {
+@@ -523,7 +808,6 @@ export default function App() {
        setFilePath(path)
        const inner = frontmatterInner(envelope.frontmatter)
        setFmText(inner)
@@ -3005,7 +3013,7 @@ index a202798..793c17f 100644
      },
      [editor, roundTripEnabled],
    )
-@@ -539,15 +822,21 @@ export default function App() {
+@@ -539,15 +823,21 @@ export default function App() {
          // any content loads; the original path stays the save target
          const recovered = (await window.markdownApi.recoveryOpen?.()) ?? null
          if (cancelled) return
@@ -3029,7 +3037,7 @@ index a202798..793c17f 100644
          }
          // a new tab that starts with given text (a conversion's result, T17), taken once: unsaved
          const seed = path || recovered ? null : ((await window.markdownApi.takeSeed?.()) ?? null)
-@@ -564,7 +853,11 @@ export default function App() {
+@@ -564,7 +854,11 @@ export default function App() {
          statusRef.current = 'ready'
          setStatus('ready')
          // a restored copy is unsaved work: the file on disk is untouched
@@ -3042,7 +3050,7 @@ index a202798..793c17f 100644
        } catch (err) {
          console.error('[markdown] load failed:', err)
          if (!cancelled) {
-@@ -664,15 +957,11 @@ export default function App() {
+@@ -664,15 +958,11 @@ export default function App() {
      pendingSourceRef.current = null
      const current = editorRef.current
      if (!current || statusRef.current !== 'ready') return
@@ -3058,7 +3066,7 @@ index a202798..793c17f 100644
    }, [])
  
    const closeSource = useCallback(() => {
-@@ -745,15 +1034,18 @@ export default function App() {
+@@ -745,15 +1035,18 @@ export default function App() {
    // re-parse is debounced; the pane itself updates immediately.
    const onSourceChange = useCallback(
      (text: string) => {
@@ -3077,7 +3085,7 @@ index a202798..793c17f 100644
  
    const onSourceFocusChange = useCallback(() => {
      flushSource()
-@@ -827,9 +1119,14 @@ export default function App() {
+@@ -827,9 +1120,14 @@ export default function App() {
          const imageSources = imageSourcesFromEditor(current)
          // Save As can write the rendered document as a PDF instead; the HTML
          // comes from what is on screen (pending edits included)
@@ -3093,7 +3101,7 @@ index a202798..793c17f 100644
              : undefined
          const result = await window.markdownApi.save({
            text,
-@@ -837,7 +1134,7 @@ export default function App() {
+@@ -837,7 +1135,7 @@ export default function App() {
            mode,
            suggestedName,
            auto,
@@ -3102,7 +3110,7 @@ index a202798..793c17f 100644
          })
          if (result.ok && 'path' in result) {
            // A PDF target is an export of this document: its path, unsaved edits
-@@ -851,6 +1148,10 @@ export default function App() {
+@@ -851,6 +1149,10 @@ export default function App() {
            // keeps its path and unsaved edits like the PDF answer above
            if (result.exportAs) {
              setSaveState('idle')
@@ -3113,7 +3121,7 @@ index a202798..793c17f 100644
              void runExportRef.current(result.exportAs, undefined, result.path)
              return true
            }
-@@ -950,11 +1251,13 @@ export default function App() {
+@@ -950,11 +1252,13 @@ export default function App() {
                ),
              ].map((image) => image.decode().catch(() => {})),
            )
@@ -3128,7 +3136,7 @@ index a202798..793c17f 100644
            )
            if (!result.ok) throw new Error(result.error)
            if ('canceled' in result) {
-@@ -978,10 +1281,12 @@ export default function App() {
+@@ -978,10 +1282,12 @@ export default function App() {
        }
        try {
          if (format === 'pdf') {
@@ -3142,7 +3150,7 @@ index a202798..793c17f 100644
              ...(outPath ? { outPath } : {}),
            })
            if (!result.ok) console.error('[markdown] pdf export failed:', result.error)
-@@ -1099,9 +1404,10 @@ export default function App() {
+@@ -1099,9 +1405,10 @@ export default function App() {
      } else {
        selectionRoot = selectionPrintRoot(current.view)
      }
@@ -3155,7 +3163,7 @@ index a202798..793c17f 100644
        title,
      }
    }, [sourceMode])
-@@ -1126,7 +1432,7 @@ export default function App() {
+@@ -1126,7 +1433,7 @@ export default function App() {
          editor: {
            html: snap.html,
            pages: null,
@@ -3164,7 +3172,7 @@ index a202798..793c17f 100644
            name: snap.title,
          },
          job: { deviceName: '', copies: 1, collate: true, duplex: 'simplex' },
-@@ -1148,7 +1454,7 @@ export default function App() {
+@@ -1148,7 +1455,7 @@ export default function App() {
      try {
        const res = await window.markdownApi.renderPrintPreview({
          html: snap.html,
@@ -3173,7 +3181,7 @@ index a202798..793c17f 100644
        })
        if (!res.ok) return null
        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-@@ -1161,20 +1467,142 @@ export default function App() {
+@@ -1161,20 +1468,142 @@ export default function App() {
      }
    }, [buildMarkdownPrintSnapshot])
  
@@ -3322,7 +3330,7 @@ index a202798..793c17f 100644
  
    useEffect(() => {
      const offSave = window.markdownApi.onSaveRequest((mode) => {
-@@ -1276,7 +1704,7 @@ export default function App() {
+@@ -1276,7 +1705,7 @@ export default function App() {
        } else if (key === 'o' && event.shiftKey) {
          // VS Code's document-symbol shortcut: the heading outline
          event.preventDefault()
@@ -3331,7 +3339,7 @@ index a202798..793c17f 100644
        } else if (key === '=' || key === '+') {
          event.preventDefault()
          zoomIn()
-@@ -1408,14 +1836,25 @@ export default function App() {
+@@ -1408,14 +1837,25 @@ export default function App() {
      current.view.dispatch(current.state.tr.setSelection(selection).scrollIntoView())
      current.view.focus()
    }, [])
@@ -3362,7 +3370,7 @@ index a202798..793c17f 100644
    const askSendNow = useCallback((text: string): void => {
      setAiOpen(true)
      setAiPreset((prev) => ({ text, nonce: (prev?.nonce ?? 0) + 1 }))
-@@ -1428,7 +1867,6 @@ export default function App() {
+@@ -1428,7 +1868,6 @@ export default function App() {
      getFrontmatter: () => frontmatterInner(envelopeRef.current.frontmatter),
      setFrontmatter: (inner) => {
        onFrontmatterChange(inner)
@@ -3370,7 +3378,7 @@ index a202798..793c17f 100644
      },
      // snapshots carry body + the raw frontmatter block (structured, no
      // file-text round-trip) so a rollback also reverts set_frontmatter and
-@@ -1443,7 +1881,6 @@ export default function App() {
+@@ -1443,7 +1882,6 @@ export default function App() {
        envelopeRef.current.frontmatter = snapshot.frontmatter
        const inner = frontmatterInner(snapshot.frontmatter)
        setFmText(inner)
@@ -3378,7 +3386,7 @@ index a202798..793c17f 100644
        current.commands.setContent(snapshot.body, { contentType: 'markdown' })
        sourceMapRef.current = buildSourceMap(current, current.state.doc, snapshot.body)
        markDirty()
-@@ -1456,7 +1893,255 @@ export default function App() {
+@@ -1456,7 +1894,256 @@ export default function App() {
      },
    }
  
@@ -3589,12 +3597,12 @@ index a202798..793c17f 100644
 +    }
 +  }), [captureTab, closeDocTab])
 +
-+  const closeTabs = async (path: string, action: CloseAction) => {
++  const closeTabs = async (path: string, action: CloseAction, paths?: string[]) => {
 +    if (savingRef.current) return
 +    const tabs = openTabsRef.current
 +    const index = tabs.findIndex(tab => tab.path === path)
 +    if (index < 0) return
-+    const closing = tabs.filter((tab, i) => action === 'all' || (action === 'after' ? i > index :
++    const closing = tabs.filter((tab, i) => paths ? paths.includes(tab.path) : action === 'all' || (action === 'after' ? i > index :
 +      action === 'others' ? tab.path !== path : tab.path === path))
 +    if (!closing.length) return
 +    const dirtyTabs = closing.filter(tab => captureTab(tab).dirty)
@@ -3613,6 +3621,7 @@ index a202798..793c17f 100644
 +    }
 +    for (const tab of closing) sourceTabs.current.delete(tab.path.replaceAll('\\', '/').toLowerCase())
 +    setOpenTabs(remaining)
++    return true
 +  }
 +
 +  const setTabMode = async (path: string, source: boolean) => {
@@ -3634,7 +3643,7 @@ index a202798..793c17f 100644
    /**
     * The document as a skill's template (spec 5.7): a .md, .markdown or .txt
     * file, or a new one, as a save would write it now. A redaction mark the
-@@ -1514,9 +2199,14 @@ export default function App() {
+@@ -1514,9 +2201,14 @@ export default function App() {
      replaceAll: t('replaceAll'),
    }
  
@@ -3649,7 +3658,7 @@ index a202798..793c17f 100644
          <div className="center-note">{t('loadError')}</div>
        </div>
      )
-@@ -1524,13 +2214,22 @@ export default function App() {
+@@ -1524,13 +2216,22 @@ export default function App() {
  
    return (
      <div className={`app${presenting ? ' md-presenting' : ''}`}>
@@ -3672,7 +3681,7 @@ index a202798..793c17f 100644
          autoSave={autoSave}
          onToggleAutoSave={setAutoSave}
          imageEnabled={Boolean(filePath)}
-@@ -1539,18 +2238,39 @@ export default function App() {
+@@ -1539,18 +2240,40 @@ export default function App() {
          editorFont={editorFont}
          onEditorFont={pickEditorFont}
          onInsertImage={insertImage}
@@ -3696,6 +3705,7 @@ index a202798..793c17f 100644
 +          toggleSource()
 +        }}
 +        splitViewOpen={splitViewOpen}
++        onDocumentSplit={axis=>void splitDocuments.current?.open(filePath ?? '', axis)}
 +        onToggleSplitView={toggleSplitView}
 +        showFormatMarks={showFormatMarks}
 +        onToggleFormatMarks={toggleFormatMarks}
@@ -3722,7 +3732,7 @@ index a202798..793c17f 100644
          onCopyBlockLink={() => editor?.commands.copyBlockLink()}
          spellcheck={spellcheck}
          onToggleSpellcheck={() => setSpellcheck((v) => !v)}
-@@ -1573,9 +2293,17 @@ export default function App() {
+@@ -1573,9 +2296,17 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -3741,7 +3751,7 @@ index a202798..793c17f 100644
          {aiOn && (
            <div
              className={`ai-dock${aiPanelOpen ? '' : ' collapsed'}${
-@@ -1611,24 +2339,45 @@ export default function App() {
+@@ -1611,23 +2342,21 @@ export default function App() {
              )}
            </div>
          )}
@@ -3751,6 +3761,12 @@ index a202798..793c17f 100644
 -            onJump={jumpToOutline}
 -            width={outlineWidth}
 -            onResize={setOutlineWidth}
+-          />
+-        )}
+-        {backlinksOpen && !sourceMode && (
+-          <BacklinksPane
+-            path={filePath}
+-            onOpen={(path) => void window.markdownApi.openSourcePath(path)}
 +        {!sourceMode && !presenting && <PanelToggle side="left" open={leftPanelOpen} onToggle={toggleLeftPanel} />}
 +        {leftPanelOpen && !sourceMode && (
 +          <LeftSidebarPane
@@ -3766,18 +3782,17 @@ index a202798..793c17f 100644
 +            searchShowReplace={searchShowReplace}
            />
          )}
--        {backlinksOpen && !sourceMode && (
--          <BacklinksPane
--            path={filePath}
--            onOpen={(path) => void window.markdownApi.openSourcePath(path)}
--          />
--        )}
 -        {tagsOpen && !sourceMode && (
 -          <TagsPane onOpen={(path) => void window.markdownApi.openSourcePath(path)} />
 -        )}
          <div className="app-content">
-+          {!presenting && (
-+            <DocTabBar
+           {showFind && findTarget && (
+             <FindPanel
+@@ -1643,6 +2372,37 @@ export default function App() {
+               editor still owns a live ProseMirror view, and unmounting
+               EditorContent tears it down, so the canvas stays mounted and only
+               hidden while SourcePane sits beside it. */}
++          <DocumentSplit quickOpen={()=>setQuickOpenOpen(true)} showTabs={!presenting} tabBar={<DocTabBar
 +              tabs={openTabs}
 +              activePath={filePath}
 +              onOffer={offerTab}
@@ -3797,16 +3812,7 @@ index a202798..793c17f 100644
 +              sourceFor={path => path === filePath ? sourceMode || sourceViewOpen : sourceTabs.current.has(path.replaceAll('\\', '/').toLowerCase()) || !/\.(md|markdown)$/i.test(path)}
 +              onOpenInNewWindow={openTabInNewWindow}
 +              onSplit={(path, axis) => void splitDocuments.current?.open(path, axis)}
-+            />
-+          )}
-           {showFind && findTarget && (
-             <FindPanel
-               target={findTarget}
-@@ -1643,6 +2392,17 @@ export default function App() {
-               editor still owns a live ProseMirror view, and unmounting
-               EditorContent tears it down, so the canvas stays mounted and only
-               hidden while SourcePane sits beside it. */}
-+          <DocumentSplit ref={splitDocuments} path={filePath} tabs={openTabs} select={openNoteInTab}
++            />} closePaths={(paths) => closeTabs(paths[0]!, 'one', paths)} ref={splitDocuments} path={filePath} tabs={openTabs} select={openNoteInTab}
 +            focusAt={(x, y) => {
 +              const current = editorRef.current
 +              if (!current || sourceModeRef.current || sourceViewOpenRef.current) {
@@ -3951,7 +3957,24 @@ index a202798..793c17f 100644
                  </span>
                )}
              </div>
-@@ -1735,6 +2587,19 @@ export default function App() {
+@@ -1703,6 +2555,16 @@ export default function App() {
+               {statusText && (
+                 <span className={`status-save status-${saveState}`}>{statusText}</span>
+               )}
++              {!sourceMode && <label className="md-line-control" title="줄 간격 (120~240%, 1% 단위)">
++                <span>줄 간격</span><input aria-label="줄 간격" type="number" min={120} max={240} step={1}
++                  value={lineDraft ?? pageViewPrefs.lineHeightPercent}
++                  onKeyDown={e=>{if(e.key==='Enter') e.currentTarget.blur()}}
++                  onChange={e=>{setLineDraft(e.target.value); const value=e.target.valueAsNumber
++                    if(e.currentTarget.validity.valid && Number.isInteger(value))
++                      updatePageViewPrefs({...pageViewPrefs, lineHeightPercent:value})
++                  }}
++                  onBlur={()=>setLineDraft(null)}/>%
++              </label>}
+               <button
+                 type="button"
+                 className="zoom-btn"
+@@ -1735,6 +2597,19 @@ export default function App() {
              </div>
            </footer>
          </div>
@@ -3971,7 +3994,7 @@ index a202798..793c17f 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1748,16 +2613,6 @@ export default function App() {
+@@ -1748,16 +2623,6 @@ export default function App() {
        )}
        <RedactMenu editor={editor} enabled={redactEnabled && aiOn} />
        <ToastHost />
@@ -3988,7 +4011,7 @@ index a202798..793c17f 100644
        {imageHostOpen && (
          <ImageHostDialog onClose={() => setImageHostOpen(false)} onSaved={() => {}} />
        )}
-@@ -1781,6 +2636,76 @@ export default function App() {
+@@ -1781,6 +2646,76 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -4065,7 +4088,7 @@ index a202798..793c17f 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2723,7 @@ export default function App() {
+@@ -1798,6 +2733,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -5104,147 +5127,379 @@ index 0000000..f9a8e3f
 +}
 diff --git a/apps/markdown/src/renderer/components/DocumentSplit.tsx b/apps/markdown/src/renderer/components/DocumentSplit.tsx
 new file mode 100644
-index 0000000..dc1126d
+index 0000000..dce3d6b
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/DocumentSplit.tsx
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,399 @@
 +import {
++  cloneElement,
 +  forwardRef,
 +  useEffect,
 +  useImperativeHandle,
 +  useLayoutEffect,
 +  useRef,
 +  useState,
++  type ComponentProps,
++  type CSSProperties,
++  type ReactElement,
 +  type ReactNode,
 +} from 'react'
++import { DocTabBar, type CloseAction, type DocTabItem } from './DocTabBar'
 +
 +type Axis = 'right' | 'bottom'
-+type Snapshot = { path: string; page: HTMLElement; top: number }
-+type Split = { axis: Axis; activeFirst: boolean; other: Snapshot }
-+
++type Tree = number | { id: number; axis: Axis; ratio: number; first: Tree; second: Tree }
++type Pane = { paths: string[]; path: string; top: number }
++type Rect = { x: number; y: number; w: number; h: number }
++type TabProps = ComponentProps<typeof DocTabBar>
 +export interface DocumentSplitHandle {
 +  open(path: string, axis: Axis): Promise<void>
 +}
 +interface Props {
 +  path: string | null
-+  tabs: readonly { path: string }[]
++  tabs: readonly DocTabItem[]
++  tabBar: ReactElement<TabProps>
++  showTabs: boolean
++  quickOpen(): void
++  closePaths(paths: string[]): Promise<boolean | undefined>
 +  select(path: string): Promise<boolean>
 +  focusAt(x?: number, y?: number): void
 +  children: ReactNode
 +}
++function replace(tree: Tree, id: number, fn: (node: Tree) => Tree): Tree {
++  if ((typeof tree === 'number' ? tree : tree.id) === id) return fn(tree)
++  if (typeof tree === 'number') return tree
++  return { ...tree, first: replace(tree.first, id, fn), second: replace(tree.second, id, fn) }
++}
++function remove(tree: Tree, id: number): Tree {
++  if (typeof tree === 'number') return tree
++  if (tree.first === id) return tree.second
++  if (tree.second === id) return tree.first
++  return { ...tree, first: remove(tree.first, id), second: remove(tree.second, id) }
++}
++function position(r: Rect): CSSProperties {
++  return { left: r.x + '%', top: r.y + '%', width: r.w + '%', height: r.h + '%' }
++}
++const surfaceSelector = '.editor-scroll:not(.source-off), .source-editor, .source-pane'
 +
-+// Only the focused pane owns the editing session. Switching panes reuses the tab's
-+// draft, so two views of one note cannot overwrite each other's unsaved changes.
 +export const DocumentSplit = forwardRef<DocumentSplitHandle, Props>(function DocumentSplit(
-+  { path, tabs, select, focusAt, children },
++  { path, tabs, tabBar, showTabs, quickOpen, closePaths, select, focusAt, children },
 +  ref,
 +) {
-+  const [split, setSplit] = useState<Split | null>(null)
-+  const active = useRef<HTMLDivElement>(null)
-+  const passive = useRef<HTMLDivElement>(null)
-+  const mirror = useRef<HTMLDivElement>(null)
-+  const switching = useRef(false)
-+  const snapshot = (): Snapshot | null => {
-+    const surface = active.current?.querySelector<HTMLElement>(
-+      '.editor-scroll:not(.source-off), .source-editor, .source-pane',
-+    )
-+    if (!surface || !path) return null
-+    const page = surface.cloneNode(true) as HTMLElement
-+    page.inert = true
-+    page.removeAttribute('id')
-+    page.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'))
-+    return { path, page, top: surface.scrollTop }
++  const [tree, setTree] = useState<Tree>(0)
++  const [active, setActive] = useState(0)
++  const [panes, setPanes] = useState<Record<number, Pane>>({ 0: { paths: [], path: '', top: 0 } })
++  const localDrag = useRef<{ token: string; pane: number; path: string } | null>(null)
++  const sequence = useRef(0),
++    busy = useRef(false)
++  const body = useRef<HTMLDivElement>(null),
++    root = useRef<HTMLDivElement>(null)
++  const cache = useRef(new Map<string, HTMLElement>())
++  const mirrors = useRef(new Map<number, HTMLDivElement>())
++  const surface = () => body.current?.querySelector<HTMLElement>(surfaceSelector)
++  const current = path ?? ''
++  const snapshot = () => {
++    const el = surface()
++    if (!el) return
++    const copy = el.cloneNode(true) as HTMLElement
++    copy.inert = true
++    copy.querySelectorAll('[id]').forEach((node) => node.removeAttribute('id'))
++    cache.current.set(current, copy)
 +  }
-+  useImperativeHandle(ref, () => ({
-+    async open(target, axis) {
-+      if (switching.current) return
-+      const old = snapshot()
-+      if (!old) return
-+      switching.current = true
-+      try {
-+        if (target !== path && !(await select(target))) return
-+        setSplit({ axis, activeFirst: false, other: old })
-+      } finally {
-+        switching.current = false
-+      }
-+    },
-+  }))
++  const fill = (id: number, p: Pane) => {
++    const mirror = mirrors.current.get(id),
++      copy = cache.current.get(p.path)
++    if (mirror && copy) mirror.replaceChildren(copy.cloneNode(true))
++  }
 +  useLayoutEffect(() => {
-+    if (!split || !mirror.current || !passive.current) return
-+    mirror.current.replaceChildren(split.other.page)
-+    passive.current.scrollTop = split.other.top
-+  }, [split])
-+  useEffect(() => {
-+    if (split && !tabs.some((tab) => tab.path === split.other.path)) setSplit(null)
-+  }, [tabs, split])
-+  useEffect(() => {
-+    if (!split || split.other.path !== path || !active.current) return
-+    let frame = 0
++    if (busy.current) return
++    setPanes((prev) => {
++      const p = prev[active]
++      if (!p || (p.path === current && p.paths.includes(current))) return prev
++      return {
++        ...prev,
++        [active]: { ...p, path: current, paths: [...new Set([...p.paths, current])] },
++      }
++    })
++  }, [current, active])
++  useLayoutEffect(() => {
++    if (typeof tree === 'number') return
++    snapshot()
++    for (const [id, p] of Object.entries(panes)) if (Number(id) !== active) fill(Number(id), p)
++    const el = body.current
++    if (!el) return
++    let pending = 0
 +    const sync = () => {
-+      cancelAnimationFrame(frame)
-+      frame = requestAnimationFrame(() => {
-+        const latest = snapshot()
-+        if (!switching.current && latest && mirror.current)
-+          mirror.current.replaceChildren(latest.page)
++      if (pending) return
++      pending = requestAnimationFrame(() => {
++        pending = 0
++        if (busy.current) return
++        snapshot()
++        for (const [id, p] of Object.entries(panes))
++          if (Number(id) !== active && p.path === current) fill(Number(id), p)
 +      })
 +    }
 +    const observer = new MutationObserver(sync)
-+    observer.observe(active.current, {
-+      subtree: true,
++    observer.observe(el, {
 +      childList: true,
++      subtree: true,
 +      characterData: true,
 +      attributes: true,
++      attributeFilter: ['class', 'checked', 'src', 'style'],
 +    })
-+    const host = active.current
-+    host.addEventListener('input', sync)
++    el.addEventListener('input', sync)
 +    return () => {
 +      observer.disconnect()
-+      cancelAnimationFrame(frame)
-+      host.removeEventListener('input', sync)
++      cancelAnimationFrame(pending)
++      el.removeEventListener('input', sync)
 +    }
-+  }, [split, path])
-+  async function activate(x?: number, y?: number) {
-+    if (!split || switching.current) return
-+    const old = snapshot()
-+    if (!old) return
-+    switching.current = true
-+    const top = passive.current?.scrollTop ?? 0
++  }, [tree, panes, current, active])
++  useEffect(() => {
++    const alive = new Set(tabs.map((t) => t.path))
++    for (const key of cache.current.keys()) if (key && !alive.has(key)) cache.current.delete(key)
++  }, [tabs])
++  async function activate(id: number, target: string, x?: number, y?: number) {
++    if (busy.current) return false
++    const switching = id !== active
++    const top = surface()?.scrollTop ?? 0
++    const restore = mirrors.current.get(id)?.parentElement?.scrollTop ?? 0
++    if (typeof tree !== 'number') snapshot()
++    busy.current = true
 +    try {
-+      if (split.other.path !== path && !(await select(split.other.path))) return
-+      setSplit({ ...split, activeFirst: !split.activeFirst, other: old })
-+      requestAnimationFrame(() => {
-+        const scroll = active.current?.querySelector<HTMLElement>(
-+          '.editor-scroll, .source-editor, .source-pane',
-+        )
-+        if (scroll) scroll.scrollTop = top
-+        focusAt(x, y)
++      if (target !== current && (!target || !(await select(target)))) return false
++      setPanes((prev) => {
++        const dest = prev[id]
++        return {
++          ...prev,
++          [active]: { ...prev[active]!, top },
++          [id]: { ...dest!, path: target, paths: [...new Set([...dest!.paths, target])] },
++        }
 +      })
++      setActive(id)
++      if (switching)
++        requestAnimationFrame(() => {
++          const el = surface()
++          if (el) el.scrollTop = restore
++          focusAt(x, y)
++        })
++      return true
 +    } finally {
-+      switching.current = false
++      busy.current = false
 +    }
 +  }
-+  const name = (p: string | null) => p?.split(/[\\/]/).pop() ?? ''
-+  return (
-+    <div className={'md-document-split' + (split ? ' ' + split.axis : '')}>
-+      <section className="md-split-live" style={{ order: split?.activeFirst === false ? 1 : 0 }}>
-+        {split && <header className="md-pane-title active">{name(path)}</header>}
-+        <div ref={active} className="md-pane-body">
-+          {children}
-+        </div>
-+      </section>
-+      {split && (
-+        <section className="md-split-other" style={{ order: split.activeFirst ? 1 : 0 }}>
-+          <header className="md-pane-title">
-+            <button onClick={() => void activate()}>{name(split.other.path)}</button>
-+            <button title="분할 닫기" aria-label="분할 닫기" onClick={() => setSplit(null)}>
-+              ×
-+            </button>
-+          </header>
++  async function split(id: number, target: string, axis: Axis) {
++    if (!(await activate(id, target))) return
++    const next = ++sequence.current,
++      branch = ++sequence.current
++    const top = surface()?.scrollTop ?? 0
++    setPanes((prev) => ({
++      ...prev,
++      [id]: {
++        ...prev[id]!,
++        path: target,
++        top,
++        paths:
++          typeof tree === 'number'
++            ? [...new Set([...tabs.map((t) => t.path), target])]
++            : prev[id]!.paths,
++      },
++      [next]: { paths: [target], path: target, top },
++    }))
++    setTree((t) =>
++      replace(t, id, () => ({ id: branch, axis, ratio: 0.5, first: id, second: next })),
++    )
++    setActive(next)
++  }
++  useImperativeHandle(ref, () => ({ open: (target, axis) => split(active, target, axis) }))
++  async function close(id: number, target: string, action: CloseAction) {
++    if (typeof tree === 'number') {
++      tabBar.props.onCloseGroup(target, action)
++      return
++    }
++    const p = panes[id]!,
++      index = p.paths.indexOf(target)
++    const drop = p.paths.filter(
++      (v, i) =>
++        action === 'all' ||
++        (action === 'one' ? v === target : action === 'others' ? v !== target : i > index),
++    )
++    const keep = p.paths.filter((v) => !drop.includes(v))
++    const others = Object.entries(panes).filter(([n]) => Number(n) !== id)
++    const release = drop.filter((v) => v && !others.some(([, q]) => q.paths.includes(v)))
++    if (release.length && !(await closePaths(release))) return
++    if (keep.length) {
++      const next = keep.includes(p.path) ? p.path : keep[0]!
++      if (id === active && next !== current) await select(next)
++      setPanes((prev) => ({ ...prev, [id]: { ...p, path: next, paths: keep } }))
++    } else {
++      const [n, q] = others[0]!
++      if (id === active && !(await activate(Number(n), q.path))) return
++      setTree((t) => remove(t, id))
++      setPanes((prev) => {
++        const result = { ...prev }
++        delete result[id]
++        return result
++      })
++    }
++  }
++  const items: ReactNode[] = []
++  function draw(node: Tree, r: Rect) {
++    if (typeof node !== 'number') {
++      const side = node.axis === 'right',
++        first = { ...r },
++        second = { ...r }
++      if (side) {
++        first.w *= node.ratio
++        second.x += first.w
++        second.w -= first.w
++      } else {
++        first.h *= node.ratio
++        second.y += first.h
++        second.h -= first.h
++      }
++      draw(node.first, first)
++      draw(node.second, second)
++      const resize = (ratio: number) =>
++        setTree((t) =>
++          replace(t, node.id, (n) =>
++            typeof n === 'number' ? n : { ...n, ratio: Math.max(0.12, Math.min(0.88, ratio)) },
++          ),
++        )
++      items.push(
++        <div
++          key={'divider' + node.id}
++          className={'md-pane-divider ' + node.axis}
++          role="separator"
++          tabIndex={0}
++          aria-label="분할 경계선"
++          aria-orientation={side ? 'vertical' : 'horizontal'}
++          aria-valuenow={Math.round(node.ratio * 100)}
++          style={{
++            ...position(second),
++            ...(side
++              ? { width: 6, transform: 'translateX(-50%)' }
++              : { height: 6, transform: 'translateY(-50%)' }),
++          }}
++          onPointerDown={(e) => {
++            e.preventDefault()
++            e.currentTarget.setPointerCapture(e.pointerId)
++          }}
++          onPointerMove={(e) => {
++            if (!e.currentTarget.hasPointerCapture(e.pointerId) || !root.current) return
++            const box = root.current.getBoundingClientRect()
++            resize(
++              side
++                ? (((e.clientX - box.left) / box.width) * 100 - r.x) / r.w
++                : (((e.clientY - box.top) / box.height) * 100 - r.y) / r.h,
++            )
++          }}
++          onKeyDown={(e) => {
++            const delta = (side ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown']).indexOf(
++              e.key,
++            )
++            if (delta >= 0) {
++              e.preventDefault()
++              resize(node.ratio + (delta === 0 ? -0.02 : 0.02))
++            }
++          }}
++        />,
++      )
++      return
++    }
++    const id = node,
++      live = id === active,
++      p = panes[id]!
++    const displayed =
++      typeof tree === 'number' ? tabs : p.paths.flatMap((key) => tabs.filter((t) => t.path === key))
++    const selected = live ? current : p.path
++    const bar = cloneElement(tabBar, {
++      tabs: displayed,
++      activePath: selected,
++      onSelect: (target) => void activate(id, target),
++      onSplit: (target, axis) => void split(id, target, axis),
++      onClose: (target) => void close(id, target, 'one'),
++      onCloseGroup: (target, action) => void close(id, target, action),
++      onReorder: (source, before) => {
++        if (typeof tree === 'number') return tabBar.props.onReorder(source, before)
++        if (source === before) return
++        const paths = p.paths.filter((k) => k !== source),
++          i = before ? paths.indexOf(before) : -1
++        paths.splice(i < 0 ? paths.length : i, 0, source)
++        setPanes((prev) => ({ ...prev, [id]: { ...p, paths } }))
++      },
++      onOffer: (tab) => {
++        const token = tabBar.props.onOffer(tab)
++        localDrag.current = token ? { token, pane: id, path: tab.path } : null
++        return token
++      },
++      onReceive: async (token, before) => {
++        const drag = localDrag.current
++        if (drag && drag.token === token && drag.pane !== id) {
++          if (!(await activate(id, drag.path))) return
++          const origin = panes[drag.pane]!
++          const rest = origin.paths.filter((key) => key !== drag.path)
++          const order = p.paths.filter((key) => key !== drag.path),
++            at = before ? order.indexOf(before) : -1
++          order.splice(at < 0 ? order.length : at, 0, drag.path)
++          setPanes((prev) => {
++            const next = { ...prev, [id]: { ...prev[id]!, paths: order } }
++            if (rest.length)
++              next[drag.pane] = {
++                ...origin,
++                paths: rest,
++                path: rest.includes(origin.path) ? origin.path : rest[0]!,
++              }
++            else delete next[drag.pane]
++            return next
++          })
++          if (!rest.length) setTree((t) => remove(t, drag.pane))
++          localDrag.current = null
++        } else if (await activate(id, selected)) tabBar.props.onReceive(token, before)
++      },
++      onMode: async (target, source) => {
++        if (await activate(id, target)) tabBar.props.onMode(target, source)
++      },
++    })
++    items.push(
++      <section
++        key={live ? 'editor' : 'mirror' + id}
++        className={live ? 'md-split-live' : 'md-split-other'}
++        style={position(r)}
++      >
++        {showTabs && (
++          <div className="md-pane-tabs">
++            {bar}
++            {typeof tree !== 'number' && (
++              <button
++                aria-label="이 영역에서 문서 열기"
++                onClick={async () => {
++                  if (await activate(id, selected)) quickOpen()
++                }}
++              >
++                +
++              </button>
++            )}
++            {typeof tree !== 'number' && (
++              <button aria-label="분할 닫기" onClick={() => void close(id, selected, 'all')}>
++                ×
++              </button>
++            )}
++          </div>
++        )}
++        {live ? (
++          <div ref={body} className="md-pane-body">
++            {children}
++          </div>
++        ) : (
 +          <div
 +            className="md-split-scroll"
-+            ref={passive}
 +            tabIndex={0}
-+            aria-label={name(split.other.path) + ' 편집'}
++            aria-label={selected + ' 편집'}
++            ref={(el) => {
++              if (el && !mirrors.current.has(id)) el.scrollTop = p.top
++            }}
++            onKeyDown={(e) => {
++              if (e.key === 'Enter') void activate(id, selected)
++            }}
 +            onPointerDown={(e) => {
 +              if (
 +                e.button === 0 &&
@@ -5252,20 +5507,26 @@ index 0000000..dc1126d
 +                  e.currentTarget.getBoundingClientRect().left + e.currentTarget.clientWidth
 +              ) {
 +                e.preventDefault()
-+                void activate(e.clientX, e.clientY)
-+              }
-+            }}
-+            onKeyDown={(e) => {
-+              if (e.key === 'Enter' || e.key === ' ') {
-+                e.preventDefault()
-+                void activate()
++                void activate(id, selected, e.clientX, e.clientY)
 +              }
 +            }}
 +          >
-+            <div className="md-pane-mirror" ref={mirror} />
++            <div
++              className="md-pane-mirror"
++              ref={(el) => {
++                if (el) mirrors.current.set(id, el)
++                else mirrors.current.delete(id)
++              }}
++            />
 +          </div>
-+        </section>
-+      )}
++        )}
++      </section>,
++    )
++  }
++  draw(tree, { x: 0, y: 0, w: 100, h: 100 })
++  return (
++    <div ref={root} className="md-document-split">
++      {items}
 +    </div>
 +  )
 +})
@@ -9070,7 +9331,7 @@ index 0000000..efaa8b9
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..340344b 100644
+index 6a83202..5e66728 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -9144,11 +9405,12 @@ index 6a83202..340344b 100644
    /** open the image host configuration (genoffice#388) */
    onImageHost: () => void
    frontmatterOpen: boolean
-@@ -76,11 +115,28 @@ interface Props {
+@@ -76,11 +115,29 @@ interface Props {
    /** the markdown source view, distinct from the .txt/.json `sourceMode` */
    sourceViewOpen: boolean
    onToggleSource: () => void
 +  splitViewOpen?: boolean
++  onDocumentSplit: (axis: 'right' | 'bottom') => void
 +  onToggleSplitView?: () => void
 +  showFormatMarks?: boolean
 +  onToggleFormatMarks?: () => void
@@ -9175,7 +9437,7 @@ index 6a83202..340344b 100644
    onToggleBacklinks: () => void
    onOpenGraph: () => void
    /** put a `[[Note#^id]]` for the block at the caret on the clipboard */
-@@ -112,6 +168,15 @@ interface Props {
+@@ -112,6 +169,15 @@ interface Props {
    quickPrintPrefStore?: QuickPrintPrefStore
    getPrintPageCount?: () => number | null | Promise<number | null>
    onQuickPrintNotice?: (message: string) => void
@@ -9191,7 +9453,7 @@ index 6a83202..340344b 100644
  }
  
  /** doc + sparkle / pen + sparkle / lines + sparkle, same glyphs as the docs ribbon */
-@@ -164,6 +229,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
+@@ -164,6 +230,25 @@ function AiFeatureIcon({ kind }: { kind: 'summarize' | 'polish' | 'tidy' | 'mind
    )
  }
  
@@ -9217,7 +9479,7 @@ index 6a83202..340344b 100644
  const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> = {
    'notion-light': 'Notion Light',
    'notion-dark': 'Notion Dark',
-@@ -173,6 +257,460 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
+@@ -173,6 +258,460 @@ const MARKDOWN_THEME_LABELS: Record<Exclude<MarkdownTheme, 'default'>, string> =
    newsprint: 'Newsprint',
  }
  
@@ -9678,7 +9940,7 @@ index 6a83202..340344b 100644
  /** Paper theme picker: a ribbon button with a small theme list. Selecting a
   *  theme persists through the caller and re-scopes the paper via
   *  data-markdown-theme (see markdown-themes.css). */
-@@ -348,27 +886,165 @@ function IconBtn({
+@@ -348,27 +887,165 @@ function IconBtn({
    )
  }
  
@@ -9820,7 +10082,7 @@ index 6a83202..340344b 100644
    sourceViewOpen,
    onToggleSource,
 +  splitViewOpen = false,
-+  onToggleSplitView,
++  onDocumentSplit, onToggleSplitView,
 +  showFormatMarks = false,
 +  onToggleFormatMarks,
 +  ribbonDensity = 'standard',
@@ -9846,7 +10108,7 @@ index 6a83202..340344b 100644
    onToggleBacklinks,
    onOpenGraph,
    onCopyBlockLink,
-@@ -391,6 +1067,10 @@ export function Ribbon({
+@@ -391,6 +1068,10 @@ export function Ribbon({
    quickPrintPrefStore,
    getPrintPageCount,
    onQuickPrintNotice,
@@ -9857,7 +10119,7 @@ index 6a83202..340344b 100644
  }: Props) {
    const { t, lang } = useI18n()
    // Settings › Editors and AI: while AI is off the band has no AI entry at all
-@@ -401,9 +1081,90 @@ export function Ribbon({
+@@ -401,9 +1082,90 @@ export function Ribbon({
    })
    const [linkOpen, setLinkOpen] = useState(false)
    const [linkUrl, setLinkUrl] = useState('')
@@ -9948,7 +10210,7 @@ index 6a83202..340344b 100644
    const viewRowRef = useRef<HTMLDivElement>(null)
    const moreRef = useRef<HTMLSpanElement>(null)
    const [moreOpen, setMoreOpen] = useState(false)
-@@ -417,10 +1178,12 @@ export function Ribbon({
+@@ -417,10 +1179,12 @@ export function Ribbon({
          empty: e.isEmpty,
          bold: e.isActive('bold'),
          italic: e.isActive('italic'),
@@ -9961,7 +10223,7 @@ index 6a83202..340344b 100644
          bullet: e.isActive('bulletList'),
          ordered: e.isActive('orderedList'),
          task: e.isActive('taskList'),
-@@ -444,9 +1207,9 @@ export function Ribbon({
+@@ -444,9 +1208,9 @@ export function Ribbon({
    useCloseOnEscape(moreOpen, () => setMoreOpen(false), moreRef)
  
    // editor-shaped commands stand down while the pane hides the selection;
@@ -9973,7 +10235,7 @@ index 6a83202..340344b 100644
  
    const openLink = () => {
      if (!editor) return
-@@ -531,6 +1294,19 @@ export function Ribbon({
+@@ -531,6 +1295,19 @@ export function Ribbon({
        },
      )
    }
@@ -9993,7 +10255,7 @@ index 6a83202..340344b 100644
    viewTools.push({
      key: 'theme',
      node: (
-@@ -566,18 +1342,10 @@ export function Ribbon({
+@@ -566,18 +1343,10 @@ export function Ribbon({
            </IconBtn>
          ),
        },
@@ -10013,7 +10275,7 @@ index 6a83202..340344b 100644
              <IconGraph size={ICON} />
            </IconBtn>
          ),
-@@ -618,6 +1386,20 @@ export function Ribbon({
+@@ -618,6 +1387,20 @@ export function Ribbon({
    const foldedPresets = aiPresets.slice(aiPresets.length - fold.aiFold)
    const foldedCount = foldedTools.length + foldedPresets.length
    const styleLabel = t(BLOCK_STYLE_LABEL[state?.style ?? 'paragraph'])
@@ -10034,7 +10296,7 @@ index 6a83202..340344b 100644
  
    const presetButton = ({ kind, btn, prompt }: (typeof aiPresets)[number]) => (
      <button
-@@ -644,68 +1426,37 @@ export function Ribbon({
+@@ -644,68 +1427,37 @@ export function Ribbon({
    }, [foldedCount])
  
    return (
@@ -10134,7 +10396,7 @@ index 6a83202..340344b 100644
          <QuickPrintButton
            lang={lang}
            disabled={disabled}
-@@ -716,255 +1467,1108 @@ export function Ribbon({
+@@ -716,255 +1468,1100 @@ export function Ribbon({
            onQuickPrint={onQuickPrint}
            onNoPrinter={onQuickPrintNotice}
          />
@@ -10821,7 +11083,11 @@ index 6a83202..340344b 100644
 +                    disabled={off}
 +                    onMouseDown={(e) => e.preventDefault()}
 +                    onClick={() => editor && uiOp(editor, { op: 'insertTable', after: 'selection' })}
-+                  >
+                   >
+-                    {foldedPresets.map(presetButton)}
+-                    {foldedPresets.length > 0 && <div className="rb-sep" />}
+-                    {foldedTools.map(({ key, node }) => (
+-                      <Fragment key={key}>{node}</Fragment>
 +                    <span className="rb-big-icon">
 +                      <IconTable size={22} />
 +                    </span>
@@ -10885,11 +11151,7 @@ index 6a83202..340344b 100644
 +                    disabled={off}
 +                    onMouseDown={(e) => e.preventDefault()}
 +                    onClick={() => editor && insertCallout(editor, 'NOTE')}
-                   >
--                    {foldedPresets.map(presetButton)}
--                    {foldedPresets.length > 0 && <div className="rb-sep" />}
--                    {foldedTools.map(({ key, node }) => (
--                      <Fragment key={key}>{node}</Fragment>
++                  >
 +                    <span className="rb-big-icon">
 +                      <IconCalloutBtn size={22} />
 +                    </span>
@@ -11226,24 +11488,6 @@ index 6a83202..340344b 100644
 +                      <span>편집 모드</span>
 +                    </button>
 +                  )}
-+                  {!sourceMode && onToggleSplitView && (
-+                    <button
-+                      type="button"
-+                      className={`rb-big${splitViewOpen ? ' active' : ''}`}
-+                      aria-label="편집·소스 분할 보기" data-tip={formatCommandTip('splitView')}
-+                      disabled={disabled}
-+                      onMouseDown={(e) => e.preventDefault()}
-+                      onClick={onToggleSplitView}
-+                    >
-+                      <span className="rb-big-icon">
-+                        <svg width={21} height={21} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
-+                          <rect x="3" y="4" width="18" height="16" rx="2" />
-+                          <path d="M12 4v16" />
-+                        </svg>
-+                      </span>
-+                      <span>분할 보기</span>
-+                    </button>
-+                  )}
 +                  {!sourceMode && (
 +                    <button
 +                      type="button"
@@ -11262,6 +11506,16 @@ index 6a83202..340344b 100644
 +                </div>
 +              </ResponsiveRibbonGroup>
 +
++              {!sourceMode && <ResponsiveRibbonGroup label="문서 분할" icon={<IconWholePage size={19}/>}>
++                <div className="ribbon-group-items md-screen-modes">
++                  {(['right','bottom'] as const).map(axis => <button key={axis} type="button" className="rb-big" disabled={disabled}
++                    onMouseDown={e=>e.preventDefault()} onClick={()=>onDocumentSplit(axis)}>
++                    <span className="rb-big-icon"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden>
++                      <rect x="3" y="4" width="18" height="16" rx="2"/><path d={axis==='right'?'M12 4v16':'M3 12h18'}/>
++                    </svg></span><span>{axis==='right'?'우측 분할':'하단 분할'}</span>
++                  </button>)}
++                </div>
++              </ResponsiveRibbonGroup>}
 +              {!sourceMode && (
 +                <>
 +                  <div className="rb-sep" />
@@ -22928,7 +23182,7 @@ index 0000000..cc522c5
 +}
 +
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..b2d7689 100644
+index 3226442..6d7a904 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -23368,7 +23622,7 @@ index 3226442..b2d7689 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4527,4057 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4527,4071 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -27426,6 +27680,20 @@ index 3226442..b2d7689 100644
 +.md-screen-modes > .rb-big { flex: 1 0 70px; justify-content: center; }
 +.md-screen-modes > .rb-big > .rb-big-icon { flex: none; align-self: center; margin: 0; }
 +.md-ribbon-compact .md-screen-modes > .rb-big { flex-basis: auto; }
++
++.md-document-split { position:relative; }
++.md-document-split > section { position:absolute; overflow:hidden; }
++.md-pane-tabs { display:flex; flex:none; align-items:stretch; min-width:0; background:var(--surface-subtle); }
++.md-pane-tabs > :first-child { flex:1; min-width:0; }
++.md-pane-tabs > button { background:transparent; color:var(--text-dim); border:0; cursor:pointer; }
++.md-pane-divider { position:absolute; z-index:5; background:var(--border); touch-action:none; }
++.md-pane-divider:hover,.md-pane-divider:focus-visible { background:var(--accent); }
++.md-pane-divider.right { cursor:col-resize; }
++.md-pane-divider.bottom { cursor:row-resize; }
++.md-ribbon-primary .rb-big[aria-pressed=true] { background:var(--accent-soft); color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); }
++.md-line-control { display:inline-flex; align-items:center; gap:3px; white-space:nowrap; font-size:11px; }
++.md-line-control input { width:5ch; box-sizing:content-box; color:inherit; background:var(--surface); border:1px solid var(--border); border-radius:3px; font:inherit; }
++@media (max-width: 440px) { .md-line-control span { display:none; } }
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..861ec23 100644
 --- a/apps/markdown/src/shared/ipc.ts
