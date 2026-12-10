@@ -7452,10 +7452,10 @@ index c319018..4c22f9a 100644
  }
 diff --git a/apps/markdown/src/renderer/components/GraphCanvas.tsx b/apps/markdown/src/renderer/components/GraphCanvas.tsx
 new file mode 100644
-index 0000000..8e53f4f
+index 0000000..4c931f1
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/GraphCanvas.tsx
-@@ -0,0 +1,375 @@
+@@ -0,0 +1,391 @@
 +import {
 +  forceLink,
 +  forceManyBody,
@@ -7506,6 +7506,11 @@ index 0000000..8e53f4f
 +  onOpenNote: (path: string) => void
 +}
 +
++function hitNodeId(target: EventTarget | null) {
++  if (!(target instanceof Element) || !target.matches('.md-lg-node > circle, .md-lg-node > rect')) return null
++  return target.parentElement?.getAttribute('data-node') ?? null
++}
++
 +export function GraphCanvas({ layout, depth, settings, onOpenNote, onPopout }: Props) {
 +  const svg = useRef<SVGSVGElement>(null)
 +  const drawing = useRef<SVGGElement>(null)
@@ -7516,6 +7521,7 @@ index 0000000..8e53f4f
 +  const engine = useRef<Simulation<Particle, undefined> | null>(null)
 +  const [, redraw] = useReducer((n) => n + 1, 0)
 +  const [hover, setHover] = useState('')
++  const [selected, setSelected] = useState('')
 +  const nodes = new Map(
 +    layout.nodes.map((node) => {
 +      const point = particles.current.get(node.id)
@@ -7638,12 +7644,13 @@ index 0000000..8e53f4f
 +    return () => element.removeEventListener('wheel', wheel)
 +  }, [layout.nodes.length > 0])
 +
-+  function open(node?: LocalGraphNodeItem) {
-+    if (node?.path && node.depth && !node.isAttachment) onOpenNote(node.path)
++  function select(node: LocalGraphNodeItem) {
++    setSelected(node.id)
++    if (node.path && node.depth && !node.isAttachment) onOpenNote(node.path)
 +  }
 +  function start(event: ReactPointerEvent<SVGSVGElement>) {
 +    if (event.button !== 0 || gesture.current) return
-+    const id = (event.target as Element).closest('[data-node]')?.getAttribute('data-node')
++    const id = hitNodeId(event.target)
 +    gesture.current = {
 +      pointerId: event.pointerId,
 +      start: { x: event.clientX, y: event.clientY },
@@ -7687,7 +7694,12 @@ index 0000000..8e53f4f
 +    }
 +    if (event.currentTarget.hasPointerCapture(event.pointerId))
 +      event.currentTarget.releasePointerCapture(event.pointerId)
-+    if (event.type === 'pointerup' && !drag.moved) open(drag.node)
++    if (event.type === 'pointerup' && !drag.moved && Math.hypot(event.clientX - drag.start.x, event.clientY - drag.start.y) < 4) {
++      // Pointer capture redirects pointerup to the SVG even when the pointer has left the shape.
++      const hit = hitNodeId(document.elementFromPoint(event.clientX, event.clientY))
++      if (drag.node && hit === drag.node.id) select(drag.node)
++      else if (!drag.node && !hit) setSelected('')
++    }
 +  }
 +  return (
 +    <div className="md-lg-canvas-wrap">
@@ -7698,7 +7710,7 @@ index 0000000..8e53f4f
 +          <svg
 +            ref={svg}
 +            className="md-lg-svg"
-+            role="img"
++            role="group"
 +            aria-label="로컬 그래프"
 +            onPointerDown={start}
 +            onPointerMove={move}
@@ -7757,14 +7769,21 @@ index 0000000..8e53f4f
 +                    className={
 +                      'md-lg-node' +
 +                      (!node.depth ? ' root' : '') +
-+                      (node.isAttachment ? ' attachment' : '')
++                      (node.isAttachment ? ' attachment' : '') +
++                      (selected === node.id ? ' selected' : '')
 +                    }
++                    style={{ color: group?.color }}
 +                    onMouseEnter={() => setHover(node.id)}
 +                    onMouseLeave={() => setHover('')}
-+                    role={node.path && node.depth && !node.isAttachment ? 'link' : undefined}
-+                    tabIndex={node.path && node.depth && !node.isAttachment ? 0 : undefined}
++                    aria-label={node.label}
++                    role={node.path && node.depth && !node.isAttachment ? 'link' : 'button'}
++                    aria-pressed={node.path && node.depth && !node.isAttachment ? undefined : selected === node.id}
++                    tabIndex={0}
 +                    onKeyDown={(e) => {
-+                      if (e.key === 'Enter') open(node)
++                      if (e.key === 'Enter' || e.key === ' ') {
++                        e.preventDefault()
++                        select(node)
++                      }
 +                    }}
 +                  >
 +                    <title>{node.label}</title>
@@ -7775,10 +7794,9 @@ index 0000000..8e53f4f
 +                        width={2 * r}
 +                        height={2 * r}
 +                        rx="2"
-+                        style={{ fill: group?.color }}
 +                      />
 +                    ) : (
-+                      <circle cx={node.x} cy={node.y} r={r} style={{ fill: group?.color }} />
++                      <circle cx={node.x} cy={node.y} r={r} />
 +                    )}
 +                    <text
 +                      visibility={
@@ -7795,7 +7813,6 @@ index 0000000..8e53f4f
 +              })}
 +            </g>
 +          </svg>
-+          <div className="md-lg-actions">
 +          <button
 +            type="button"
 +            className="md-lg-fit"
@@ -7819,13 +7836,12 @@ index 0000000..8e53f4f
 +              <rect x="7" y="8" width="10" height="8" rx="1" />
 +            </svg>
 +          </button>
-+          {onPopout && (<button type="button" className="md-lg-fit" title="그래프를 새 창에서 열기"
-+              aria-label="그래프를 새 창에서 열기" onClick={onPopout}>
++          {onPopout && (<button type="button" className="md-lg-fit md-lg-popout" title="그래프 새 창에서 열기"
++              aria-label="그래프 새 창에서 열기" onClick={onPopout}>
 +              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
 +                <path d="M14 3h7v7m0-7-10 10M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5"/>
 +              </svg>
 +            </button>)}
-+          </div>
 +        </>
 +      )}
 +    </div>
@@ -22729,7 +22745,7 @@ index 7a44d4a..bfb205c 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..cda78f2 100644
+index 3226442..c80a7bc 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -23169,7 +23185,7 @@ index 3226442..cda78f2 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4527,3969 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4527,3983 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -25924,25 +25940,39 @@ index 3226442..cda78f2 100644
 +  stroke-width: 2;
 +}
 +
++.md-lg-node {
++  pointer-events: none;
++  color: var(--text-muted);
++}
++
 +.md-lg-node circle,
 +.md-lg-node rect {
-+  fill: var(--text-muted);
++  pointer-events: visiblePainted;
++  cursor: pointer;
++  fill: currentColor;
 +  stroke: var(--surface);
 +  stroke-width: 1.5;
-+  transition: fill 0.12s ease, transform 0.12s ease;
++  transition: fill 0.12s ease, stroke 0.12s ease;
 +}
 +
-+.md-lg-node.root circle {
-+  fill: var(--accent);
++.md-lg-node.root {
++  color: var(--accent);
 +}
 +
-+.md-lg-node.attachment rect {
-+  fill: #d97706;
++.md-lg-node.attachment {
++  color: #d97706;
 +}
 +
-+.md-lg-node.hover circle,
-+.md-lg-node.hover rect {
-+  fill: var(--accent);
++.md-lg-node.selected > :is(circle, rect) {
++  stroke: var(--accent);
++  filter: drop-shadow(0 0 1.5px var(--accent));
++}
++
++.md-lg-node > :is(circle, rect):hover,
++.md-lg-node:focus-visible > :is(circle, rect) {
++  fill: color-mix(in srgb, currentColor 55%, white);
++  stroke: var(--accent);
++  filter: drop-shadow(0 0 2px var(--accent));
 +}
 +
 +.md-lg-node text {
@@ -25953,7 +25983,7 @@ index 3226442..cda78f2 100644
 +}
 +
 +.md-lg-node.root text,
-+.md-lg-node.hover text {
++.md-lg-node:hover text {
 +  fill: var(--text);
 +  font-weight: 600;
 +}
@@ -27046,12 +27076,12 @@ index 3226442..cda78f2 100644
 +
 +.md-lg-canvas-wrap { position: relative; }
 +.md-lg-svg { touch-action: none; user-select: none; cursor: grab; }
-+.md-lg-svg:active, .md-lg-svg:active .md-lg-node { cursor: grabbing; }
-+.md-lg-actions { position: absolute; right: 6px; top: 6px; display: flex; gap: 4px; }
-+.md-lg-fit { display: grid; place-items: center;
++.md-lg-svg:active, .md-lg-svg:active .md-lg-node > :is(circle, rect) { cursor: grabbing; }
++.md-lg-fit { position: absolute; top: 6px; left: 6px; display: grid; place-items: center;
 +  width: 26px; height: 26px; color: var(--text-muted); background: var(--surface);
 +  border: 1px solid var(--border); border-radius: 5px; cursor: pointer; }
 +.md-lg-fit:hover, .md-lg-fit:focus-visible { color: var(--accent); border-color: var(--accent); }
++.md-lg-popout { left: auto; right: 6px; }
 +
 +.md-print-preview { overflow: hidden; padding:0; }
 +.md-print-schematic:has(.gs-pl-live) { width:100%; height:100%; display:flex; }
