@@ -8917,7 +8917,7 @@ index 0000000..efaa8b9
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..039437a 100644
+index 6a83202..f4f1ba8 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -9853,7 +9853,28 @@ index 6a83202..039437a 100644
              <IconGraph size={ICON} />
            </IconBtn>
          ),
-@@ -644,68 +1405,37 @@ export function Ribbon({
+@@ -618,6 +1379,20 @@ export function Ribbon({
+   const foldedPresets = aiPresets.slice(aiPresets.length - fold.aiFold)
+   const foldedCount = foldedTools.length + foldedPresets.length
+   const styleLabel = t(BLOCK_STYLE_LABEL[state?.style ?? 'paragraph'])
++  const pageOutlineButton = (
++    <button
++      type="button"
++      className={`rb-big${pageViewPrefs.enabled ? ' active' : ''}`}
++      aria-pressed={pageViewPrefs.enabled}
++      data-tip="용지 여백과 쪽 경계를 보면서 편집"
++      disabled={disabled || (sourceViewOpen && !splitViewOpen)}
++      onMouseDown={(e) => e.preventDefault()}
++      onClick={() => onChangePageViewPrefs({ ...pageViewPrefs, enabled: !pageViewPrefs.enabled })}
++    >
++      <span className="rb-big-icon"><IconPageView size={22} /></span>
++      <span>쪽 윤곽</span>
++    </button>
++  )
+ 
+   const presetButton = ({ kind, btn, prompt }: (typeof aiPresets)[number]) => (
+     <button
+@@ -644,68 +1419,37 @@ export function Ribbon({
    }, [foldedCount])
  
    return (
@@ -9936,7 +9957,7 @@ index 6a83202..039437a 100644
 +            onMouseDown={(event) => event.preventDefault()}
 +            onClick={() => onToggleAutoSave(!autoSave)}
 +          >
-+            {t('autoSave')}
++            <span className="md-autosave-label">{t('autoSave')}</span>
 +            <span className="autosave-knob" aria-hidden="true">{autoSave ? 'ON' : 'OFF'}</span>
 +          </button>
 +          <button
@@ -9953,7 +9974,7 @@ index 6a83202..039437a 100644
          <QuickPrintButton
            lang={lang}
            disabled={disabled}
-@@ -716,255 +1446,1252 @@ export function Ribbon({
+@@ -716,255 +1460,1239 @@ export function Ribbon({
            onQuickPrint={onQuickPrint}
            onNoPrinter={onQuickPrintNotice}
          />
@@ -10640,7 +10661,11 @@ index 6a83202..039437a 100644
 +                    disabled={off}
 +                    onMouseDown={(e) => e.preventDefault()}
 +                    onClick={() => editor && uiOp(editor, { op: 'insertTable', after: 'selection' })}
-+                  >
+                   >
+-                    {foldedPresets.map(presetButton)}
+-                    {foldedPresets.length > 0 && <div className="rb-sep" />}
+-                    {foldedTools.map(({ key, node }) => (
+-                      <Fragment key={key}>{node}</Fragment>
 +                    <span className="rb-big-icon">
 +                      <IconTable size={22} />
 +                    </span>
@@ -10653,11 +10678,7 @@ index 6a83202..039437a 100644
 +                    disabled={off || !imageEnabled}
 +                    onMouseDown={(e) => e.preventDefault()}
 +                    onClick={onInsertImage}
-                   >
--                    {foldedPresets.map(presetButton)}
--                    {foldedPresets.length > 0 && <div className="rb-sep" />}
--                    {foldedTools.map(({ key, node }) => (
--                      <Fragment key={key}>{node}</Fragment>
++                  >
 +                    <span className="rb-big-icon">
 +                      <IconPicture size={22} />
 +                    </span>
@@ -10922,21 +10943,7 @@ index 6a83202..039437a 100644
 +              {/* 쪽 탭 구획 1: 페이지 보기 토글 */}
 +              <ResponsiveRibbonGroup label="쪽 설정" icon={<IconPageView size={19} />}>
 +                <div className="ribbon-group-items">
-+                  <button
-+                    type="button"
-+                    className={`rb-big${pageViewPrefs.enabled ? ' active' : ''}`}
-+                    data-tip="페이지 보기 켜기/끄기"
-+                    disabled={disabled || (sourceViewOpen && !splitViewOpen)}
-+                    onMouseDown={(e) => e.preventDefault()}
-+                    onClick={() =>
-+                      onChangePageViewPrefs({ ...pageViewPrefs, enabled: !pageViewPrefs.enabled })
-+                    }
-+                  >
-+                    <span className="rb-big-icon">
-+                      <IconPageView size={22} />
-+                    </span>
-+                    <span>페이지 보기</span>
-+                  </button>
++                  {pageOutlineButton}
 +                  <button
 +                    type="button"
 +                    className="rb-big"
@@ -11166,6 +11173,7 @@ index 6a83202..039437a 100644
 +              {/* 보기 탭 구획 1: 화면 모드 */}
 +              <ResponsiveRibbonGroup label="화면 모드" icon={<IconWholePage size={19} />}>
 +                <div className="ribbon-group-items" ref={viewRowRef}>
++                  {!sourceMode && pageOutlineButton}
 +                  {!sourceMode && (
 +                    <button
 +                      type="button"
@@ -22738,7 +22746,7 @@ index 7a44d4a..bfb205c 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..3822c88 100644
+index 3226442..cb37bf7 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -23178,7 +23186,7 @@ index 3226442..3822c88 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4527,3978 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4527,4014 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -27012,6 +27020,42 @@ index 3226442..3822c88 100644
 +.md-window-autosave[aria-checked=true] .autosave-knob { color: #2b579a; padding: 0 13px 0 4px; }
 +.md-window-autosave[aria-checked=true] .autosave-knob::after { left: auto; right: 3px; }
 +
++@media (max-width: 440px) {
++  .md-window-titlebar { grid-template-columns: auto minmax(0, 1fr) var(--caption-controls-width); }
++  .md-window-quick-actions { padding-left: 2px; gap: 0; }
++  .md-window-autosave { padding: 0 2px; }
++  .md-autosave-label { display: none; }
++  .md-window-quick-actions .qa-btn { width: 20px; }
++  .md-window-title { padding: 0; }
++  .ribbon-tabs { padding-inline: 3px; gap: 0; }
++  .ribbon-tab.document-menu, .md-ribbon-tab { padding-inline: 5px; }
++  .doc-page:not(.md-page-view) { padding-inline: 16px; }
++}
++
++@media screen {
++  /* Margin guides belong to the editing surface, including the top of each new sheet. */
++  .doc-page.md-page-view::before, .doc-page.md-page-view::after,
++  .md-pv-break-widget .md-pv-page-header::before, .md-pv-break-widget .md-pv-page-header::after {
++    content: '';
++    position: absolute;
++    top: calc(var(--pv-margin) - 12px);
++    width: 12px;
++    height: 12px;
++    box-sizing: border-box;
++    border-bottom: 1px solid var(--border-strong);
++    pointer-events: none;
++  }
++  .md-pv-break-widget .md-pv-page-header { position: relative; }
++  .doc-page.md-page-view::before, .md-pv-break-widget .md-pv-page-header::before {
++    left: calc(var(--pv-margin) - 12px);
++    border-right: 1px solid var(--border-strong);
++  }
++  .doc-page.md-page-view::after, .md-pv-break-widget .md-pv-page-header::after {
++    right: calc(var(--pv-margin) - 12px);
++    border-left: 1px solid var(--border-strong);
++  }
++}
++
 +.md-explorer-search { display: flex; gap: 4px; align-items: center; }
 +.md-explorer-search input[type="text"] { flex: 1; min-width: 0; }
 +.md-explorer-search input::placeholder, .md-search-input::placeholder { color: var(--text-muted); opacity: .78; }
@@ -29549,7 +29593,7 @@ index 0000000..83fae5c
 +}
 diff --git a/apps/shell/src/main/mango.ts b/apps/shell/src/main/mango.ts
 new file mode 100644
-index 0000000..c0db37f
+index 0000000..47b012f
 --- /dev/null
 +++ b/apps/shell/src/main/mango.ts
 @@ -0,0 +1,484 @@
@@ -29673,7 +29717,7 @@ index 0000000..c0db37f
 +    height: 860,
 +    titleBarStyle: 'hidden',
 +    titleBarOverlay: { color: '#2b579a', symbolColor: '#ffffff', height: 34 },
-+    minWidth: 690,
++    minWidth: 300,
 +    minHeight: 490,
 +    show: false,
 +    webPreferences: {
