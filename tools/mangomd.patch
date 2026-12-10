@@ -22584,7 +22584,7 @@ index 7a44d4a..bfb205c 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..d1604dc 100644
+index 3226442..b8c9145 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -23024,7 +23024,7 @@ index 3226442..d1604dc 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4527,3961 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4527,3968 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -25566,20 +25566,30 @@ index 3226442..d1604dc 100644
 +  background: var(--accent);
 +}
 +
++.md-ri-tabs,
++.md-doc-tabbar {
++  height: 33px;
++  flex-shrink: 0;
++}
++
++.md-ri-tab,
++.md-doc-tab {
++  height: 28px;
++}
++
 +.md-ri-tabs {
 +  display: flex;
-+  align-items: center;
++  align-items: flex-end;
 +  gap: 2px;
-+  padding: 6px 6px 0;
++  padding: 0 6px;
 +  border-bottom: 1px solid var(--border);
 +  background: var(--surface-subtle);
-+  flex-shrink: 0;
 +}
 +
 +.md-ri-tab {
 +  flex: 1;
 +  min-width: 0;
-+  padding: 7px 6px;
++  padding: 0 6px;
 +  border: none;
 +  border-bottom: 2px solid transparent;
 +  background: transparent;
@@ -26408,8 +26418,6 @@ index 3226442..d1604dc 100644
 +.md-doc-tabbar {
 +  display: flex;
 +  align-items: stretch;
-+  height: 33px;
-+  flex-shrink: 0;
 +  background: var(--surface-subtle);
 +  border-bottom: 1px solid var(--border);
 +  padding: 0 6px;
@@ -26434,7 +26442,6 @@ index 3226442..d1604dc 100644
 +  display: inline-flex;
 +  align-items: center;
 +  gap: 5px;
-+  height: 28px;
 +  flex: 1 1 0;
 +  min-width: 48px;
 +  max-width: 220px;
@@ -26638,7 +26645,7 @@ index 3226442..d1604dc 100644
 +  display: inline-flex;
 +  align-items: center;
 +  justify-content: center;
-+  padding: 8px 4px;
++  padding-inline: 4px;
 +  cursor: grab;
 +}
 +
@@ -26673,7 +26680,7 @@ index 3226442..d1604dc 100644
 +  flex: 0 0 34px;
 +  display: grid;
 +  place-items: center;
-+  padding: 7px 0;
++  padding-inline: 0;
 +}
 +.md-ls-icon-tabs .md-ri-close { margin-left: auto; }
 +
