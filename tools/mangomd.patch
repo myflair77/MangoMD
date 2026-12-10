@@ -11428,7 +11428,7 @@ index 6a83202..039437a 100644
        <RibbonCollapseButton state={collapse} label={t('ribbonCollapse')} />
 diff --git a/apps/markdown/src/renderer/components/RightInspectorPane.tsx b/apps/markdown/src/renderer/components/RightInspectorPane.tsx
 new file mode 100644
-index 0000000..61a7e4d
+index 0000000..00be0ae
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/RightInspectorPane.tsx
 @@ -0,0 +1,262 @@
@@ -11445,7 +11445,7 @@ index 0000000..61a7e4d
 +
 +const DEFAULT_ORDER: RightInspectorTab[] = ['properties', 'tags', 'outline', 'backlinks', 'graph']
 +const DEFAULT_WIDTH = 320
-+const MIN_WIDTH = 240
++const MIN_WIDTH = 180
 +const MAX_WIDTH = 640
 +
 +const TAB_META: Record<RightInspectorTab, { label: string }> = {
