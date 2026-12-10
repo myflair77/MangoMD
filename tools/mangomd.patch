@@ -2536,7 +2536,7 @@ index 9e79b3e..4f3177b 100644
 +    .catch(() => window.alert('연결 프로그램에서 파일을 열 수 없습니다.'))
 +})
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..edad592 100644
+index a202798..793c17f 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -51,11 +51,13 @@ import { applySourceText } from './markdown/sourceView'
@@ -3872,7 +3872,7 @@ index a202798..edad592 100644
 +                    value={fmText} onChange={onFrontmatterChange}
 +                    inlineTags={inlineDocTags} onOpenTags={() => selectRightTab('tags')} />}
 +                <div
-+                  className={`doc-page${pageViewPrefs.enabled ? ' md-page-view' : ''}${pageViewPrefs.outline ? ' md-outline' : ' md-no-outline'}${showFormatMarks ? ' md-show-format-marks' : ''}${focusMode ? ' md-focus-mode' : ''}`}
++                  className={`doc-page${pageViewPrefs.enabled ? ' md-page-view' : ''}${pageViewPrefs.outline ? ' md-paper-outline' : ' md-no-outline'}${showFormatMarks ? ' md-show-format-marks' : ''}${focusMode ? ' md-focus-mode' : ''}`}
 +                  style={{
 +                    zoom: zoom / 100, '--pv-width': geometry.width + 'mm', '--pv-height': geometry.height + 'mm',
 +                    '--pv-left': geometry.left + 'mm', '--pv-right': geometry.right + 'mm',
@@ -9070,7 +9070,7 @@ index 0000000..efaa8b9
 +  )
 +}
 diff --git a/apps/markdown/src/renderer/components/Ribbon.tsx b/apps/markdown/src/renderer/components/Ribbon.tsx
-index 6a83202..233197e 100644
+index 6a83202..340344b 100644
 --- a/apps/markdown/src/renderer/components/Ribbon.tsx
 +++ b/apps/markdown/src/renderer/components/Ribbon.tsx
 @@ -1,3 +1,4 @@
@@ -11207,7 +11207,7 @@ index 6a83202..233197e 100644
 +              {!sourceMode && <div className="md-ribbon-primary">{pageOutlineButton}</div>}
 +              {/* 보기 탭 구획 1: 화면 모드 */}
 +              <ResponsiveRibbonGroup label="화면 모드" icon={<IconWholePage size={19} />}>
-+                <div className="ribbon-group-items" ref={viewRowRef}>
++                <div className="ribbon-group-items md-screen-modes" ref={viewRowRef}>
 +                  {!sourceMode && (
 +                    <button
 +                      type="button"
@@ -11221,7 +11221,7 @@ index 6a83202..233197e 100644
 +                      }}
 +                    >
 +                      <span className="rb-big-icon">
-+                        <IconPageView size={21} />
++                        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden><path d="m4 16-1 5 5-1L20 8l-4-4zM13 7l4 4" /></svg>
 +                      </span>
 +                      <span>편집 모드</span>
 +                    </button>
@@ -11230,7 +11230,7 @@ index 6a83202..233197e 100644
 +                    <button
 +                      type="button"
 +                      className={`rb-big${splitViewOpen ? ' active' : ''}`}
-+                      data-tip={formatCommandTip('splitView')}
++                      aria-label="편집·소스 분할 보기" data-tip={formatCommandTip('splitView')}
 +                      disabled={disabled}
 +                      onMouseDown={(e) => e.preventDefault()}
 +                      onClick={onToggleSplitView}
@@ -11241,7 +11241,7 @@ index 6a83202..233197e 100644
 +                          <path d="M12 4v16" />
 +                        </svg>
 +                      </span>
-+                      <span>편집·소스 분할 보기</span>
++                      <span>분할 보기</span>
 +                    </button>
 +                  )}
 +                  {!sourceMode && (
@@ -22928,7 +22928,7 @@ index 0000000..cc522c5
 +}
 +
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..f345356 100644
+index 3226442..81775fb 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -23368,7 +23368,7 @@ index 3226442..f345356 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4527,4071 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4527,4081 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -27385,7 +27385,7 @@ index 3226442..f345356 100644
 +.md-tag-window-row .md-tag-document span,.md-tag-window-row .md-tag-document small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 +
 +/* Document paper settings and the independent on-screen margin switch. */
-+.doc-page.md-outline:not(.md-page-view) {
++.doc-page.md-paper-outline:not(.md-page-view) {
 +  padding-left: var(--pv-left); padding-right: var(--pv-right);
 +}
 +.doc-page.md-no-outline:not(.md-page-view) {
@@ -27438,8 +27438,18 @@ index 3226442..f345356 100644
 +
 +.md-ribbon-primary { display: flex; align-items: center; flex: none; padding-inline: 3px; }
 +
-+.doc-page.md-page-view.md-no-outline[data-measure-paper] { width: calc(var(--pv-width) - var(--pv-left) - var(--pv-right)); }
++.doc-page.md-no-outline:not(.md-page-view), .doc-page.md-page-view.md-no-outline {
++  position: relative;
++  padding-left: 54px;
++  padding-right: 16px;
++}
++.doc-page.md-page-view.md-no-outline[data-measure-paper] { box-sizing: content-box; width: calc(var(--pv-width) - var(--pv-left) - var(--pv-right)); }
 +.md-page-view.md-no-outline .md-pv-break-widget { overflow: hidden; }
++
++/* Keep the three view choices aligned both inline and in the folded group. */
++.md-screen-modes > .rb-big { flex: 1 0 70px; justify-content: center; }
++.md-screen-modes > .rb-big > .rb-big-icon { flex: none; align-self: center; margin: 0; }
++.md-ribbon-compact .md-screen-modes > .rb-big { flex-basis: auto; }
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..861ec23 100644
 --- a/apps/markdown/src/shared/ipc.ts
