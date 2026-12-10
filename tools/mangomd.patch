@@ -29415,15 +29415,17 @@ index 0000000..8c229a4
 +}
 diff --git a/apps/shell/src/main/mango-update.ts b/apps/shell/src/main/mango-update.ts
 new file mode 100644
-index 0000000..ec09804
+index 0000000..83fae5c
 --- /dev/null
 +++ b/apps/shell/src/main/mango-update.ts
-@@ -0,0 +1,95 @@
-+import { app, BrowserWindow, dialog, type MessageBoxOptions } from 'electron'
+@@ -0,0 +1,108 @@
++import { app, BrowserWindow, dialog, shell, type MessageBoxOptions } from 'electron'
 +import { dirname } from 'node:path'
 +import { NsisUpdater } from 'electron-updater'
 +
-+export function mangoUpdates(hasOpenWork: () => boolean) {
++export function mangoUpdates(downloadSite: string, hasOpenWork: () => boolean) {
++  const recoveryUrl = new URL('/#recovery', downloadSite).href
++  const recoveryTip = `업데이트 후 MangoMD가 실행되지 않으면 ${downloadSite} 에서 최신 Windows 설치 파일을 다시 받아 기존 설치 위치에 설치하세요.`
 +  const updater = new NsisUpdater()
 +  updater.installDirectory = dirname(process.execPath)
 +  updater.autoDownload = false
@@ -29445,7 +29447,7 @@ index 0000000..ec09804
 +    if (hasOpenWork()) {
 +      await message({
 +        message: '업데이트를 다운로드했습니다.',
-+        detail: '열린 작업을 마치고 MangoMD를 종료하면 설치합니다.',
++        detail: '열린 작업을 마치고 MangoMD를 종료하면 설치합니다.\n\n' + recoveryTip,
 +        buttons: ['확인'],
 +      })
 +      return
@@ -29477,7 +29479,7 @@ index 0000000..ec09804
 +        type: 'info',
 +        message: 'MangoMD ' + version + ' 업데이트가 있습니다.',
 +        detail:
-+          '업데이트를 누르면 새 버전을 내려받아 설치하고 다시 시작합니다. 저장하지 않은 문서나 진행 중인 작업이 있으면 종료할 때 설치합니다.',
++          '업데이트를 누르면 새 버전을 내려받아 설치하고 다시 시작합니다. 저장하지 않은 문서나 진행 중인 작업이 있으면 종료할 때 설치합니다.\n\n' + recoveryTip,
 +        buttons: ['업데이트', '나중에'],
 +        defaultId: 0,
 +        cancelId: 1,
@@ -29493,14 +29495,25 @@ index 0000000..ec09804
 +    } catch (error) {
 +      notified = ''
 +      if (!ready) updater.autoInstallOnAppQuit = false
-+      if (manual || accepted)
-+        await message({
++      if (manual || accepted) {
++        const { response } = await message({
 +          type: 'error',
 +          message: '업데이트를 완료하지 못했습니다.',
 +          detail:
-+            '도움말의 업데이트 확인에서 다시 시도해 주세요.\n' +
-+            (error instanceof Error ? error.message : String(error)),
++            '도움말 → 업데이트 확인에서 다시 시도하거나 다운로드 페이지에서 최신 설치 파일을 받아 설치하세요.\n' +
++            recoveryUrl + '\n\n' + (error instanceof Error ? error.message : String(error)),
++          buttons: ['다운로드 페이지 열기', '닫기'],
++          defaultId: 1,
++          cancelId: 1,
 +        })
++        if (response === 0) {
++          try {
++            await shell.openExternal(recoveryUrl)
++          } catch {
++            await message({ message: '브라우저에서 다운로드 페이지를 열어 주세요.', detail: recoveryUrl })
++          }
++        }
++      }
 +    } finally {
 +      busy = false
 +      progress(-1)
@@ -29516,7 +29529,7 @@ index 0000000..ec09804
 +}
 diff --git a/apps/shell/src/main/mango.ts b/apps/shell/src/main/mango.ts
 new file mode 100644
-index 0000000..d7213c3
+index 0000000..c0db37f
 --- /dev/null
 +++ b/apps/shell/src/main/mango.ts
 @@ -0,0 +1,484 @@
@@ -29855,7 +29868,7 @@ index 0000000..d7213c3
 +      if (w && editors.has(w.webContents.id)) return fn(w.webContents)
 +    })
 +
-+  const checkUpdate = mangoUpdates(() =>
++  const checkUpdate = mangoUpdates(mangoHome, () =>
 +    BrowserWindow.getAllWindows().some(
 +      (win) => win !== home && (!editors.has(win.webContents.id) || markdownIsDirty(win.webContents.id)),
 +    ),

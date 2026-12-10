@@ -12,7 +12,7 @@ if (!url || (!preview && new URL(url).protocol !== 'https:'))
   throw Error('Set INSTALLER_URL to the public HTTPS URL of the MangoMD installer.')
 const target = preview ? join(dir, '../.build/site-preview') : join(dir, 'public')
 const html = readFileSync(join(dir, 'index.template.html'), 'utf8')
-  .replace(
+  .replaceAll(
     '@@URL@@',
     url.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;'),
   )
