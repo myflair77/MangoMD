@@ -7453,10 +7453,10 @@ index c319018..4c22f9a 100644
  }
 diff --git a/apps/markdown/src/renderer/components/GraphCanvas.tsx b/apps/markdown/src/renderer/components/GraphCanvas.tsx
 new file mode 100644
-index 0000000..4c931f1
+index 0000000..d750525
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/GraphCanvas.tsx
-@@ -0,0 +1,391 @@
+@@ -0,0 +1,383 @@
 +import {
 +  forceLink,
 +  forceManyBody,
@@ -7521,7 +7521,6 @@ index 0000000..4c931f1
 +  const particles = useRef(new Map<string, Particle>())
 +  const engine = useRef<Simulation<Particle, undefined> | null>(null)
 +  const [, redraw] = useReducer((n) => n + 1, 0)
-+  const [hover, setHover] = useState('')
 +  const [selected, setSelected] = useState('')
 +  const nodes = new Map(
 +    layout.nodes.map((node) => {
@@ -7750,7 +7749,7 @@ index 0000000..4c931f1
 +                    y1={a.y}
 +                    x2={b.x - ((b.x - a.x) * inset) / length}
 +                    y2={b.y - ((b.y - a.y) * inset) / length}
-+                    className={'md-lg-edge' + ([a.id, b.id].includes(hover) ? ' active' : '')}
++                    className="md-lg-edge"
 +                    style={{ strokeWidth: 1.5 * settings.thickness }}
 +                    markerEnd={settings.arrows ? 'url(#md-lg-arrow)' : undefined}
 +                  />
@@ -7758,6 +7757,11 @@ index 0000000..4c931f1
 +              })}
 +              {[...nodes.values()].map((node) => {
 +                const r = (node.depth ? 6 : 8) * settings.size
++                const Shape = node.isAttachment ? 'rect' : 'circle'
++                const geometry = node.isAttachment
++                  ? { x: node.x - r, y: node.y - r, width: 2 * r, height: 2 * r, rx: 2 }
++                  : { cx: node.x, cy: node.y, r }
++                const opensNote = Boolean(node.path && node.depth && !node.isAttachment)
 +                const group = settings.groups.find(
 +                  (g) =>
 +                    g.query.trim() &&
@@ -7774,35 +7778,23 @@ index 0000000..4c931f1
 +                      (selected === node.id ? ' selected' : '')
 +                    }
 +                    style={{ color: group?.color }}
-+                    onMouseEnter={() => setHover(node.id)}
-+                    onMouseLeave={() => setHover('')}
-+                    aria-label={node.label}
-+                    role={node.path && node.depth && !node.isAttachment ? 'link' : 'button'}
-+                    aria-pressed={node.path && node.depth && !node.isAttachment ? undefined : selected === node.id}
-+                    tabIndex={0}
-+                    onKeyDown={(e) => {
-+                      if (e.key === 'Enter' || e.key === ' ') {
-+                        e.preventDefault()
-+                        select(node)
-+                      }
-+                    }}
 +                  >
 +                    <title>{node.label}</title>
-+                    {node.isAttachment ? (
-+                      <rect
-+                        x={node.x - r}
-+                        y={node.y - r}
-+                        width={2 * r}
-+                        height={2 * r}
-+                        rx="2"
-+                      />
-+                    ) : (
-+                      <circle cx={node.x} cy={node.y} r={r} />
-+                    )}
++                    <Shape
++                      {...geometry}
++                      aria-label={node.label}
++                      role={opensNote ? 'link' : 'button'}
++                      aria-pressed={opensNote ? undefined : selected === node.id}
++                      tabIndex={0}
++                      onKeyDown={(e) => {
++                        if (e.key === 'Enter' || e.key === ' ') {
++                          e.preventDefault()
++                          select(node)
++                        }
++                      }}
++                    />
 +                    <text
-+                      visibility={
-+                        camera.scale >= settings.labels || hover === node.id ? 'visible' : 'hidden'
-+                      }
++                      visibility={camera.scale >= settings.labels ? 'visible' : 'hidden'}
 +                      x={node.x}
 +                      y={node.y + r + 12}
 +                      textAnchor="middle"
@@ -22746,7 +22738,7 @@ index 7a44d4a..bfb205c 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..c80a7bc 100644
+index 3226442..3822c88 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -23186,7 +23178,7 @@ index 3226442..c80a7bc 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4527,3983 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4527,3978 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -25933,12 +25925,6 @@ index 3226442..c80a7bc 100644
 +.md-lg-edge {
 +  stroke: color-mix(in srgb, var(--text-muted) 78%, var(--surface));
 +  stroke-width: 1.25;
-+  transition: stroke 0.12s ease, stroke-width 0.12s ease;
-+}
-+
-+.md-lg-edge.active {
-+  stroke: var(--accent);
-+  stroke-width: 2;
 +}
 +
 +.md-lg-node {
@@ -25953,7 +25939,7 @@ index 3226442..c80a7bc 100644
 +  fill: currentColor;
 +  stroke: var(--surface);
 +  stroke-width: 1.5;
-+  transition: fill 0.12s ease, stroke 0.12s ease;
++  outline: none;
 +}
 +
 +.md-lg-node.root {
@@ -25966,14 +25952,12 @@ index 3226442..c80a7bc 100644
 +
 +.md-lg-node.selected > :is(circle, rect) {
 +  stroke: var(--accent);
-+  filter: drop-shadow(0 0 1.5px var(--accent));
++  fill: color-mix(in srgb, currentColor 55%, var(--accent));
 +}
 +
-+.md-lg-node > :is(circle, rect):hover,
-+.md-lg-node:focus-visible > :is(circle, rect) {
++.md-lg-node > :is(circle, rect):is(:hover, :focus-visible) {
 +  fill: color-mix(in srgb, currentColor 55%, white);
 +  stroke: var(--accent);
-+  filter: drop-shadow(0 0 2px var(--accent));
 +}
 +
 +.md-lg-node text {
@@ -25983,8 +25967,11 @@ index 3226442..c80a7bc 100644
 +  user-select: none;
 +}
 +
-+.md-lg-node.root text,
-+.md-lg-node:hover text {
++.md-lg-node > :is(circle, rect):is(:hover, :focus-visible) + text {
++  visibility: visible;
++}
++
++.md-lg-node.root text {
 +  fill: var(--text);
 +  font-weight: 600;
 +}
