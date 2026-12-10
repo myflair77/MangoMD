@@ -6390,14 +6390,14 @@ index 0000000..4dfdcc1
 +}
 diff --git a/apps/markdown/src/renderer/components/FileExplorerPane.tsx b/apps/markdown/src/renderer/components/FileExplorerPane.tsx
 new file mode 100644
-index 0000000..e00ac66
+index 0000000..67ecf9b
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/FileExplorerPane.tsx
-@@ -0,0 +1,544 @@
+@@ -0,0 +1,545 @@
 +import { SEARCH_HINT, compileSearch } from '../../shared/search-expression'
 +import { ExplorerFile, FileNameResults } from './ExplorerFiles'
 +import { SystemFileIcon } from './SystemFileIcon'
-+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
++import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 +import type { ExplorerDirListing, WikiNoteEntry } from '../../shared/ipc'
 +
 +const DEFAULT_WIDTH = 248
@@ -6588,6 +6588,7 @@ index 0000000..e00ac66
 +  const [shortcuts, setShortcuts] = useState<Array<{ path: string; label: string }>>([])
 +  const [savedExpansion, setSavedExpansion] = useState<Set<string> | null>(null)
 +  const revealVersion = useRef(0)
++  const [readyToReveal, setReadyToReveal] = useState<{ path: string; version: number } | null>(null)
 +  const searchError = useMemo(() => {
 +    if (!query.trim()) return ''
 +    try { compileSearch(query, caseSensitive); return '' }
@@ -6633,12 +6634,12 @@ index 0000000..e00ac66
 +    }
 +  }, [])
 +
-+  const scrollActiveIntoView = useCallback(() => {
-+    window.setTimeout(() => {
-+      const activeEl = listRef.current?.querySelector<HTMLElement>('[data-active-file="1"]')
-+      activeEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-+    }, 60)
-+  }, [])
++  useLayoutEffect(() => {
++    if (!visible || !autoReveal || !readyToReveal || readyToReveal.path !== currentPath ||
++        readyToReveal.version !== revealVersion.current) return
++    const row = listRef.current?.querySelector<HTMLElement>('[data-active-file="1"]')
++    row?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
++  }, [readyToReveal, currentPath, autoReveal, visible])
 +
 +  const revealPath = useCallback(
 +    async (filePath: string | null) => {
@@ -6653,9 +6654,9 @@ index 0000000..e00ac66
 +        return next
 +      })
 +      await Promise.all(ancestors.map((d) => loadDirectory(d)))
-+      if (version === revealVersion.current) scrollActiveIntoView()
++      if (version === revealVersion.current) setReadyToReveal({ path: filePath, version })
 +    },
-+    [loadDirectory, scrollActiveIntoView],
++    [loadDirectory],
 +  )
 +
 +  // Initial load of filesystem drive roots
