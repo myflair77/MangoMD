@@ -22584,7 +22584,7 @@ index 7a44d4a..bfb205c 100644
                lang={lang}
                value={effectiveLayout}
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..b8c9145 100644
+index 3226442..f3a3f7a 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -25568,7 +25568,7 @@ index 3226442..b8c9145 100644
 +
 +.md-ri-tabs,
 +.md-doc-tabbar {
-+  height: 33px;
++  height: var(--md-tabbar-height);
 +  flex-shrink: 0;
 +}
 +
@@ -26043,12 +26043,12 @@ index 3226442..b8c9145 100644
 +
 +.app-main {
 +  position: relative;
++  --md-tabbar-height: 33px;
 +}
 +
 +.md-edge-toggle {
 +  position: absolute;
-+  top: 50%;
-+  transform: translateY(-50%);
++  top: var(--md-tabbar-height);
 +  z-index: 6;
 +  width: 18px;
 +  height: 58px;
