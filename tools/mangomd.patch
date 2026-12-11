@@ -25264,10 +25264,149 @@ index 0000000..cc522c5
 +}
 +
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..83ead60 100644
+index 3226442..d1db5f8 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
-@@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
+@@ -1,25 +1,27 @@
+-/* Per-app accent (word-blue family) + markdown-only tokens.
++/* Per-app accent (MangoMD navy) + markdown-only tokens.
+  * Chrome tokens (surface/text/border/…, AI panel --color-*) come from
+  * @genoffice/ui/tokens.css; nothing here may shadow those names. */
+ :root {
+-  --accent: #185abd;
+-  --accent-dark: #124a9e;
+-  --accent-soft: #e8f1fb;
++  --mango-navy: #172978;
++  accent-color: var(--accent);
++  --accent: var(--mango-navy);
++  --accent-dark: #101e5c;
++  --accent-soft: #e9ecf8;
+   --word-blue: var(--accent);
+ 
+-  --md-link: #0a69da;
++  --md-link: var(--accent);
+   --md-code-bg: #f6f8fa;
+   --md-code-inline-bg: rgb(129 139 152 / 14%);
+   --md-table-header-bg: #f6f8fa;
+-  --md-ai-anchor-bg: rgb(80 128 220 / 14%);
+-  --md-ai-anchor-line: #5080dc;
++  --md-ai-anchor-bg: color-mix(in srgb, var(--accent) 14%, transparent);
++  --md-ai-anchor-line: var(--accent);
+   --md-on-accent: #ffffff;
+   --md-selection: color-mix(in srgb, var(--accent) 10%, transparent);
+   --md-text-selection: color-mix(in srgb, var(--accent) 32%, transparent);
+   --md-focus: var(--accent);
+   --md-node-outline: color-mix(in srgb, var(--accent) 60%, transparent);
+   --md-focus-ring: rgb(35 36 37 / 20%);
+-  --md-focus-ring-blue: rgb(74 141 246 / 30%);
++  --md-focus-ring-blue: color-mix(in srgb, var(--accent) 35%, transparent);
+   --md-error: #c62828;
+   --md-error-border: rgb(198 40 40 / 45%);
+   --md-error-bg: rgb(198 40 40 / 8%);
+@@ -45,26 +47,25 @@
+ }
+ 
+ [data-theme='dark'] {
+-  --accent: #4a9eff;
++  --accent: #aabaff;
+   /* the dark accent is light: white on it does not read */
+   --md-on-accent: #141414;
+   --image-host-on-accent: #141414;
+-  --accent-dark: #3a8eef;
+-  --accent-soft: #1e3a5f;
++  --accent-dark: #c6d0ff;
++  --accent-soft: #303852;
+ 
+-  --md-link: #4a9eff;
++  --md-link: #aabaff;
+   --md-code-bg: #23272e;
+   --md-code-inline-bg: rgb(129 139 152 / 22%);
+   --md-table-header-bg: #282c32;
+-  --md-ai-anchor-bg: rgb(96 148 240 / 22%);
+-  --md-ai-anchor-line: #6a9aec;
+-  --md-on-accent: #ffffff;
++  --md-ai-anchor-bg: color-mix(in srgb, var(--accent) 22%, transparent);
++  --md-ai-anchor-line: var(--accent);
+   --md-selection: color-mix(in srgb, var(--accent) 20%, transparent);
+   --md-text-selection: color-mix(in srgb, var(--accent) 40%, transparent);
+   --md-focus: var(--accent);
+   --md-node-outline: color-mix(in srgb, var(--accent) 70%, transparent);
+   --md-focus-ring: rgb(228 228 228 / 25%);
+-  --md-focus-ring-blue: rgb(74 158 255 / 40%);
++  --md-focus-ring-blue: color-mix(in srgb, var(--accent) 40%, transparent);
+   --md-error: #f28b82;
+   --md-error-border: rgb(242 139 130 / 45%);
+   --md-error-bg: rgb(242 139 130 / 12%);
+@@ -84,25 +85,24 @@
+ 
+ @media (prefers-color-scheme: dark) {
+   :root:not([data-theme='light']):not([data-theme='dark']) {
+-    --accent: #4a9eff;
++    --accent: #aabaff;
+     --md-on-accent: #141414;
+     --image-host-on-accent: #141414;
+-    --accent-dark: #3a8eef;
+-    --accent-soft: #1e3a5f;
++    --accent-dark: #c6d0ff;
++    --accent-soft: #303852;
+ 
+-    --md-link: #4a9eff;
++    --md-link: #aabaff;
+     --md-code-bg: #23272e;
+     --md-code-inline-bg: rgb(129 139 152 / 22%);
+     --md-table-header-bg: #282c32;
+-    --md-ai-anchor-bg: rgb(96 148 240 / 22%);
+-    --md-ai-anchor-line: #6a9aec;
+-    --md-on-accent: #ffffff;
++    --md-ai-anchor-bg: color-mix(in srgb, var(--accent) 22%, transparent);
++    --md-ai-anchor-line: var(--accent);
+     --md-selection: color-mix(in srgb, var(--accent) 20%, transparent);
+     --md-text-selection: color-mix(in srgb, var(--accent) 40%, transparent);
+     --md-focus: var(--accent);
+     --md-node-outline: color-mix(in srgb, var(--accent) 70%, transparent);
+     --md-focus-ring: rgb(228 228 228 / 25%);
+-    --md-focus-ring-blue: rgb(74 158 255 / 40%);
++    --md-focus-ring-blue: color-mix(in srgb, var(--accent) 40%, transparent);
+     --md-error: #f28b82;
+     --md-error-border: rgb(242 139 130 / 45%);
+     --md-error-bg: rgb(242 139 130 / 12%);
+@@ -220,9 +220,10 @@ button {
+    theme re-scopes the paper's ink to the light values, so body copy, code,
+    tables and links read as on the light theme. Dark behaves as Follow. */
+ html[data-doc-theme='light'] .doc-page {
+-  --accent: #185abd;
+-  --accent-dark: #124a9e;
+-  --accent-soft: #e8f1fb;
++  --md-on-accent: #fff;
++  --accent: var(--mango-navy);
++  --accent-dark: #101e5c;
++  --accent-soft: #e9ecf8;
+   --surface: #ffffff;
+   --border: #e3e6ea;
+   --border-strong: #d7dbe0;
+@@ -241,17 +242,17 @@ html[data-doc-theme='light'] .doc-page {
+   --icon-muted: #b9bfc7;
+   --danger: #d13438;
+   --danger-bg: #fdf3f3;
+-  --md-link: #0a69da;
++  --md-link: var(--accent);
+   --md-code-bg: #f6f8fa;
+   --md-code-inline-bg: rgb(129 139 152 / 14%);
+   --md-table-header-bg: #f6f8fa;
+-  --md-ai-anchor-bg: rgb(80 128 220 / 14%);
+-  --md-ai-anchor-line: #5080dc;
++  --md-ai-anchor-bg: color-mix(in srgb, var(--accent) 14%, transparent);
++  --md-ai-anchor-line: var(--accent);
+   --md-selection: color-mix(in srgb, var(--accent) 10%, transparent);
+   --md-text-selection: color-mix(in srgb, var(--accent) 32%, transparent);
+   --md-node-outline: color-mix(in srgb, var(--accent) 60%, transparent);
+   --md-focus-ring: rgb(35 36 37 / 20%);
+-  --md-focus-ring-blue: rgb(74 141 246 / 30%);
++  --md-focus-ring-blue: color-mix(in srgb, var(--accent) 35%, transparent);
+   --md-error: #c62828;
+   --md-error-border: rgb(198 40 40 / 45%);
+   --md-error-bg: rgb(198 40 40 / 8%);
+@@ -526,6 +527,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
    border: 1px solid var(--border);
  }
  
@@ -25496,7 +25635,7 @@ index 3226442..83ead60 100644
  .wiki-suggest-item {
    display: flex;
    align-items: baseline;
-@@ -627,11 +849,28 @@ html.markdown-graph-open .ribbon-tabs {
+@@ -627,11 +850,28 @@ html.markdown-graph-open .ribbon-tabs {
    -webkit-app-region: no-drag;
  }
  
@@ -25527,7 +25666,7 @@ index 3226442..83ead60 100644
  /* the toolbar row below the QAT row (old single-row ribbon) */
  .ribbon-body {
    display: flex;
-@@ -718,56 +957,6 @@ html.markdown-graph-open .ribbon-tabs {
+@@ -718,56 +958,6 @@ html.markdown-graph-open .ribbon-tabs {
  
  /* ---- autosave toggle (pill), same as the docs one ---- */
  
@@ -25584,7 +25723,16 @@ index 3226442..83ead60 100644
  /* inline toolbar button + suite-wide states (ink/hover/neutral selected
   * plate, no brand color) — same metrics as the docs/slides .rb-icon
   * (28px min box, 30px tall, 3px radius, 15px letterform glyphs) */
-@@ -2515,6 +2704,11 @@ html.markdown-graph-open .ribbon-tabs {
+@@ -2432,7 +2622,7 @@ html.markdown-graph-open .ribbon-tabs {
+ 
+ .zoom-slider {
+   width: 110px;
+-  accent-color: var(--text-muted);
++  accent-color: var(--accent);
+   height: 3px;
+ }
+ 
+@@ -2515,6 +2705,11 @@ html.markdown-graph-open .ribbon-tabs {
    flex-direction: column;
  }
  
@@ -25596,7 +25744,7 @@ index 3226442..83ead60 100644
  .md-outline-item {
    display: block;
    width: 100%;
-@@ -2524,7 +2718,6 @@ html.markdown-graph-open .ribbon-tabs {
+@@ -2524,7 +2719,6 @@ html.markdown-graph-open .ribbon-tabs {
    padding-top: 5px;
    padding-bottom: 5px;
    padding-right: 8px;
@@ -25604,7 +25752,7 @@ index 3226442..83ead60 100644
    line-height: 1.35;
    color: var(--text);
    border-radius: 4px;
-@@ -2842,6 +3035,99 @@ html.markdown-graph-open .ribbon-tabs {
+@@ -2842,6 +3036,99 @@ html.markdown-graph-open .ribbon-tabs {
    display: flex;
    align-items: center;
    gap: 0;
@@ -25704,7 +25852,25 @@ index 3226442..83ead60 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4527,4112 @@ div.tiptap-mathematics-render {
+@@ -3638,7 +3925,7 @@ div.tiptap-mathematics-render {
+ }
+ 
+ .image-host-btn-primary {
+-  --image-host-on-accent: #fff;
++  --image-host-on-accent: var(--md-on-accent);
+   background: var(--accent);
+   border-color: var(--accent);
+   color: var(--image-host-on-accent);
+@@ -3776,7 +4063,7 @@ div.tiptap-mathematics-render {
+ .redact-dialog-btn.primary {
+   background: var(--accent);
+   border-color: var(--accent);
+-  color: var(--surface);
++  color: var(--md-on-accent);
+ }
+ 
+ .redact-dialog-btn:disabled {
+@@ -4241,3 +4528,4112 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -26830,7 +26996,7 @@ index 3226442..83ead60 100644
 +}
 +
 +.md-ctx-item.active {
-+  background: var(--accent-soft, rgba(37, 99, 235, 0.12));
++  background: var(--accent-soft);
 +  color: var(--accent-dark, var(--accent));
 +}
 +
@@ -27023,9 +27189,9 @@ index 3226442..83ead60 100644
 +}
 +
 +.md-ctx-modal-btn.primary {
-+  background: var(--accent, #2563eb);
++  background: var(--accent);
 +  border-color: transparent;
-+  color: #ffffff;
++  color: var(--md-on-accent);
 +}
 +
 +
@@ -27205,7 +27371,7 @@ index 3226442..83ead60 100644
 +}
 +
 +.md-ribbon-tab.active {
-+  color: var(--accent, #2563eb);
++  color: var(--accent);
 +  font-weight: 600;
 +  background: transparent;
 +}
@@ -27218,7 +27384,7 @@ index 3226442..83ead60 100644
 +  bottom: 0;
 +  height: 2px;
 +  border-radius: 2px;
-+  background: var(--accent, #2563eb);
++  background: var(--accent);
 +}
 +
 +.ribbon-tabs-spacer {
@@ -27429,8 +27595,8 @@ index 3226442..83ead60 100644
 +}
 +
 +.md-style-card.active {
-+  border-color: var(--accent, #2563eb);
-+  background: var(--accent-soft, rgba(37, 99, 235, 0.1));
++  border-color: var(--accent);
++  background: var(--accent-soft);
 +}
 +
 +.md-style-card:disabled {
@@ -27609,7 +27775,7 @@ index 3226442..83ead60 100644
 +  margin-left: 2px;
 +  font-size: 0.78em;
 +  font-weight: 400;
-+  color: var(--accent, #2563eb);
++  color: var(--accent);
 +  opacity: 0.42;
 +  pointer-events: none;
 +  user-select: none;
@@ -27618,7 +27784,7 @@ index 3226442..83ead60 100644
 +.doc-page.md-show-format-marks .doc-editor br::before {
 +  content: '↵';
 +  font-size: 0.8em;
-+  color: var(--accent, #2563eb);
++  color: var(--accent);
 +  opacity: 0.55;
 +  pointer-events: none;
 +}
@@ -27732,9 +27898,9 @@ index 3226442..83ead60 100644
 +}
 +
 +.md-page-chip.active {
-+  background: var(--accent-soft, rgba(37, 99, 235, 0.12));
-+  border-color: var(--accent, #2563eb);
-+  color: var(--accent, #2563eb);
++  background: var(--accent-soft);
++  border-color: var(--accent);
++  color: var(--accent);
 +  font-weight: 600;
 +}
 +
@@ -27768,7 +27934,7 @@ index 3226442..83ead60 100644
 +
 +.md-ribbon-hf-input:focus {
 +  outline: none;
-+  border-color: var(--accent, #2563eb);
++  border-color: var(--accent);
 +}
 +
 +
@@ -28033,8 +28199,8 @@ index 3226442..83ead60 100644
 +}
 +
 +.md-explorer-item.active {
-+  background: var(--accent-soft, rgba(37, 99, 235, 0.12));
-+  color: var(--accent, #2563eb);
++  background: var(--accent-soft);
++  color: var(--accent);
 +  font-weight: 600;
 +}
 +
@@ -28119,7 +28285,7 @@ index 3226442..83ead60 100644
 +}
 +
 +.md-history-item.active {
-+  background: var(--accent-soft, rgba(37, 99, 235, 0.12));
++  background: var(--accent-soft);
 +}
 +
 +.md-history-item-label {
@@ -28352,7 +28518,7 @@ index 3226442..83ead60 100644
 +
 +.md-lg-seg-btn.active {
 +  background: var(--accent);
-+  color: #fff;
++  color: var(--md-on-accent);
 +  font-weight: 600;
 +}
 +
@@ -28564,7 +28730,7 @@ index 3226442..83ead60 100644
 +
 +.md-doc-tag-chip:hover {
 +  border-color: var(--accent);
-+  background: var(--accent-soft, rgba(37, 99, 235, 0.08));
++  background: var(--accent-soft);
 +}
 +
 +.md-doc-tag-input {
@@ -28895,7 +29061,7 @@ index 3226442..83ead60 100644
 +.md-search-opt-btn.active {
 +  background: var(--accent);
 +  border-color: var(--accent);
-+  color: #fff;
++  color: var(--md-on-accent);
 +}
 +
 +.md-search-nav-row {
@@ -29009,7 +29175,7 @@ index 3226442..83ead60 100644
 +}
 +
 +.md-search-hit.active {
-+  background: var(--accent-soft, rgba(37, 99, 235, 0.1));
++  background: var(--accent-soft);
 +  border-color: var(--accent);
 +}
 +
@@ -29197,7 +29363,7 @@ index 3226442..83ead60 100644
 +}
 +
 +.md-doc-tab-menu-item:hover {
-+  background: var(--accent-soft, rgba(37, 99, 235, 0.1));
++  background: var(--accent-soft);
 +  color: var(--accent);
 +}
 +
@@ -29281,7 +29447,7 @@ index 3226442..83ead60 100644
 +}
 +
 +.md-explorer-tool-btn.active {
-+  background: var(--accent-soft, rgba(37, 99, 235, 0.12));
++  background: var(--accent-soft);
 +  border-color: var(--accent);
 +  color: var(--accent);
 +}
@@ -29320,7 +29486,7 @@ index 3226442..83ead60 100644
 +
 +.md-ri-icon-tab.drag-over {
 +  box-shadow: inset 2px 0 0 var(--accent);
-+  background: var(--accent-soft, rgba(37, 99, 235, 0.08));
++  background: var(--accent-soft);
 +}
 +
 +.md-search-scope-row {
@@ -29437,7 +29603,7 @@ index 3226442..83ead60 100644
 +  box-sizing: border-box;
 +  height: max(34px, env(titlebar-area-height, 34px));
 +  flex: none;
-+  background: #2b579a;
++  background: var(--mango-navy);
 +  color: #fff;
 +  user-select: none;
 +  -webkit-app-region: drag;
@@ -29497,7 +29663,7 @@ index 3226442..83ead60 100644
 +  background: currentColor;
 +}
 +.md-window-autosave[aria-checked=true] .autosave-knob { background: white; border-color: white; }
-+.md-window-autosave[aria-checked=true] .autosave-knob::after { left: 13px; background: #2b579a; }
++.md-window-autosave[aria-checked=true] .autosave-knob::after { left: 13px; background: var(--mango-navy); }
 +/* Leave only the actual controls outside the native caption hit region. */
 +.md-window-titlebar, .md-window-title { app-region: drag; }
 +.md-window-quick-actions { width: max-content; }
@@ -29507,7 +29673,7 @@ index 3226442..83ead60 100644
 +  text-align: center; font: 600 9px/15px system-ui;
 +}
 +.md-window-autosave .autosave-knob::after { width: 9px; height: 9px; top: 3px; left: 3px; }
-+.md-window-autosave[aria-checked=true] .autosave-knob { color: #2b579a; padding: 0 13px 0 4px; }
++.md-window-autosave[aria-checked=true] .autosave-knob { color: var(--mango-navy); padding: 0 13px 0 4px; }
 +.md-window-autosave[aria-checked=true] .autosave-knob::after { left: auto; right: 3px; }
 +
 +@media (max-width: 440px) {
@@ -29741,7 +29907,7 @@ index 3226442..83ead60 100644
 +.md-paper-presets { grid-column: 1/-1; display: flex; gap: 4px; }
 +.md-paper-dialog footer { display: flex; gap: 6px; justify-content: flex-end; }
 +.md-paper-dialog button { border: 1px solid var(--border-strong); padding: 4px 10px; border-radius: 4px; }
-+.md-paper-dialog button[type=submit] { background: var(--accent); color: white; }
++.md-paper-dialog button[type=submit] { background: var(--accent); color: var(--md-on-accent); }
 +@media (max-width: 400px) { .md-paper-dialog fieldset { grid-template-columns: minmax(0,1fr); } }
 +
 +/* Reserve the group-caption row so standalone commands align with neighbouring commands. */
@@ -29787,7 +29953,7 @@ index 3226442..83ead60 100644
 +
 +.md-table-chart-bar { display:flex; align-items:center; gap:2px; margin-bottom:4px; font:12px var(--font-ui,sans-serif); }
 +.md-table-chart-bar button,.md-chart-actions button { border:1px solid var(--border); color:var(--text); background:var(--surface); border-radius:4px; padding:3px 9px; cursor:pointer; }
-+.md-table-chart-bar button[aria-pressed=true],.md-chart-actions button:last-child { background:var(--accent,#255eb4); color:white; }
++.md-table-chart-bar button[aria-pressed=true],.md-chart-actions button:last-child { background:var(--accent); color: var(--md-on-accent); }
 +.tableWrapper > table[hidden],.md-table-chart-plot[hidden] { display:none!important; }
 +.md-table-figure { color:var(--text); min-width:0; }
 +.md-table-figure figcaption { font-size:1em; font-weight:600; margin-bottom:6px; }
@@ -32387,7 +32553,7 @@ index 0000000..83fae5c
 +}
 diff --git a/apps/shell/src/main/mango.ts b/apps/shell/src/main/mango.ts
 new file mode 100644
-index 0000000..c08980c
+index 0000000..07661be
 --- /dev/null
 +++ b/apps/shell/src/main/mango.ts
 @@ -0,0 +1,527 @@
@@ -32533,7 +32699,7 @@ index 0000000..c08980c
 +    width: 1240,
 +    height: 860,
 +    titleBarStyle: 'hidden',
-+    titleBarOverlay: { color: '#2b579a', symbolColor: '#ffffff', height: 34 },
++    titleBarOverlay: { color: '#172978', symbolColor: '#ffffff', height: 34 },
 +    minWidth: 300,
 +    minHeight: 490,
 +    show: false,
@@ -32947,14 +33113,14 @@ index 0000000..1869140
 +<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 16 16"><title>MangoMD</title><path fill="#172978" d="M1 .5 L8.7 .5 L11.2 3.2 L11.2 15.5 L1 15.5 Z"/><path fill="#D9EAE5" d="M8.4 .5 L8.4 3.4 L11.2 3.4 Z"/><path fill="#CCDEDA" d="M2.3 4.3 H6.6 V4.85 H2.3 Z"/><path fill="#CCDEDA" d="M2.3 6 H5.3 V6.55 H2.3 Z"/><path fill="#CCDEDA" d="M2.3 13.7 H4.8 V14.25 H2.3 Z"/><path fill="#FFBC4D" d="M12.2 5.8 C15.2 5.2 16.1 7.6 15.7 10.3 C15.3 13.6 12.4 15.1 9 14.6 C6.3 14.4 4.9 12.4 5.2 10.2 C5.5 8.2 6.9 7.7 8.4 7.3 C10 7 10.5 6 12.2 5.8 Z"/><path fill="#4B8A46" d="M12.3 6.1 C10 6.1 9 4.8 9 3.5 C11.1 3.4 12.3 4.4 12.3 6.1 Z"/><path fill="#67432B" d="M12 6 L12.5 4.8 L13.3 4.2 L13.6 4.8 L12.9 5.3 L12.6 6.2 Z"/><path fill="#3B3B3B" stroke="#3B3B3B" stroke-width=".10" stroke-linejoin="round" d="M7.9 13 V8.15 H9.17 L10.68 11.62 L12.17 8.15 H13.4 V13 H12.48 V9.48 L10.98 13 H10.36 L8.84 9.48 V13 Z"/></svg>
 diff --git a/apps/shell/src/renderer/mango.html b/apps/shell/src/renderer/mango.html
 new file mode 100644
-index 0000000..c98e8bc
+index 0000000..ef69227
 --- /dev/null
 +++ b/apps/shell/src/renderer/mango.html
 @@ -0,0 +1,4 @@
 +<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'"><title>MangoMD</title>
 +<style>
-+*{box-sizing:border-box}body{margin:0;background:#f8f7f2;color:#232c23;font:16px "Malgun Gothic",sans-serif;min-height:100vh;display:grid;place-items:center}main{width:min(740px,90vw);padding:48px 0}h1{display:flex;align-items:center;gap:.16em;font:750 clamp(52px,8vw,92px)/1 "Segoe UI",sans-serif;letter-spacing:-.07em;margin:0 0 32px}.brand-logo{width:1.05em;height:1.05em;flex:none}.dot{color:#185abd}section{background:#fff;border:2px dashed #c8cabb;border-radius:20px;padding:52px 24px;text-align:center}p{margin:0 0 22px}button{font:inherit;font-weight:650;border:1px solid #c9cdbd;border-radius:9px;background:white;color:inherit;padding:12px 21px;cursor:pointer}button:hover{background:#f2f2e8}section button{background:#ffbd42;border-color:#ffbd42}section button:hover{background:#f3aa26}nav{display:flex;gap:12px;margin-top:18px}
-+</style></head><body><main><h1><img class="brand-logo" src="./mango-logo.svg?no-inline" alt=""><span>Mango<span class="dot">MD</span></span></h1><section><p>Markdown 문서를 이곳에 끌어다 놓으세요.</p><button id="open">Markdown 열기</button></section><nav><button id="create">새 문서</button><button id="exportPdf">PDF로 변환</button></nav></main><script type="module" src="./src/mango-home.ts"></script></body></html>
++*{box-sizing:border-box}body{margin:0;background:#f8f7f2;color:#232c23;font:16px "Malgun Gothic",sans-serif;min-height:100vh;display:grid;place-items:center}main{width:min(740px,90vw);padding:48px 0}h1{display:flex;align-items:center;gap:.16em;font:750 clamp(52px,8vw,92px)/1 "Segoe UI",sans-serif;letter-spacing:-.07em;margin:0 0 32px}.brand-logo{width:1.05em;height:1.05em;flex:none}.dot{color:#172978}section{background:#fff;border:2px dashed #c8cabb;border-radius:20px;padding:52px 24px;text-align:center}p{margin:0 0 22px}button{font:inherit;font-weight:650;border:1px solid #c9cdbd;border-radius:9px;background:white;color:inherit;padding:12px 21px;cursor:pointer}button:hover{background:#f2f2e8}section button{background:#172978;border-color:#172978;color:white}section button:hover{background:#101e5c}nav{display:flex;gap:12px;margin-top:18px}
++button:focus-visible{outline:2px solid #172978;outline-offset:3px}</style></head><body><main><h1><img class="brand-logo" src="./mango-logo.svg?no-inline" alt=""><span>Mango<span class="dot">MD</span></span></h1><section><p>Markdown 문서를 이곳에 끌어다 놓으세요.</p><button id="open">Markdown 열기</button></section><nav><button id="create">새 문서</button><button id="exportPdf">PDF로 변환</button></nav></main><script type="module" src="./src/mango-home.ts"></script></body></html>
 diff --git a/apps/shell/src/renderer/src/mango-home.ts b/apps/shell/src/renderer/src/mango-home.ts
 new file mode 100644
 index 0000000..826660f

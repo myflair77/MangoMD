@@ -4,7 +4,7 @@
   --line: #deded5;
   --paper: #fffdf8;
   --accent: #172978;
-  --accent-soft: #eaf6f4;
+  --accent-soft: #e9ecf8;
   --gold: #ffbd42;
   --gold-border: #df9d26;
   color: var(--ink);
@@ -467,7 +467,7 @@ footer small {
 }
 
 :focus-visible {
-  outline: 3px solid #2264a1;
+  outline: 3px solid var(--accent);
   outline-offset: 3px;
 }
 
