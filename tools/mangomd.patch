@@ -2536,9 +2536,18 @@ index 9e79b3e..4f3177b 100644
 +    .catch(() => window.alert('연결 프로그램에서 파일을 열 수 없습니다.'))
 +})
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..d1a8f97 100644
+index a202798..2007c04 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
+@@ -31,7 +31,7 @@ import {
+   pollUntilReady,
+   runHeadlessRendererExport,
+ } from '@genoffice/electron-utils/headless-export'
+-import { EditorContent, useEditor } from '@tiptap/react'
++import { EditorContent, useEditor, useEditorState } from '@tiptap/react'
+ import { FindPanel, type FindFocusRequest, type FindPanelStrings } from '@genoffice/ui'
+ import type { Editor } from '@tiptap/core'
+ import { TextSelection } from '@tiptap/pm/state'
 @@ -51,11 +51,13 @@ import { applySourceText } from './markdown/sourceView'
  import { isSourceViewKey } from './source-view-key'
  import { isSourceMode, textModeForPath, type TextMode } from '../shared/text-mode'
@@ -2928,7 +2937,30 @@ index a202798..d1a8f97 100644
  
    // status-bar text statistics: Word's CJK counting rule (asian chars count
    // one by one, non-asian words by whitespace) shared with the docs status bar
-@@ -457,20 +703,56 @@ export default function App() {
+@@ -447,6 +693,22 @@ export default function App() {
+       syncSourceFromEditorRef.current()
+     },
+   })
++  const spacingSelection = useEditorState({
++    editor,
++    selector: ({editor: current}) => {
++      if (!current) return null
++      const positions = selectedSpacingBlocks(current)
++      const values = positions.map(pos => current.state.doc.nodeAt(pos)?.attrs.mangoSpacing)
++      const effective = new Set(values.map(value => value ?? pageViewPrefs.lineHeightPercent))
++      const structural = positions.some(pos => !current.state.doc.nodeAt(pos)?.isTextblock)
++      return {
++        label: positions.length ? `선택한 ${positions.length}개 ${structural ? '블록' : '문단'}` : '문서 전체',
++        count: positions.length,
++        custom: values.some(value => value != null),
++        value: effective.size > 1 ? '' : values[0] ?? pageViewPrefs.lineHeightPercent,
++      }
++    },
++  })
+   editorRef.current = editor
+   filePathRef.current = filePath
+ 
+@@ -457,20 +719,56 @@ export default function App() {
      })
    }, [editor, spellcheck])
  
@@ -2993,7 +3025,7 @@ index a202798..d1a8f97 100644
    /**
     * Read `path` and put it on the surface its extension calls for. Shared by
     * the initial load and by a rename that crossed surfaces, so a file cannot
-@@ -495,7 +777,6 @@ export default function App() {
+@@ -495,7 +793,6 @@ export default function App() {
          setDocStats(statsOf(text))
          setFilePath(path)
          setFmText('')
@@ -3001,7 +3033,7 @@ index a202798..d1a8f97 100644
          setOutlineItems([])
          return
        }
-@@ -523,7 +804,6 @@ export default function App() {
+@@ -523,7 +820,6 @@ export default function App() {
        setFilePath(path)
        const inner = frontmatterInner(envelope.frontmatter)
        setFmText(inner)
@@ -3009,7 +3041,7 @@ index a202798..d1a8f97 100644
      },
      [editor, roundTripEnabled],
    )
-@@ -539,15 +819,21 @@ export default function App() {
+@@ -539,15 +835,21 @@ export default function App() {
          // any content loads; the original path stays the save target
          const recovered = (await window.markdownApi.recoveryOpen?.()) ?? null
          if (cancelled) return
@@ -3033,7 +3065,7 @@ index a202798..d1a8f97 100644
          }
          // a new tab that starts with given text (a conversion's result, T17), taken once: unsaved
          const seed = path || recovered ? null : ((await window.markdownApi.takeSeed?.()) ?? null)
-@@ -564,7 +850,11 @@ export default function App() {
+@@ -564,7 +866,11 @@ export default function App() {
          statusRef.current = 'ready'
          setStatus('ready')
          // a restored copy is unsaved work: the file on disk is untouched
@@ -3046,7 +3078,7 @@ index a202798..d1a8f97 100644
        } catch (err) {
          console.error('[markdown] load failed:', err)
          if (!cancelled) {
-@@ -587,6 +877,24 @@ export default function App() {
+@@ -587,6 +893,24 @@ export default function App() {
      [markDirty],
    )
  
@@ -3071,7 +3103,7 @@ index a202798..d1a8f97 100644
    /**
     * Write a source-mode file. The text goes to disk exactly as the editor
     * holds it, with the file's own BOM and line endings restored — no markdown
-@@ -664,15 +972,11 @@ export default function App() {
+@@ -664,15 +988,11 @@ export default function App() {
      pendingSourceRef.current = null
      const current = editorRef.current
      if (!current || statusRef.current !== 'ready') return
@@ -3087,7 +3119,7 @@ index a202798..d1a8f97 100644
    }, [])
  
    const closeSource = useCallback(() => {
-@@ -745,15 +1049,18 @@ export default function App() {
+@@ -745,15 +1065,18 @@ export default function App() {
    // re-parse is debounced; the pane itself updates immediately.
    const onSourceChange = useCallback(
      (text: string) => {
@@ -3106,7 +3138,7 @@ index a202798..d1a8f97 100644
  
    const onSourceFocusChange = useCallback(() => {
      flushSource()
-@@ -827,9 +1134,14 @@ export default function App() {
+@@ -827,9 +1150,14 @@ export default function App() {
          const imageSources = imageSourcesFromEditor(current)
          // Save As can write the rendered document as a PDF instead; the HTML
          // comes from what is on screen (pending edits included)
@@ -3122,7 +3154,7 @@ index a202798..d1a8f97 100644
              : undefined
          const result = await window.markdownApi.save({
            text,
-@@ -837,7 +1149,7 @@ export default function App() {
+@@ -837,7 +1165,7 @@ export default function App() {
            mode,
            suggestedName,
            auto,
@@ -3131,7 +3163,7 @@ index a202798..d1a8f97 100644
          })
          if (result.ok && 'path' in result) {
            // A PDF target is an export of this document: its path, unsaved edits
-@@ -851,6 +1163,10 @@ export default function App() {
+@@ -851,6 +1179,10 @@ export default function App() {
            // keeps its path and unsaved edits like the PDF answer above
            if (result.exportAs) {
              setSaveState('idle')
@@ -3142,7 +3174,7 @@ index a202798..d1a8f97 100644
              void runExportRef.current(result.exportAs, undefined, result.path)
              return true
            }
-@@ -950,11 +1266,13 @@ export default function App() {
+@@ -950,11 +1282,13 @@ export default function App() {
                ),
              ].map((image) => image.decode().catch(() => {})),
            )
@@ -3157,7 +3189,7 @@ index a202798..d1a8f97 100644
            )
            if (!result.ok) throw new Error(result.error)
            if ('canceled' in result) {
-@@ -978,10 +1296,12 @@ export default function App() {
+@@ -978,10 +1312,12 @@ export default function App() {
        }
        try {
          if (format === 'pdf') {
@@ -3171,7 +3203,7 @@ index a202798..d1a8f97 100644
              ...(outPath ? { outPath } : {}),
            })
            if (!result.ok) console.error('[markdown] pdf export failed:', result.error)
-@@ -1099,9 +1419,10 @@ export default function App() {
+@@ -1099,9 +1435,10 @@ export default function App() {
      } else {
        selectionRoot = selectionPrintRoot(current.view)
      }
@@ -3184,7 +3216,7 @@ index a202798..d1a8f97 100644
        title,
      }
    }, [sourceMode])
-@@ -1126,7 +1447,7 @@ export default function App() {
+@@ -1126,7 +1463,7 @@ export default function App() {
          editor: {
            html: snap.html,
            pages: null,
@@ -3193,7 +3225,7 @@ index a202798..d1a8f97 100644
            name: snap.title,
          },
          job: { deviceName: '', copies: 1, collate: true, duplex: 'simplex' },
-@@ -1148,7 +1469,7 @@ export default function App() {
+@@ -1148,7 +1485,7 @@ export default function App() {
      try {
        const res = await window.markdownApi.renderPrintPreview({
          html: snap.html,
@@ -3202,7 +3234,7 @@ index a202798..d1a8f97 100644
        })
        if (!res.ok) return null
        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-@@ -1161,20 +1482,142 @@ export default function App() {
+@@ -1161,20 +1498,142 @@ export default function App() {
      }
    }, [buildMarkdownPrintSnapshot])
  
@@ -3225,7 +3257,8 @@ index a202798..d1a8f97 100644
        offExport()
        offPrint()
 +      offProperties?.()
-+    }
+     }
+-  }, [runExport, printDoc])
 +  }, [runExport, printDoc, showDocumentProperties])
 +
 +  const openFind = useCallback(
@@ -3242,7 +3275,12 @@ index a202798..d1a8f97 100644
 +    },
 +    [sourceMode, selectLeftTab],
 +  )
-+
+ 
+-  const openFind = useCallback((replace: boolean) => {
+-    if (statusRef.current !== 'ready') return
+-    setShowFind(true)
+-    setFindFocus((f) => ({ field: replace ? 'replace' : 'find', nonce: f.nonce + 1 }))
+-  }, [])
 +  const toggleSplitView = useCallback(() => {
 +    if (sourceMode || statusRef.current !== 'ready') return
 +    if (splitViewOpen) {
@@ -3257,15 +3295,9 @@ index a202798..d1a8f97 100644
 +      sourceViewOpenRef.current = true
 +      setSourceViewOpen(true)
 +      setSplitViewOpen(true)
-     }
--  }, [runExport, printDoc])
++    }
 +  }, [sourceMode, splitViewOpen, closeSource, currentFileText])
- 
--  const openFind = useCallback((replace: boolean) => {
--    if (statusRef.current !== 'ready') return
--    setShowFind(true)
--    setFindFocus((f) => ({ field: replace ? 'replace' : 'find', nonce: f.nonce + 1 }))
--  }, [])
++
 +  // Typewriter scroll: keep caret vertically centered while typing/navigating
 +  useEffect(() => {
 +    if (!editor || !typewriterMode || sourceMode || sourceViewOpen) return
@@ -3351,7 +3383,7 @@ index a202798..d1a8f97 100644
  
    useEffect(() => {
      const offSave = window.markdownApi.onSaveRequest((mode) => {
-@@ -1276,7 +1719,7 @@ export default function App() {
+@@ -1276,7 +1735,7 @@ export default function App() {
        } else if (key === 'o' && event.shiftKey) {
          // VS Code's document-symbol shortcut: the heading outline
          event.preventDefault()
@@ -3360,7 +3392,7 @@ index a202798..d1a8f97 100644
        } else if (key === '=' || key === '+') {
          event.preventDefault()
          zoomIn()
-@@ -1408,14 +1851,25 @@ export default function App() {
+@@ -1408,14 +1867,25 @@ export default function App() {
      current.view.dispatch(current.state.tr.setSelection(selection).scrollIntoView())
      current.view.focus()
    }, [])
@@ -3391,7 +3423,7 @@ index a202798..d1a8f97 100644
    const askSendNow = useCallback((text: string): void => {
      setAiOpen(true)
      setAiPreset((prev) => ({ text, nonce: (prev?.nonce ?? 0) + 1 }))
-@@ -1428,7 +1882,6 @@ export default function App() {
+@@ -1428,7 +1898,6 @@ export default function App() {
      getFrontmatter: () => frontmatterInner(envelopeRef.current.frontmatter),
      setFrontmatter: (inner) => {
        onFrontmatterChange(inner)
@@ -3399,7 +3431,7 @@ index a202798..d1a8f97 100644
      },
      // snapshots carry body + the raw frontmatter block (structured, no
      // file-text round-trip) so a rollback also reverts set_frontmatter and
-@@ -1443,7 +1896,6 @@ export default function App() {
+@@ -1443,7 +1912,6 @@ export default function App() {
        envelopeRef.current.frontmatter = snapshot.frontmatter
        const inner = frontmatterInner(snapshot.frontmatter)
        setFmText(inner)
@@ -3407,7 +3439,7 @@ index a202798..d1a8f97 100644
        current.commands.setContent(snapshot.body, { contentType: 'markdown' })
        sourceMapRef.current = buildSourceMap(current, current.state.doc, snapshot.body)
        markDirty()
-@@ -1456,7 +1908,256 @@ export default function App() {
+@@ -1456,7 +1924,256 @@ export default function App() {
      },
    }
  
@@ -3664,7 +3696,7 @@ index a202798..d1a8f97 100644
    /**
     * The document as a skill's template (spec 5.7): a .md, .markdown or .txt
     * file, or a new one, as a save would write it now. A redaction mark the
-@@ -1514,9 +2215,14 @@ export default function App() {
+@@ -1514,9 +2231,14 @@ export default function App() {
      replaceAll: t('replaceAll'),
    }
  
@@ -3679,7 +3711,7 @@ index a202798..d1a8f97 100644
          <div className="center-note">{t('loadError')}</div>
        </div>
      )
-@@ -1524,13 +2230,22 @@ export default function App() {
+@@ -1524,13 +2246,22 @@ export default function App() {
  
    return (
      <div className={`app${presenting ? ' md-presenting' : ''}`}>
@@ -3702,7 +3734,7 @@ index a202798..d1a8f97 100644
          autoSave={autoSave}
          onToggleAutoSave={setAutoSave}
          imageEnabled={Boolean(filePath)}
-@@ -1539,18 +2254,40 @@ export default function App() {
+@@ -1539,18 +2270,40 @@ export default function App() {
          editorFont={editorFont}
          onEditorFont={pickEditorFont}
          onInsertImage={insertImage}
@@ -3753,7 +3785,7 @@ index a202798..d1a8f97 100644
          onCopyBlockLink={() => editor?.commands.copyBlockLink()}
          spellcheck={spellcheck}
          onToggleSpellcheck={() => setSpellcheck((v) => !v)}
-@@ -1573,9 +2310,17 @@ export default function App() {
+@@ -1573,9 +2326,17 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -3772,7 +3804,7 @@ index a202798..d1a8f97 100644
          {aiOn && (
            <div
              className={`ai-dock${aiPanelOpen ? '' : ' collapsed'}${
-@@ -1611,23 +2356,21 @@ export default function App() {
+@@ -1611,23 +2372,21 @@ export default function App() {
              )}
            </div>
          )}
@@ -3809,7 +3841,7 @@ index a202798..d1a8f97 100644
          <div className="app-content">
            {showFind && findTarget && (
              <FindPanel
-@@ -1643,6 +2386,37 @@ export default function App() {
+@@ -1643,6 +2402,37 @@ export default function App() {
                editor still owns a live ProseMirror view, and unmounting
                EditorContent tears it down, so the canvas stays mounted and only
                hidden while SourcePane sits beside it. */}
@@ -3847,7 +3879,7 @@ index a202798..d1a8f97 100644
            {sourceMode ? (
              <div className="source-editor">
                <PlainTextEditor
-@@ -1658,25 +2432,107 @@ export default function App() {
+@@ -1658,25 +2448,107 @@ export default function App() {
                />
              </div>
            ) : (
@@ -3961,7 +3993,7 @@ index a202798..d1a8f97 100644
            <footer className="status-bar">
              <div className="status-left">
                {quickPrintNotice && (
-@@ -1696,6 +2552,16 @@ export default function App() {
+@@ -1696,6 +2568,16 @@ export default function App() {
                    {t('statusChars', {
                      n: docStats.chars,
                    })}
@@ -3978,24 +4010,32 @@ index a202798..d1a8f97 100644
                  </span>
                )}
              </div>
-@@ -1703,6 +2569,16 @@ export default function App() {
+@@ -1703,6 +2585,24 @@ export default function App() {
                {statusText && (
                  <span className={`status-save status-${saveState}`}>{statusText}</span>
                )}
-+              {!sourceMode && !sourceViewOpen && <label className="md-line-control" title="줄 간격 (120~240%, 1% 단위)">
-+                <span>줄 간격</span><input aria-label="줄 간격" type="number" min={120} max={240} step={1}
-+                  value={lineDraft ?? (editor && !editor.state.selection.empty ? editor.state.doc.nodeAt(selectedSpacingBlocks(editor)[0] ?? 0)?.attrs.mangoSpacing : null) ?? pageViewPrefs.lineHeightPercent}
++              {!sourceMode && !sourceViewOpen && <><label className="md-line-control" title="줄 간격 (120~240%, 1% 단위)">
++                <span className="md-spacing-name">줄 간격</span><span id="md-spacing-scope">{spacingSelection?.label ?? '문서 전체'}</span><input aria-describedby="md-spacing-scope" placeholder="혼합" aria-label="줄 간격" type="number" min={120} max={240} step={1}
++                  value={lineDraft ?? spacingSelection?.value ?? pageViewPrefs.lineHeightPercent}
 +                  onKeyDown={e=>{if(e.key==='Enter') e.currentTarget.blur()}}
 +                  onChange={e=>{setLineDraft(e.target.value); const value=e.target.valueAsNumber
 +                    if(e.currentTarget.validity.valid && Number.isInteger(value))
 +                      applyLineSpacing(value)
 +                  }}
 +                  onBlur={()=>setLineDraft(null)}/>%
-+              </label>}
++              </label>
++              {!!spacingSelection?.count && <button type="button" className="md-spacing-reset"
++                title="문서 기본값 따르기" aria-label="문서 기본값 따르기" disabled={!spacingSelection.custom}
++                onMouseDown={event => event.preventDefault()}
++                onClick={() => {
++                  if (editor) setSelectionSpacing(editor, selectedSpacingBlocks(editor), null)
++                  setLineDraft(null)
++                }}><span>문서 기본값 따르기</span></button>}
++              </>}
                <button
                  type="button"
                  className="zoom-btn"
-@@ -1735,6 +2611,19 @@ export default function App() {
+@@ -1735,6 +2635,19 @@ export default function App() {
              </div>
            </footer>
          </div>
@@ -4015,7 +4055,7 @@ index a202798..d1a8f97 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1748,16 +2637,6 @@ export default function App() {
+@@ -1748,16 +2661,6 @@ export default function App() {
        )}
        <RedactMenu editor={editor} enabled={redactEnabled && aiOn} />
        <ToastHost />
@@ -4032,7 +4072,7 @@ index a202798..d1a8f97 100644
        {imageHostOpen && (
          <ImageHostDialog onClose={() => setImageHostOpen(false)} onSaved={() => {}} />
        )}
-@@ -1781,6 +2660,76 @@ export default function App() {
+@@ -1781,6 +2684,76 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -4109,7 +4149,7 @@ index a202798..d1a8f97 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2747,7 @@ export default function App() {
+@@ -1798,6 +2771,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -19162,7 +19202,7 @@ index 48e2444..cadbf8b 100644
  
 diff --git a/apps/markdown/src/renderer/editor/lineSpacing.ts b/apps/markdown/src/renderer/editor/lineSpacing.ts
 new file mode 100644
-index 0000000..0625087
+index 0000000..e458675
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/lineSpacing.ts
 @@ -0,0 +1,83 @@
@@ -19220,7 +19260,7 @@ index 0000000..0625087
 +  const render = manager.renderNodeToMarkdown.bind(manager)
 +  manager.renderNodeToMarkdown = (node, parent, ...args) => {
 +    const body = render(node, parent, ...args)
-+    if (parent?.type !== 'doc') return body
++    if (node.type === 'doc' || parent?.type !== 'doc') return body
 +    const entries: string[] = []
 +    function visit(n: JSONContent, path: string) {
 +      if (valid(n.attrs?.mangoSpacing)) entries.push((path ? path + ':' : '') + n.attrs!.mangoSpacing + '%')
@@ -22559,7 +22599,7 @@ index 78f2d60..fd7755b 100644
    if (!target.ok || 'canceled' in target) return target
    let task: import('pdfjs-dist').PDFDocumentLoadingTask | undefined
 diff --git a/apps/markdown/src/renderer/export/printHtml.ts b/apps/markdown/src/renderer/export/printHtml.ts
-index 3fe20d0..b8249ca 100644
+index 3fe20d0..4a02f6a 100644
 --- a/apps/markdown/src/renderer/export/printHtml.ts
 +++ b/apps/markdown/src/renderer/export/printHtml.ts
 @@ -1,6 +1,9 @@
@@ -22798,7 +22838,7 @@ index 3fe20d0..b8249ca 100644
 +  const marginIn = options?.marginIn ?? MARKDOWN_PRINT_OPTIONS.marginIn
 +  const showPageNumbers = options?.showPageNumbers !== false
 +  const fitScalePercent = options?.fitScalePercent ?? 100
-+  const lineHeightPercent = options?.lineHeightPercent ?? 170
++  const lineHeightPercent = options?.lineHeightPercent ?? 160
 +  const today = formatLocalDate(new Date(), 'iso')
 +  const headerText = resolveHeaderFooterText(options?.headerText ?? '', { title, date: today })
 +  const footerText = resolveHeaderFooterText(options?.footerText ?? '', { title, date: today })
@@ -22912,10 +22952,10 @@ index ce9e1a6..7474873 100644
    }
 diff --git a/apps/markdown/src/renderer/page-view-prefs.ts b/apps/markdown/src/renderer/page-view-prefs.ts
 new file mode 100644
-index 0000000..14930a7
+index 0000000..bbfff83
 --- /dev/null
 +++ b/apps/markdown/src/renderer/page-view-prefs.ts
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,106 @@
 +import type { PaperSetup } from '../shared/paper-setup'
 +import {
 +  MARKDOWN_MARGIN_PRESETS,
@@ -22935,7 +22975,7 @@ index 0000000..14930a7
 +  showPageNumbers: boolean
 +  /** Fit One Page scale percentage (100 = normal, 94 / 88 / 82 = condensed) */
 +  fitScalePercent: number
-+  /** Line height percentage (140 / 160 / 180 / 200; default 170) */
++  /** Line height percentage (140 / 160 / 180 / 200; default 160) */
 +  lineHeightPercent: number
 +  /** Optional page header template (supports {제목}, {날짜}) */
 +  headerText: string
@@ -22953,7 +22993,7 @@ index 0000000..14930a7
 +  marginPreset: 'normal',
 +  showPageNumbers: true,
 +  fitScalePercent: 100,
-+  lineHeightPercent: 170,
++  lineHeightPercent: 160,
 +  headerText: '',
 +  footerText: '',
 +  watermarkText: '',
@@ -22989,12 +23029,7 @@ index 0000000..14930a7
 +        parsed.fitScalePercent <= 100
 +          ? Math.round(parsed.fitScalePercent)
 +          : 100,
-+      lineHeightPercent:
-+        typeof parsed.lineHeightPercent === 'number' &&
-+        parsed.lineHeightPercent >= 120 &&
-+        parsed.lineHeightPercent <= 240
-+          ? Math.round(parsed.lineHeightPercent)
-+          : 170,
++      lineHeightPercent: DEFAULT_PAGE_VIEW_PREFS.lineHeightPercent,
 +      headerText: typeof parsed.headerText === 'string' ? parsed.headerText : '',
 +      footerText: typeof parsed.footerText === 'string' ? parsed.footerText : '',
 +      watermarkText: typeof parsed.watermarkText === 'string' ? parsed.watermarkText : '',
@@ -23376,7 +23411,7 @@ index 0000000..cc522c5
 +}
 +
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..14a3d95 100644
+index 3226442..3d578e7 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -23816,7 +23851,7 @@ index 3226442..14a3d95 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4527,4071 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4527,4079 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -25956,12 +25991,12 @@ index 3226442..14a3d95 100644
 +
 +/* Line Height & Page View Watermark */
 +.doc-page .doc-editor {
-+  line-height: var(--md-line-height, 1.7);
++  line-height: var(--md-line-height, 1.6);
 +}
 +
 +.doc-page.md-page-view .doc-editor {
 +  font-size: calc(12pt * var(--md-fit-scale, 1));
-+  line-height: calc(var(--md-line-height, 1.7) * (0.45 + 0.55 * var(--md-fit-scale, 1)));
++  line-height: calc(var(--md-line-height, 1.6) * (0.45 + 0.55 * var(--md-fit-scale, 1)));
 +}
 +
 +.md-pv-watermark {
@@ -27887,7 +27922,15 @@ index 3226442..14a3d95 100644
 +.md-ribbon-primary .rb-big[aria-pressed=true] { background:var(--accent-soft); color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); }
 +.md-line-control { display:inline-flex; align-items:center; gap:3px; white-space:nowrap; font-size:11px; }
 +.md-line-control input { width:6.5ch; min-width:6.5ch; flex:none; padding-inline:2px; font-variant-numeric:tabular-nums; box-sizing:content-box; color:inherit; background:var(--surface); border:1px solid var(--border); border-radius:3px; font:inherit; }
-+@media (max-width: 440px) { .md-line-control span { display:none; } }
++#md-spacing-scope { color:var(--text-muted); }
++.md-spacing-reset { font:inherit; color:inherit; background:transparent; border:1px solid var(--border); border-radius:3px; cursor:pointer; white-space:nowrap; }
++.md-spacing-reset:disabled { opacity:.55; cursor:default; }
++@media (max-width: 620px) {
++  .md-spacing-name, .md-spacing-reset span { display:none; }
++  .md-spacing-reset::before { content:'↶'; }
++  .status-right .zoom-slider { width:clamp(30px, 9vw, 75px); }
++  .status-right { gap:3px; }
++}
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..861ec23 100644
 --- a/apps/markdown/src/shared/ipc.ts
