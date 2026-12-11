@@ -2538,7 +2538,7 @@ index 9e79b3e..4f3177b 100644
 +    .catch(() => window.alert('연결 프로그램에서 파일을 열 수 없습니다.'))
 +})
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..2007c04 100644
+index a202798..0fdcae7 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -31,7 +31,7 @@ import {
@@ -2939,7 +2939,7 @@ index a202798..2007c04 100644
  
    // status-bar text statistics: Word's CJK counting rule (asian chars count
    // one by one, non-asian words by whitespace) shared with the docs status bar
-@@ -447,6 +693,22 @@ export default function App() {
+@@ -447,7 +693,27 @@ export default function App() {
        syncSourceFromEditorRef.current()
      },
    })
@@ -2960,9 +2960,14 @@ index a202798..2007c04 100644
 +    },
 +  })
    editorRef.current = editor
++  useEffect(() => () => {
++    document.querySelector<HTMLDialogElement>('dialog.md-chart-dialog[open]')?.close()
++  }, [filePath])
++
    filePathRef.current = filePath
  
-@@ -457,20 +719,56 @@ export default function App() {
+   useEffect(() => {
+@@ -457,20 +723,56 @@ export default function App() {
      })
    }, [editor, spellcheck])
  
@@ -3027,7 +3032,7 @@ index a202798..2007c04 100644
    /**
     * Read `path` and put it on the surface its extension calls for. Shared by
     * the initial load and by a rename that crossed surfaces, so a file cannot
-@@ -495,7 +793,6 @@ export default function App() {
+@@ -495,7 +797,6 @@ export default function App() {
          setDocStats(statsOf(text))
          setFilePath(path)
          setFmText('')
@@ -3035,7 +3040,7 @@ index a202798..2007c04 100644
          setOutlineItems([])
          return
        }
-@@ -523,7 +820,6 @@ export default function App() {
+@@ -523,7 +824,6 @@ export default function App() {
        setFilePath(path)
        const inner = frontmatterInner(envelope.frontmatter)
        setFmText(inner)
@@ -3043,7 +3048,7 @@ index a202798..2007c04 100644
      },
      [editor, roundTripEnabled],
    )
-@@ -539,15 +835,21 @@ export default function App() {
+@@ -539,15 +839,21 @@ export default function App() {
          // any content loads; the original path stays the save target
          const recovered = (await window.markdownApi.recoveryOpen?.()) ?? null
          if (cancelled) return
@@ -3067,7 +3072,7 @@ index a202798..2007c04 100644
          }
          // a new tab that starts with given text (a conversion's result, T17), taken once: unsaved
          const seed = path || recovered ? null : ((await window.markdownApi.takeSeed?.()) ?? null)
-@@ -564,7 +866,11 @@ export default function App() {
+@@ -564,7 +870,11 @@ export default function App() {
          statusRef.current = 'ready'
          setStatus('ready')
          // a restored copy is unsaved work: the file on disk is untouched
@@ -3080,7 +3085,7 @@ index a202798..2007c04 100644
        } catch (err) {
          console.error('[markdown] load failed:', err)
          if (!cancelled) {
-@@ -587,6 +893,24 @@ export default function App() {
+@@ -587,6 +897,24 @@ export default function App() {
      [markDirty],
    )
  
@@ -3105,7 +3110,7 @@ index a202798..2007c04 100644
    /**
     * Write a source-mode file. The text goes to disk exactly as the editor
     * holds it, with the file's own BOM and line endings restored — no markdown
-@@ -664,15 +988,11 @@ export default function App() {
+@@ -664,15 +992,11 @@ export default function App() {
      pendingSourceRef.current = null
      const current = editorRef.current
      if (!current || statusRef.current !== 'ready') return
@@ -3121,7 +3126,7 @@ index a202798..2007c04 100644
    }, [])
  
    const closeSource = useCallback(() => {
-@@ -745,15 +1065,18 @@ export default function App() {
+@@ -745,15 +1069,18 @@ export default function App() {
    // re-parse is debounced; the pane itself updates immediately.
    const onSourceChange = useCallback(
      (text: string) => {
@@ -3140,7 +3145,7 @@ index a202798..2007c04 100644
  
    const onSourceFocusChange = useCallback(() => {
      flushSource()
-@@ -827,9 +1150,14 @@ export default function App() {
+@@ -827,9 +1154,14 @@ export default function App() {
          const imageSources = imageSourcesFromEditor(current)
          // Save As can write the rendered document as a PDF instead; the HTML
          // comes from what is on screen (pending edits included)
@@ -3156,7 +3161,7 @@ index a202798..2007c04 100644
              : undefined
          const result = await window.markdownApi.save({
            text,
-@@ -837,7 +1165,7 @@ export default function App() {
+@@ -837,7 +1169,7 @@ export default function App() {
            mode,
            suggestedName,
            auto,
@@ -3165,7 +3170,7 @@ index a202798..2007c04 100644
          })
          if (result.ok && 'path' in result) {
            // A PDF target is an export of this document: its path, unsaved edits
-@@ -851,6 +1179,10 @@ export default function App() {
+@@ -851,6 +1183,10 @@ export default function App() {
            // keeps its path and unsaved edits like the PDF answer above
            if (result.exportAs) {
              setSaveState('idle')
@@ -3176,7 +3181,7 @@ index a202798..2007c04 100644
              void runExportRef.current(result.exportAs, undefined, result.path)
              return true
            }
-@@ -950,11 +1282,13 @@ export default function App() {
+@@ -950,11 +1286,13 @@ export default function App() {
                ),
              ].map((image) => image.decode().catch(() => {})),
            )
@@ -3191,7 +3196,7 @@ index a202798..2007c04 100644
            )
            if (!result.ok) throw new Error(result.error)
            if ('canceled' in result) {
-@@ -978,10 +1312,12 @@ export default function App() {
+@@ -978,10 +1316,12 @@ export default function App() {
        }
        try {
          if (format === 'pdf') {
@@ -3205,7 +3210,7 @@ index a202798..2007c04 100644
              ...(outPath ? { outPath } : {}),
            })
            if (!result.ok) console.error('[markdown] pdf export failed:', result.error)
-@@ -1099,9 +1435,10 @@ export default function App() {
+@@ -1099,9 +1439,10 @@ export default function App() {
      } else {
        selectionRoot = selectionPrintRoot(current.view)
      }
@@ -3218,7 +3223,7 @@ index a202798..2007c04 100644
        title,
      }
    }, [sourceMode])
-@@ -1126,7 +1463,7 @@ export default function App() {
+@@ -1126,7 +1467,7 @@ export default function App() {
          editor: {
            html: snap.html,
            pages: null,
@@ -3227,7 +3232,7 @@ index a202798..2007c04 100644
            name: snap.title,
          },
          job: { deviceName: '', copies: 1, collate: true, duplex: 'simplex' },
-@@ -1148,7 +1485,7 @@ export default function App() {
+@@ -1148,7 +1489,7 @@ export default function App() {
      try {
        const res = await window.markdownApi.renderPrintPreview({
          html: snap.html,
@@ -3236,7 +3241,7 @@ index a202798..2007c04 100644
        })
        if (!res.ok) return null
        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-@@ -1161,20 +1498,142 @@ export default function App() {
+@@ -1161,20 +1502,142 @@ export default function App() {
      }
    }, [buildMarkdownPrintSnapshot])
  
@@ -3385,7 +3390,7 @@ index a202798..2007c04 100644
  
    useEffect(() => {
      const offSave = window.markdownApi.onSaveRequest((mode) => {
-@@ -1276,7 +1735,7 @@ export default function App() {
+@@ -1276,7 +1739,7 @@ export default function App() {
        } else if (key === 'o' && event.shiftKey) {
          // VS Code's document-symbol shortcut: the heading outline
          event.preventDefault()
@@ -3394,7 +3399,7 @@ index a202798..2007c04 100644
        } else if (key === '=' || key === '+') {
          event.preventDefault()
          zoomIn()
-@@ -1408,14 +1867,25 @@ export default function App() {
+@@ -1408,14 +1871,25 @@ export default function App() {
      current.view.dispatch(current.state.tr.setSelection(selection).scrollIntoView())
      current.view.focus()
    }, [])
@@ -3425,7 +3430,7 @@ index a202798..2007c04 100644
    const askSendNow = useCallback((text: string): void => {
      setAiOpen(true)
      setAiPreset((prev) => ({ text, nonce: (prev?.nonce ?? 0) + 1 }))
-@@ -1428,7 +1898,6 @@ export default function App() {
+@@ -1428,7 +1902,6 @@ export default function App() {
      getFrontmatter: () => frontmatterInner(envelopeRef.current.frontmatter),
      setFrontmatter: (inner) => {
        onFrontmatterChange(inner)
@@ -3433,7 +3438,7 @@ index a202798..2007c04 100644
      },
      // snapshots carry body + the raw frontmatter block (structured, no
      // file-text round-trip) so a rollback also reverts set_frontmatter and
-@@ -1443,7 +1912,6 @@ export default function App() {
+@@ -1443,7 +1916,6 @@ export default function App() {
        envelopeRef.current.frontmatter = snapshot.frontmatter
        const inner = frontmatterInner(snapshot.frontmatter)
        setFmText(inner)
@@ -3441,7 +3446,7 @@ index a202798..2007c04 100644
        current.commands.setContent(snapshot.body, { contentType: 'markdown' })
        sourceMapRef.current = buildSourceMap(current, current.state.doc, snapshot.body)
        markDirty()
-@@ -1456,7 +1924,256 @@ export default function App() {
+@@ -1456,7 +1928,256 @@ export default function App() {
      },
    }
  
@@ -3698,7 +3703,7 @@ index a202798..2007c04 100644
    /**
     * The document as a skill's template (spec 5.7): a .md, .markdown or .txt
     * file, or a new one, as a save would write it now. A redaction mark the
-@@ -1514,9 +2231,14 @@ export default function App() {
+@@ -1514,9 +2235,14 @@ export default function App() {
      replaceAll: t('replaceAll'),
    }
  
@@ -3713,7 +3718,7 @@ index a202798..2007c04 100644
          <div className="center-note">{t('loadError')}</div>
        </div>
      )
-@@ -1524,13 +2246,22 @@ export default function App() {
+@@ -1524,13 +2250,22 @@ export default function App() {
  
    return (
      <div className={`app${presenting ? ' md-presenting' : ''}`}>
@@ -3736,7 +3741,7 @@ index a202798..2007c04 100644
          autoSave={autoSave}
          onToggleAutoSave={setAutoSave}
          imageEnabled={Boolean(filePath)}
-@@ -1539,18 +2270,40 @@ export default function App() {
+@@ -1539,18 +2274,40 @@ export default function App() {
          editorFont={editorFont}
          onEditorFont={pickEditorFont}
          onInsertImage={insertImage}
@@ -3787,7 +3792,7 @@ index a202798..2007c04 100644
          onCopyBlockLink={() => editor?.commands.copyBlockLink()}
          spellcheck={spellcheck}
          onToggleSpellcheck={() => setSpellcheck((v) => !v)}
-@@ -1573,9 +2326,17 @@ export default function App() {
+@@ -1573,9 +2330,17 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -3806,7 +3811,7 @@ index a202798..2007c04 100644
          {aiOn && (
            <div
              className={`ai-dock${aiPanelOpen ? '' : ' collapsed'}${
-@@ -1611,23 +2372,21 @@ export default function App() {
+@@ -1611,23 +2376,21 @@ export default function App() {
              )}
            </div>
          )}
@@ -3843,7 +3848,7 @@ index a202798..2007c04 100644
          <div className="app-content">
            {showFind && findTarget && (
              <FindPanel
-@@ -1643,6 +2402,37 @@ export default function App() {
+@@ -1643,6 +2406,37 @@ export default function App() {
                editor still owns a live ProseMirror view, and unmounting
                EditorContent tears it down, so the canvas stays mounted and only
                hidden while SourcePane sits beside it. */}
@@ -3881,7 +3886,7 @@ index a202798..2007c04 100644
            {sourceMode ? (
              <div className="source-editor">
                <PlainTextEditor
-@@ -1658,25 +2448,107 @@ export default function App() {
+@@ -1658,25 +2452,107 @@ export default function App() {
                />
              </div>
            ) : (
@@ -3995,7 +4000,7 @@ index a202798..2007c04 100644
            <footer className="status-bar">
              <div className="status-left">
                {quickPrintNotice && (
-@@ -1696,6 +2568,16 @@ export default function App() {
+@@ -1696,6 +2572,16 @@ export default function App() {
                    {t('statusChars', {
                      n: docStats.chars,
                    })}
@@ -4012,7 +4017,7 @@ index a202798..2007c04 100644
                  </span>
                )}
              </div>
-@@ -1703,6 +2585,24 @@ export default function App() {
+@@ -1703,6 +2589,24 @@ export default function App() {
                {statusText && (
                  <span className={`status-save status-${saveState}`}>{statusText}</span>
                )}
@@ -4037,7 +4042,7 @@ index a202798..2007c04 100644
                <button
                  type="button"
                  className="zoom-btn"
-@@ -1735,6 +2635,19 @@ export default function App() {
+@@ -1735,6 +2639,19 @@ export default function App() {
              </div>
            </footer>
          </div>
@@ -4057,7 +4062,7 @@ index a202798..2007c04 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1748,16 +2661,6 @@ export default function App() {
+@@ -1748,16 +2665,6 @@ export default function App() {
        )}
        <RedactMenu editor={editor} enabled={redactEnabled && aiOn} />
        <ToastHost />
@@ -4074,7 +4079,7 @@ index a202798..2007c04 100644
        {imageHostOpen && (
          <ImageHostDialog onClose={() => setImageHostOpen(false)} onSaved={() => {}} />
        )}
-@@ -1781,6 +2684,76 @@ export default function App() {
+@@ -1781,6 +2688,76 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -4151,7 +4156,7 @@ index a202798..2007c04 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2771,7 @@ export default function App() {
+@@ -1798,6 +2775,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -21643,10 +21648,10 @@ index 0000000..2c43c49
 +}
 diff --git a/apps/markdown/src/renderer/editor/tableChartView.ts b/apps/markdown/src/renderer/editor/tableChartView.ts
 new file mode 100644
-index 0000000..dd923ec
+index 0000000..e57928e
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/tableChartView.ts
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,324 @@
 +import { TableView } from '@tiptap/extension-table'
 +import type { Node as PMNode } from '@tiptap/pm/model'
 +import type { EditorView } from '@tiptap/pm/view'
@@ -21668,10 +21673,46 @@ index 0000000..dd923ec
 +  return el
 +}
 +
++// Keep the preview within the editor window as its contents or the viewport resize.
++function positionPopup(dialog: HTMLDialogElement, handle: HTMLElement, source: HTMLElement) {
++  const gap = 8
++  const bounds = source.getBoundingClientRect()
++  const rightSpace = window.innerWidth - bounds.right
++  const x = rightSpace >= dialog.offsetWidth + gap || rightSpace >= bounds.left
++    ? Math.max(bounds.right + gap, window.innerWidth - dialog.offsetWidth - gap)
++    : gap
++  function move(x: number, y: number) {
++    dialog.style.left = Math.max(gap, Math.min(x, window.innerWidth - gap - dialog.offsetWidth)) + 'px'
++    dialog.style.top = Math.max(gap, Math.min(y, window.innerHeight - gap - dialog.offsetHeight)) + 'px'
++  }
++  move(x, bounds.top)
++  let drag: { id: number; dx: number; dy: number } | undefined
++  handle.onpointerdown = event => {
++    if (event.button !== 0 || !event.isPrimary) return
++    const box = dialog.getBoundingClientRect()
++    drag = { id:event.pointerId, dx:event.clientX-box.left, dy:event.clientY-box.top }
++    handle.setPointerCapture(event.pointerId)
++    event.preventDefault()
++  }
++  handle.onpointermove = event => {
++    if (drag?.id === event.pointerId) move(event.clientX-drag.dx, event.clientY-drag.dy)
++  }
++  handle.onlostpointercapture = () => { drag = undefined }
++  const clamp = () => { if (dialog.open) move(dialog.offsetLeft, dialog.offsetTop) }
++  const observer = new ResizeObserver(clamp)
++  observer.observe(dialog)
++  window.addEventListener('resize', clamp)
++  dialog.addEventListener('close', () => {
++    observer.disconnect()
++    window.removeEventListener('resize', clamp)
++  }, {once:true})
++}
++
 +export class ChartTableView extends TableView {
 +  private toolbar = document.createElement('div')
 +  private plot = document.createElement('div')
 +  private dialog?: HTMLDialogElement
++  private syncPreview?: () => void
 +  constructor(
 +    node: PMNode,
 +    width: number,
@@ -21714,6 +21755,7 @@ index 0000000..dd923ec
 +    const old = this.node
 +    if (!super.update(node)) return false
 +    if (old !== node && (old.attrs.mangoChart || node.attrs.mangoChart)) this.refresh()
++    if (old.content !== node.content) this.syncPreview?.()
 +    return true
 +  }
 +  stopEvent(event: Event) {
@@ -21723,11 +21765,16 @@ index 0000000..dd923ec
 +    )
 +  }
 +  destroy() {
++    this.dialog?.close()
 +    this.dialog?.remove()
 +  }
 +  private settings() {
-+    if (this.dialog?.open) return
-+    const data = tableData(this.node)
++    if (this.dialog?.open) {
++      this.dialog.focus()
++      return
++    }
++    document.querySelector<HTMLDialogElement>('dialog.md-chart-dialog[open]')?.close()
++    let data = tableData(this.node)
 +    let draft: ChartConfig = {
 +      ...(this.node.attrs.mangoChart ?? defaultChart(data)),
 +      view: 'chart',
@@ -21738,6 +21785,16 @@ index 0000000..dd923ec
 +    dialog.setAttribute('aria-label', '차트 설정')
 +    const title = document.createElement('h2')
 +    title.textContent = '차트 설정'
++    title.title = '제목줄을 끌어 이동'
++    const header = document.createElement('header')
++    header.className = 'md-chart-titlebar'
++    const dismiss = button('×', () => dialog.close())
++    dismiss.setAttribute('aria-label','차트 설정 닫기')
++    header.append(title,dismiss)
++    dialog.tabIndex = -1
++    dialog.addEventListener('keydown', e => {
++      if (e.key === 'Escape') { e.stopPropagation(); dialog.close() }
++    })
 +    const fields = document.createElement('div'),
 +      preview = document.createElement('div'),
 +      actions = document.createElement('div')
@@ -21891,23 +21948,32 @@ index 0000000..dd923ec
 +          fields,
 +        )
 +    }
++    this.syncPreview = () => {
++      const next = tableData(this.node)
++      const changed = next.columns.length !== data.columns.length ||
++        next.columns.some((c,i) => c.key !== data.columns[i]?.key)
++      data = next
++      if (changed) build()
++      draw()
++    }
 +    build()
 +    draw()
 +    actions.append(
 +      button('취소', () => dialog.close()),
 +      apply,
 +    )
-+    dialog.append(title, fields, preview, actions)
++    dialog.append(header, fields, preview, actions)
 +    document.body.append(dialog)
 +    dialog.addEventListener(
 +      'close',
 +      () => {
 +        dialog.remove()
-+        this.dialog = undefined
++        if (this.dialog === dialog) { this.dialog = undefined; this.syncPreview = undefined }
 +      },
 +      { once: true },
 +    )
-+    dialog.showModal()
++    dialog.show()
++    positionPopup(dialog, title, this.dom)
 +  }
 +}
 diff --git a/apps/markdown/src/renderer/editor/tableSortFilter.ts b/apps/markdown/src/renderer/editor/tableSortFilter.ts
@@ -24221,7 +24287,7 @@ index 0000000..cc522c5
 +}
 +
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..a98a13a 100644
+index 3226442..cab3fe7 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -24661,7 +24727,7 @@ index 3226442..a98a13a 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4527,4095 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4527,4097 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -28748,9 +28814,11 @@ index 3226442..a98a13a 100644
 +.tableWrapper > table[hidden],.md-table-chart-plot[hidden] { display:none!important; }
 +.md-table-figure { color:var(--text); min-width:0; }
 +.md-table-figure figcaption { font-size:1em; font-weight:600; margin-bottom:6px; }
-+.md-chart-dialog { box-sizing:border-box; width:min(620px,96vw); max-height:90vh; overflow:auto; padding:20px; color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:8px; }
-+.md-chart-dialog::backdrop { background:#0005; }
-+.md-chart-dialog h2 { margin:0 0 12px; font-size:18px; }
++.md-chart-dialog { position:fixed; inset:auto; margin:0; z-index:1000; box-shadow:0 8px 32px #0003; box-sizing:border-box; width:min(520px,calc(100vw - 16px)); max-height:calc(100vh - 16px); overflow:auto; padding:20px; color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:8px; }
++.md-chart-titlebar { position:sticky; top:-20px; z-index:1; display:flex; align-items:center; background:var(--surface); margin:-20px -20px 12px; padding:0 12px 0 18px; border-bottom:1px solid var(--border); }
++.md-chart-titlebar h2 { flex:1; margin:0; padding:11px 0; font-size:16px; cursor:grab; user-select:none; touch-action:none; }
++.md-chart-titlebar h2:active { cursor:grabbing; }
++.md-chart-titlebar button { font:inherit; font-size:20px; border:0; color:inherit; background:transparent; cursor:pointer; }
 +.md-chart-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr)); gap:8px 14px; font-size:12px; }
 +.md-chart-fields > label { display:flex; align-items:center; gap:6px; }
 +.md-chart-fields select,.md-chart-fields input:not([type=checkbox]) { flex:1; min-width:0; color:inherit; background:var(--surface); border:1px solid var(--border); padding:4px; border-radius:4px; }
