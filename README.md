@@ -1,12 +1,16 @@
-# MangoMD
+# <img src="assets/MangoMD.svg" width="42" height="42" alt=""> MangoMD
 
-Windows x64에서 Markdown 문서를 읽고 편집하는 설치형 앱입니다. Electron, React, TipTap(ProseMirror), Marked, KaTeX, Mermaid 등 다양한 오픈소스 프로젝트를 기반으로 구축·발전시켰으며, AI 대화·로그인·외부 전송 없이 로컬에서 깔끔하게 동작합니다.
+Windows x64용 로컬 Markdown 편집기입니다. 파일명과 본문을 검색하고, 문서를 탭이나 분할 창으로 나란히 보며 편집할 수 있습니다. 표는 원본 데이터를 유지하면서 12가지 차트로 표시할 수 있으며, 연결된 노트는 그래프로 탐색합니다. 편집 용지를 설정한 후 인쇄하거나 PDF·Word·ODT·PNG로 내보낼 수 있습니다.
+
+[공식 다운로드 페이지](https://mangomd.vercel.app/) · [최신 Windows 릴리스](https://github.com/myflair77/MangoMD/releases/latest)
+
+설치 후 **도움말 → MangoMD 사용 가이드**를 누르면 가이드와 독서 모임 실습 자료가 앱 안에서 열립니다.
 
 ## 설치
 
 Windows 탐색기에서 `.md` 또는 `.markdown` 파일을 우클릭하면 **MangoMD로 열기**와 **MangoMD로 PDF 변환**을 사용할 수 있습니다. Windows 11 간소화 메뉴에서는 **더 많은 옵션 표시**를 누르세요.
 
-`release/MangoMD-Setup-0.1.0-x64.exe`를 실행하세요. 설치 후 시작 메뉴의 MangoMD에서 문서를 열거나 `.md`, `.markdown`, `.txt`, `.json` 파일을 시작 화면에 끌어다 놓을 수 있습니다. 여러 문서는 각각의 창으로 열립니다.
+다운로드한 `MangoMD-Setup-<버전>-x64.exe`를 실행하세요. 설치 후 시작 메뉴의 MangoMD에서 문서를 열거나 `.md`, `.markdown`, `.txt`, `.json` 파일을 시작 화면에 끌어다 놓을 수 있습니다. 문서 탭은 우측·하단으로 분할하거나 새 창으로 이동할 수 있습니다.
 
 설치 시 Windows **연결 프로그램**의 `.md`·`.markdown` 앱 후보에 MangoMD가 등록됩니다. 수동 설치의 마지막 화면에는 **Markdown 기본 앱 선택하기 (Windows 설정 열기)**가 기본으로 체크되어 있습니다. **마침**을 누르면 Windows 설정에서 기본 Markdown 앱을 선택할 수 있습니다. 앱 내 자동 업데이트와 무인 설치는 이 화면을 건너뜁니다. 기본 앱은 앱의 **설정 → Windows 기본 Markdown 앱 설정…**에서도 언제든 변경할 수 있습니다.
 

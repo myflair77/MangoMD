@@ -4,7 +4,7 @@
 !define MANGO_MD_KEY "Software\Classes\${MANGO_MD_ID}"
 !define MANGO_OPEN '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "%1"'
 !define MANGO_PDF_CMD '"$INSTDIR\${APP_EXECUTABLE_FILENAME}" "--mango-export-pdf=%1"'
-!define MANGO_ICON '"$INSTDIR\${APP_EXECUTABLE_FILENAME}",0'
+!define MANGO_ICON '"$INSTDIR\resources\MangoMD-${VERSION}.ico",0'
 
 !macro customHeader
   LangString mangoDefaultMdLabel ${LANG_KOREAN} "Markdown 기본 앱 선택하기 (Windows 설정 열기)"

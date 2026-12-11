@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="MangoMD는 내 PC에서 순수 Markdown 문서를 작성하고, 한글·워드·노션·옵시디언의 핵심 기능을 하나로 통합해 PDF·Word·ODT로 변환하는 Windows 설치형 앱입니다.">
-  <link rel="icon" href="./assets/icon.png?v=@@VERSION@@">
+  <meta name="description" content="Windows용 MangoMD로 Markdown 문서를 편집하고, 표를 차트로 바꾸고, 연결된 노트를 탐색하세요. 설치 파일에는 오프라인 사용 가이드와 실습 자료가 포함됩니다.">
+  <link rel="icon" href="./assets/favicon.ico?v=@@VERSION@@">
   <link rel="stylesheet" href="./assets/page.css">
   <script src="./assets/feedback.js" defer></script>
   <title>MangoMD 다운로드 · Windows용 Markdown 뷰어와 편집기</title>
@@ -14,9 +14,8 @@
     <div class="wrap header-inner">
       <a class="brand" href="#top"><img src="./assets/icon.png?v=@@VERSION@@" width="44" height="44" alt="">Mango<span>MD</span></a>
       <nav aria-label="페이지 메뉴">
-        <a href="#overview">한눈에 보기</a>
-        <a href="#guide">화면 가이드</a>
-        <a href="#workflow">워크플로우</a>
+        <a href="#overview">주요 기능</a>
+        <a href="#guide">첫 사용 가이드</a>
         <a href="#shortcuts">단축키</a>
         <a href="#install">설치·업데이트</a>
         <a href="#feedback">문의·건의</a>
@@ -25,181 +24,48 @@
   </header>
 
   <main id="top">
-    <!-- Hero Section (2-column with live workspace showcase) -->
     <section class="hero wrap" aria-labelledby="title">
       <div class="intro">
-        <span class="eyebrow">Windows용 로컬 Markdown 올인원 에디터</span>
-        <h1 id="title">Markdown 작성부터<br>출판·지식 연결까지<br><span>내 PC에서.</span></h1>
-        <p><strong>MangoMD</strong>는 순수 <code>.md</code> 표준을 지키면서 <strong>한글·MS 워드·노션·옵시디언</strong>의 핵심 기능을 하나로 담은 로컬 편집기입니다. 클라우드 업로드나 로그인 없이 표·수식·다이어그램·로컬 그래프를 편집하고, PDF·Word·ODT·이미지로 바로 내보내세요.</p>
+        <h1 id="title">내 PC의 Markdown 문서를<br><span>쓰고, 연결하고, 인쇄하세요.</span></h1>
+        <p>MangoMD는 Windows에서 <code>.md</code> 파일을 열고 편집하는 프로그램입니다. 글을 쓰다가 표를 차트로 바꾸고, 관련 노트를 따라가고, 용지에 맞춰 결과를 출력할 수 있습니다.</p>
         <a class="button" href="@@URL@@"><span aria-hidden="true">↓</span> Windows 설치 파일 다운로드</a>
         <div class="meta">Windows x64 <i>·</i> 버전 @@VERSION@@ <i>·</i> @@SIZE@@ MB</div>
-        <ul class="trust-badges" aria-label="핵심 특징">
-          <li>100% 내 PC 로컬 처리</li>
-          <li>순수 .md 표준 호환</li>
-          <li>로그인·클라우드 전송 없음</li>
-          <li>무료 오픈소스 (Apache 2.0)</li>
-        </ul>
       </div>
       <figure class="hero-shot">
-        <a href="./assets/hero-workspace.svg" target="_blank" rel="noopener" aria-label="MangoMD 워크스페이스 화면 크게 보기">
-          <div class="window-bar" aria-hidden="true">
-            <img src="./assets/icon.png?v=@@VERSION@@" width="17" height="17" alt="">
-            <span>2026_실무_가이드.md — MangoMD</span>
-          </div>
-          <img class="editor" src="./assets/hero-workspace.svg" width="1040" height="660" alt="MangoMD 전체 작업 화면. 상단 4탭 리본 메뉴, 좌측 접이식 파일 탐색기, 중앙 A4 쪽 보기 문서(콜아웃·표 자동 합계·PDF 미리보기), 우측 통합 인스펙터 패널의 로컬 그래프가 배치되어 있습니다.">
-        </a>
-        <figcaption>
-          <span>4탭 리본 · 좌측 탐색기 · A4 쪽 보기 · 우측 로컬 그래프를 한 화면에</span>
-          <a href="./assets/hero-workspace.svg" target="_blank" rel="noopener">크게 보기 ↗</a>
-        </figcaption>
+        <a href="./assets/editor-reading.png" target="_blank" rel="noopener"><img class="editor" src="./assets/editor-reading.png" alt="MangoMD 편집기에서 책갈피 독서 모임의 독서량을 차트로 표시한 화면"></a>
+        <figcaption><span>책갈피 독서 모임 예제로 본 실제 편집 화면</span><a href="./assets/editor-reading.png" target="_blank" rel="noopener">크게 보기 ↗</a></figcaption>
       </figure>
     </section>
-
-    <!-- Infographic 1: 4-in-1 Architecture -->
-    <section class="infographic-band" id="overview" aria-labelledby="overview-title">
-      <div class="wrap">
-        <div class="section-head">
-          <span class="section-kicker">INFOGRAPHIC · 한눈에 보는 구성</span>
-          <h2 id="overview-title">순수 <code>.md</code> 파일 하나로 누리는 4가지 문서 감각</h2>
-          <p class="section-desc">특수한 독자 포맷이 아닙니다. 언제든 메모장이나 GitHub, Obsidian에서 그대로 열 수 있는 순수 Markdown 파일을 중심으로, 실무에 꼭 필요한 편집·인쇄·지식 연결 도구를 조화롭게 담았습니다.</p>
-        </div>
-        <figure class="infographic-frame">
-          <a href="./assets/infographic-4in1.svg" target="_blank" rel="noopener" aria-label="MangoMD 4-in-1 아키텍처 인포그래픽 크게 보기">
-            <img src="./assets/infographic-4in1.svg" width="1120" height="430" loading="lazy" alt="중앙의 순수 .md 파일을 중심으로 한글(HWP) 감각, MS Word 감각, Notion 감각, Obsidian 감각 기능이 연결된 MangoMD 아키텍처 인포그래픽">
-          </a>
-        </figure>
+    <section id="overview" class="guide"><div class="wrap">
+      <div class="section-head"><h2>문서 작업에 필요한 기능</h2></div>
+      <div class="cards">
+        <article class="card"><h3>문서 쓰기와 화면 분할</h3><p>홈 리본에서 글자와 문단에 서식을 적용하고, 삽입 탭에서 이미지·표·수식·Mermaid 흐름도를 넣으세요. 소스 모드에서는 Markdown 원문을 편집합니다. 같은 문서를 오른쪽이나 아래로 분할하면 각 영역에서 다른 위치를 보면서 수정할 수 있습니다.</p></article>
+        <article class="card"><h3>파일 찾기와 내용 검색</h3><p>왼쪽 패널에서 파일명과 본문을 각각 검색합니다. <code>or</code>, <code>&amp;</code>, <code>!</code> 조건과 대소문자 구분을 조합할 수 있습니다. 모든 문서 검색 결과는 파일별로 모아 표시하며, 결과를 누르면 해당 문단으로 이동합니다.</p></article>
+        <article class="card"><h3>표에서 만드는 12종 차트</h3><p>막대·꺾은선·도넛·히트맵 등으로 표를 시각화하세요. 같은 표에 여러 보기를 만들고 공통 필터로 함께 비교할 수 있습니다. 막대나 점을 누르면 집계에 사용된 행이 열립니다. 표로 돌아가 숫자를 고치면 차트에도 반영됩니다.</p></article>
+        <article class="card"><h3>그림과 차트 배치</h3><p>그림이나 차트를 선택하고 홈 탭에서 왼쪽·가운데·오른쪽 맞춤을 누르세요. 이미지의 모서리를 끌면 비율을 유지하며 확대됩니다. 차트는 글자 크기를 유지하면서 폭과 높이를 바꿀 수 있고, PNG로 복사하거나 SVG로 저장할 수 있습니다.</p></article>
+        <article class="card"><h3>속성·태그와 노트 연결</h3><p>문서 상단에서 날짜·숫자·목록·태그를 편집하세요. 오른쪽 패널에서는 속성과 태그별 문서 수를 찾고, 개요로 긴 글을 탐색합니다. 그래프는 링크를 따라 최대 5단계까지 펼쳐지며, 새 창에서 노드를 끌거나 화면에 맞춰 볼 수 있습니다.</p></article>
+        <article class="card"><h3>용지 설정과 출력</h3><p>용지 크기·방향·여백을 정하고 미리보기에서 마지막 쪽까지 확인하세요. 하단 줄 간격 조절기로 문서 전체 또는 선택한 문단의 간격을 바꿀 수 있습니다. 문서는 PDF·Word·ODT 또는 쪽 이미지로 내보낼 수 있습니다.</p></article>
       </div>
-    </section>
-
-    <!-- Visual Feature Guide (6 illustrated cards like MangoPDF) -->
-    <section class="guide" id="guide" aria-labelledby="guide-title">
-      <div class="wrap">
-        <div class="section-head">
-          <span class="section-kicker">FEATURE GUIDE · 화면으로 보는 사용법</span>
-          <h2 id="guide-title">실무에서 바로 쓰는 핵심 기능 6가지</h2>
-          <p class="guide-hint">각 그림을 클릭하면 새 탭에서 크게 볼 수 있습니다.</p>
-        </div>
-        <div class="cards">
-          <article class="card">
-            <h3>블록 편집 · 원문 소스 · 실시간 분할 보기</h3>
-            <p>보이는 그대로 편집하는 <strong>WYSIWYG 블록 편집</strong>과 <strong>Markdown 소스 모드</strong>(<kbd>Ctrl</kbd>+<kbd>E</kbd>)를 자유롭게 전환합니다. <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>를 누르면 좌우 분할 화면에서 실시간 동기화 편집이 가능하며, <kbd>Ctrl</kbd>+<kbd>K</kbd> 명령 팔레트로 모든 기능을 즉시 검색·실행할 수 있습니다.</p>
-            <figure>
-              <div class="stage">
-                <a href="./assets/guide-ribbon-split.svg" target="_blank" rel="noopener" aria-label="실시간 분할 보기와 명령 팔레트 확대">
-                  <img src="./assets/guide-ribbon-split.svg" width="560" height="220" loading="lazy" alt="왼쪽 Markdown 원문과 오른쪽 블록 편집 화면이 실시간으로 동기화되는 분할 보기 화면">
-                </a>
-              </div>
-              <figcaption>원문 보기(Ctrl+E)에서도 찾기·바꾸기(Ctrl+H)가 그대로 동작합니다.</figcaption>
-            </figure>
-          </article>
-
-          <article class="card">
-            <h3>한글·워드급 A4 쪽 보기 &amp; 표 자동 집계</h3>
-            <p><strong>쪽</strong> 탭에서 <strong>A4·B5·Letter 쪽 보기</strong>, 여백, 줄 간격(140~200%), 1쪽 맞추기, 워터마크, 머리말·꼬리말과 강제 쪽 나누기를 설정할 수 있습니다. 표 안의 숫자 열을 선택하면 <strong>합계·평균·개수</strong>를 실시간으로 보여주고, 클릭 한 번으로 요약 행을 삽입합니다.</p>
-            <figure>
-              <div class="stage">
-                <a href="./assets/guide-pageview.svg" target="_blank" rel="noopener" aria-label="A4 쪽 보기 및 표 자동 집계 확대">
-                  <img src="./assets/guide-pageview.svg" width="560" height="220" loading="lazy" alt="워터마크, 머리말·꼬리말, 쪽 나누기, 표 합계 요약 행이 적용된 A4 쪽 보기 미리보기">
-                </a>
-              </div>
-              <figcaption>서식 복사(Alt+C), 집중 모드, 타자기 스크롤까지 기본 지원합니다.</figcaption>
-            </figure>
-          </article>
-
-          <article class="card">
-            <h3>노션 스타일 블록 · 수식 · 다이어그램</h3>
-            <p>문서 어디서나 <code>/</code>를 입력하면 <strong>콜아웃(<code>[!NOTE]</code>·<code>[!WARNING]</code>)</strong>, <strong>토글 접기</strong>, <strong>KaTeX 수식</strong>, <strong>Mermaid 다이어그램</strong>, <strong>문서 템플릿 5종</strong>(회의록·업무보고·프로젝트 기획 등)을 바로 삽입할 수 있습니다. 긴 문서는 제목 왼쪽 화살표로 섹션별 접기도 가능합니다.</p>
-            <figure>
-              <div class="stage">
-                <a href="./assets/guide-blocks.svg" target="_blank" rel="noopener" aria-label="슬래시 명령과 콜아웃·다이어그램 블록 확대">
-                  <img src="./assets/guide-blocks.svg" width="560" height="220" loading="lazy" alt="슬래시 메뉴와 콜아웃 박스, Mermaid 순서도, 제목 접기 및 이미지 크기 프리셋 화면">
-                </a>
-              </div>
-              <figcaption>이미지를 클릭하면 25%·50%·75%·100% 너비와 좌/중/우 정렬을 바로 조절할 수 있습니다.</figcaption>
-            </figure>
-          </article>
-
-          <article class="card">
-            <h3>오른쪽 통합 패널 · 백/아웃고잉 링크 · 로컬 그래프</h3>
-            <p>문서 상단의 <strong>문서 속성</strong> 제목을 눌러 속성을 접고 펼 수 있습니다. 펼친 상태에서 태그와 날짜, 숫자 등 유형별 값을 편집합니다. <strong>우측 사이드패널</strong>(마우스 드래그 폭 조절 지원)에서는 <strong>속성 · 태그 · 링크(백링크 + 아웃고잉 링크) · 로컬 그래프</strong>를 한곳에서 탐색합니다. 태그 탭에서는 태그별 문서 수를 비교하고, 이름 검색과 계층 설정으로 관련 문서를 찾을 수 있습니다. 태그를 다른 태그에 끌어 놓으면 변경할 문서 수를 확인한 뒤 YAML과 본문 태그를 함께 이동합니다. 양쪽 사이드패널은 창 가장자리의 화살표로 열고 접습니다. 로컬 그래프의 <strong>연결 깊이</strong>에 마우스를 올려 1~5단계를 선택할 수 있습니다. 그래프 우측 상단의 새 창 버튼으로 그래프만 크게 볼 수 있습니다. 노드나 배경을 끌어 배치를 조정하고 <strong>화면에 맞춤</strong>을 누르면 연결과 이름표가 한눈에 들어옵니다.</p>
-            <figure>
-              <div class="stage">
-                <a href="./assets/guide-inspector.svg" target="_blank" rel="noopener" aria-label="오른쪽 통합 패널과 로컬 그래프 확대">
-                  <img src="./assets/guide-inspector.svg" width="560" height="220" loading="lazy" alt="속성·태그·링크(백링크/아웃고잉)·그래프 4개 탭과 드래그 너비 조절을 지원하는 오른쪽 통합 패널">
-                </a>
-              </div>
-              <figcaption>왼쪽 경계를 드래그해 패널 폭을 조절하고, 더블클릭으로 기본 너비로 되돌릴 수 있습니다.</figcaption>
-            </figure>
-          </article>
-
-          <article class="card">
-            <h3>접이식 파일 탐색기 · 빠른 열기 · 버전 기록</h3>
-            <p><kbd>Ctrl</kbd>+<kbd>\</kbd>로 좌측 <strong>로컬 폴더 탐색기</strong>를 열고 닫을 수 있으며, <kbd>Ctrl</kbd>+<kbd>O</kbd> <strong>빠른 열기</strong>로 볼트 안의 어떤 노트든 초성·부분 일치로 즉시 찾아 엽니다. 저장할 때마다 로컬에 자동 보관되는 <strong>버전 기록</strong>에서 줄 단위 변경점(Diff)을 비교하고 안전하게 복원할 수 있습니다.</p>
-            <figure>
-              <div class="stage">
-                <a href="./assets/guide-vault.svg" target="_blank" rel="noopener" aria-label="빠른 열기와 로컬 버전 기록 Diff 확대">
-                  <img src="./assets/guide-vault.svg" width="560" height="220" loading="lazy" alt="빠른 문서 열기 검색 모달과 저장 스냅샷의 줄 단위 Diff 비교 및 복원 화면">
-                </a>
-              </div>
-              <figcaption>문서당 최대 20개의 로컬 스냅샷이 자동 기록되어 실수로 지운 내용도 안전합니다.</figcaption>
-            </figure>
-          </article>
-
-          <article class="card">
-            <h3>탐색기 우클릭 &amp; 5종 포맷 원클릭 변환</h3>
-            <p>Windows 탐색기에서 <code>.md</code> 파일을 우클릭해 <strong>MangoMD로 열기</strong> 또는 <strong>MangoMD로 PDF 변환</strong>을 바로 실행할 수 있습니다. 앱의 <strong>파일 → 내보내기</strong>에서는 <strong>PDF · Word(DOCX) · ODT · 쪽 이미지(PNG)</strong> 변환과 메일·블로그용 <strong>서식 유지 HTML 복사</strong>를 지원합니다.</p>
-            <figure>
-              <div class="stage">
-                <a href="./assets/guide-export.svg" target="_blank" rel="noopener" aria-label="탐색기 우클릭과 5종 포맷 변환 확대">
-                  <img src="./assets/guide-export.svg" width="560" height="220" loading="lazy" alt="Windows 탐색기 우클릭 메뉴에서 PDF, Word DOCX, ODT, PNG, HTML 서식 복사로 변환되는 흐름도">
-                </a>
-              </div>
-              <figcaption>용량 제한 없이 대용량 PDF도 카드 안에서 페이지 넘김 미리보기가 가능하며, 다른 폴더 PDF는 안내에 따라 쉽게 표시할 수 있습니다.</figcaption>
-            </figure>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- Infographic 2: 3-Step Workflow -->
-    <section class="infographic-band workflow-band" id="workflow" aria-labelledby="workflow-title">
-      <div class="wrap">
-        <div class="section-head">
-          <span class="section-kicker">WORKFLOW · 3단계 문서 흐름</span>
-          <h2 id="workflow-title">작성부터 정리·공유까지, 인터넷 없이 내 PC에서 완결</h2>
-        </div>
-        <figure class="infographic-frame">
-          <a href="./assets/infographic-workflow.svg" target="_blank" rel="noopener" aria-label="3단계 로컬 워크플로우 인포그래픽 크게 보기">
-            <img src="./assets/infographic-workflow.svg" width="1120" height="220" loading="lazy" alt="1단계 빠른 작성 및 구조화, 2단계 지식 연결 및 정밀 편집, 3단계 원클릭 변환 및 배포로 이어지는 3단계 워크플로우 인포그래픽">
-          </a>
-        </figure>
-      </div>
-    </section>
-
-    <!-- Essential Shortcuts Reference -->
-    <section class="shortcuts wrap" id="shortcuts" aria-labelledby="shortcuts-title">
-      <div class="section-head">
-        <span class="section-kicker">QUICK REFERENCE · 자주 쓰는 단축키</span>
-        <h2 id="shortcuts-title">손에 익으면 훨씬 빨라지는 핵심 단축키</h2>
-      </div>
+    </div></section>
+    <section id="guide" class="install wrap"><h2>설치 후 첫 문서 열기</h2><div>
+      <p><strong>1. 도움말 → MangoMD 사용 가이드</strong>를 선택하세요. 기존 문서 옆에 가이드가 열립니다. 가이드와 예제 노트, 이미지는 설치 파일에 들어 있습니다.</p>
+      <p><strong>2. 가이드의 ‘표와 차트’ 장</strong>으로 이동하세요. 독서 모임의 표에서 읽은 쪽수를 바꾸고 차트 버튼을 누르면 두 모임의 독서량을 비교할 수 있습니다.</p>
+      <p><strong>3. 같은 기록으로 링크와 인쇄도 연습하세요.</strong> 모임 일정에서 독서 기록 노트로 이동하거나, 제목줄의 인쇄 버튼을 눌러 표와 차트가 종이에 어떻게 배치되는지 확인하세요.</p>
+    </div></section>
+    <section class="shortcuts wrap" id="shortcuts"><div class="section-head"><h2>자주 쓰는 단축키</h2></div>
       <div class="shortcut-grid">
-        <div class="shortcut-item"><kbd>Ctrl</kbd> + <kbd>K</kbd><span>통합 명령 팔레트 검색·실행</span></div>
-        <div class="shortcut-item"><kbd>Ctrl</kbd> + <kbd>O</kbd><span>볼트 내 빠른 문서 열기</span></div>
-        <div class="shortcut-item"><kbd>Ctrl</kbd> + <kbd>\</kbd><span>좌측 파일 탐색기 열기/접기</span></div>
-        <div class="shortcut-item"><kbd>Ctrl</kbd> + <kbd>E</kbd><span>블록 편집 ↔ Markdown 원문 전환</span></div>
-        <div class="shortcut-item"><kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>E</kbd><span>좌우 실시간 분할 보기 토글</span></div>
-        <div class="shortcut-item"><kbd>Ctrl</kbd> + <kbd>H</kbd><span>찾기 및 바꾸기 (원문 보기 지원)</span></div>
-        <div class="shortcut-item"><kbd>Alt</kbd> + <kbd>C</kbd><span>서식 복사 및 선택 영역 적용</span></div>
-        <div class="shortcut-item"><kbd>F5</kbd><span>전체 화면 발표(프레젠테이션) 모드</span></div>
+        <div class="shortcut-item"><kbd>Ctrl</kbd> + <kbd>S</kbd><span>현재 문서 저장</span></div>
+        <div class="shortcut-item"><kbd>Ctrl</kbd> + <kbd>O</kbd><span>빠른 열기</span></div>
+        <div class="shortcut-item"><kbd>Ctrl</kbd> + <kbd>E</kbd><span>편집·소스 모드 전환</span></div>
+        <div class="shortcut-item"><kbd>Ctrl</kbd> + <kbd>H</kbd><span>찾기 및 바꾸기</span></div>
       </div>
     </section>
-
     <!-- Install & Update -->
     <section class="install wrap" id="install" aria-labelledby="install-title">
       <h2 id="install-title">설치와 업데이트</h2>
       <div>
         <p>위의 <a href="#title">Windows 설치 파일 다운로드</a>를 눌러 받은 파일을 실행하세요. 설치 완료 화면에서 <strong>Markdown 기본 앱 선택하기 (Windows 설정 열기)</strong>를 통해 <code>.md</code> 기본 앱으로 바로 지정할 수 있으며, 앱의 <strong>설정 → Windows 기본 Markdown 앱 설정…</strong>에서도 언제든 변경할 수 있습니다.</p>
-        <p>새 버전이 나오면 앱에서 자동으로 알려드립니다. 알림의 <strong>업데이트</strong>를 누르거나 <strong>도움말 → 업데이트 확인</strong>을 이용하세요.</p>
+        <p>업데이트는 기존 설치 파일의 캐시가 있으면 변경된 부분을 먼저 받습니다. 전체 설치 파일이 필요하면 앱이 자동으로 전환합니다. 알림의 <strong>업데이트</strong>를 누르거나 <strong>도움말 → 업데이트 확인</strong>을 이용하세요.</p>
         <p id="recovery"><strong>업데이트 후 MangoMD가 실행되지 않나요?</strong> <a href="@@URL@@">최신 Windows 설치 파일</a>을 다시 다운로드해 실행하세요. 기존 MangoMD가 설치된 위치를 선택해 설치를 마친 뒤, 시작 메뉴에서 MangoMD를 다시 여세요.</p>
         <details><summary>설치 파일 SHA-256 무결성 확인</summary><code>@@SHA@@</code></details>
       </div>
