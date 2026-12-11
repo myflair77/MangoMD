@@ -2536,7 +2536,7 @@ index 9e79b3e..4f3177b 100644
 +    .catch(() => window.alert('연결 프로그램에서 파일을 열 수 없습니다.'))
 +})
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..3cfd1b3 100644
+index a202798..d1a8f97 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -51,11 +51,13 @@ import { applySourceText } from './markdown/sourceView'
@@ -2584,7 +2584,7 @@ index a202798..3cfd1b3 100644
  import { AiAskPopover } from './components/AiAskPopover'
  import { useAiVisible } from './ai-visibility'
  import { AiPanel, type AiPreset, type MarkdownAiDeps } from './ai/AiPanel'
-@@ -95,7 +103,27 @@ import type { DiagramLanguage } from './editor/diagrams'
+@@ -95,7 +103,29 @@ import type { DiagramLanguage } from './editor/diagrams'
  import type { ExportFormat, SaveMode } from '../shared/ipc'
  import { uiOp } from './editor/ops'
  import { hasRedactionIn } from './editor/Redaction'
@@ -2597,6 +2597,8 @@ index a202798..3cfd1b3 100644
 +  type PageViewPrefs,
 +} from './page-view-prefs'
 +import { defaultPaper, sheetGeometry, type PaperSetup } from '../shared/paper-setup'
++import { selectedSpacingBlocks, setSelectionSpacing } from './editor/lineSpacing'
++import { readLineHeight, writeLineHeight } from './document-paper'
 +import { readDocumentPaper, writeDocumentPaper, newDocumentMetadata } from './document-paper'
 +import { PaperSetupDialog } from './components/PaperSetupDialog'
  import { appendMarkdownAtEnd, joinNoteAppends } from './note-append'
@@ -2612,7 +2614,7 @@ index a202798..3cfd1b3 100644
  
  type LoadStatus = 'loading' | 'ready' | 'error'
  type SaveState = 'idle' | 'saving' | 'saved' | 'failed'
-@@ -175,6 +203,21 @@ export function exportBaseName(path: string | null, editor: Editor): string {
+@@ -175,6 +205,21 @@ export function exportBaseName(path: string | null, editor: Editor): string {
    )
  }
  
@@ -2634,7 +2636,7 @@ index a202798..3cfd1b3 100644
  export default function App() {
    const { lang, t } = useI18n()
    // Fallback focus ping: the shell is told whenever this window gains focus
-@@ -195,6 +238,11 @@ export default function App() {
+@@ -195,6 +240,11 @@ export default function App() {
    const [sourceRev, setSourceRev] = useState(0)
  
    const [dirty, setDirty] = useState(false)
@@ -2646,7 +2648,7 @@ index a202798..3cfd1b3 100644
    const [saveState, setSaveState] = useState<SaveState>('idle')
    const exportingImagesRef = useRef(false)
    /** Save As hands Word/ODT/page-image targets to the export code defined below it */
-@@ -207,8 +255,43 @@ export default function App() {
+@@ -207,8 +257,43 @@ export default function App() {
    } | null>(null)
    const [slashState, setSlashState] = useState<SlashMenuState | null>(null)
    const [wikiSuggestState, setWikiSuggestState] = useState<WikiSuggestState | null>(null)
@@ -2691,7 +2693,7 @@ index a202798..3cfd1b3 100644
    // Persisted so a closed AI panel stays closed on next launch (docs/slides parity)
    const [aiOpen, setAiOpen] = useState(() => aiPanelInitiallyOpen('mdapp.showAi'))
    // In a split, a secondary pane's panel is forced to the rail; the focus pane keeps its own state
-@@ -227,17 +310,127 @@ export default function App() {
+@@ -227,17 +312,121 @@ export default function App() {
    const [autoSave, setAutoSave] = useAutoSavePref('mdapp.autoSave', window.markdownApi)
    const [showFind, setShowFind] = useState(false)
    const [findFocus, setFindFocus] = useState<FindFocusRequest>({ field: 'find', nonce: 0 })
@@ -2723,21 +2725,21 @@ index a202798..3cfd1b3 100644
 +      else selectLeftTab(tab)
 +    },
 +    [leftPanelOpen, leftPanelTab, closeLeftPanel, selectLeftTab],
-   )
--  const [outlineWidth, setOutlineWidth] = useState(
--    () => Number(localStorage.getItem('mdapp.outlineWidth')) || undefined,
++  )
 +  const toggleExplorer = useCallback(() => toggleLeftTab('explorer'), [toggleLeftTab])
 +  const [quickOpenOpen, setQuickOpenOpen] = useState(false)
 +  const [historyOpen, setHistoryOpen] = useState(false)
 +  const [focusMode, setFocusMode] = useState(
 +    () => localStorage.getItem('mdapp.focusMode') === '1',
    )
+-  const [outlineWidth, setOutlineWidth] = useState(
+-    () => Number(localStorage.getItem('mdapp.outlineWidth')) || undefined,
++  const [typewriterMode, setTypewriterMode] = useState(
++    () => localStorage.getItem('mdapp.typewriterMode') === '1',
+   )
 -  const [backlinksOpen, setBacklinksOpen] = useState(false)
 -  const [tagsOpen, setTagsOpen] = useState(false)
 -  const [graphOpen, setGraphOpen] = useState(false)
-+  const [typewriterMode, setTypewriterMode] = useState(
-+    () => localStorage.getItem('mdapp.typewriterMode') === '1',
-+  )
 +  const [formatSnap, setFormatSnap] = useState<FormatSnapshot | null>(null)
 +  const toggleFocusMode = useCallback(() => {
 +    setFocusMode((prev) => {
@@ -2773,10 +2775,10 @@ index a202798..3cfd1b3 100644
 +    ...defaultPaper(viewPrefs.pageSize, viewPrefs.landscape, viewPrefs.marginPreset),
 +    header: viewPrefs.headerText, footer: viewPrefs.footerText, numbers: viewPrefs.showPageNumbers,
 +  }, [documentPaper, viewPrefs])
-+  const pageViewPrefs = useMemo(() => ({ ...viewPrefs, paper,
++  const pageViewPrefs = useMemo(() => ({ ...viewPrefs, paper, lineHeightPercent:readLineHeight(fmText) ?? viewPrefs.lineHeightPercent,
 +    pageSize: paper.size === 'custom' ? viewPrefs.pageSize : paper.size, landscape: paper.landscape,
 +    showPageNumbers: paper.numbers, headerText: paper.header, footerText: paper.footer,
-+  }), [viewPrefs, paper])
++  }), [viewPrefs, paper, fmText])
 +  const geometry = sheetGeometry(paper)
 +  const pageViewPrefsRef = useRef(pageViewPrefs)
 +  pageViewPrefsRef.current = pageViewPrefs
@@ -2786,12 +2788,6 @@ index a202798..3cfd1b3 100644
 +    inlineBreaks: [],
 +  })
 +  const [currentPage, setCurrentPage] = useState(1)
-+  const updatePageViewPrefs = useCallback((next: PageViewPrefs) => {
-+    const updated = { ...viewPrefs, enabled:next.enabled, outline:next.outline, fitScalePercent:next.fitScalePercent,
-+      lineHeightPercent:next.lineHeightPercent, watermarkText:next.watermarkText }
-+    setPageViewPrefs(updated)
-+    savePageViewPrefs(updated)
-+  }, [viewPrefs])
 +  useEffect(() => {
 +    refreshPageView(editorRef.current?.view)
 +  }, [pageViewPrefs])
@@ -2826,7 +2822,7 @@ index a202798..3cfd1b3 100644
    const sourceViewOpenRef = useRef(false)
    const pendingSourceRef = useRef<string | null>(null)
    const sourceApplyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-@@ -283,6 +476,7 @@ export default function App() {
+@@ -283,6 +472,7 @@ export default function App() {
      }
    }, [])
    const [outlineItems, setOutlineItems] = useState<OutlineItem[]>([])
@@ -2834,7 +2830,7 @@ index a202798..3cfd1b3 100644
    const [zoom, setZoom] = useState(100)
  
    const statusRef = useRef<LoadStatus>('loading')
-@@ -332,6 +526,20 @@ export default function App() {
+@@ -332,6 +522,20 @@ export default function App() {
      })()
    }, [])
  
@@ -2855,7 +2851,7 @@ index a202798..3cfd1b3 100644
    /**
     * Land on the heading a wiki link pointed at. The fragment waited in main
     * for this path — the shell activates an open tab without waking anything —
-@@ -372,7 +580,7 @@ export default function App() {
+@@ -372,7 +576,7 @@ export default function App() {
            return
          }
          void window.markdownApi.rememberWikiFragment(result.path, result.fragment)
@@ -2864,7 +2860,7 @@ index a202798..3cfd1b3 100644
          // a link into the note already on screen opens no tab; jump here
          if (filePathRef.current === result.path) jumpToWikiFragment(result.path)
        })
-@@ -396,13 +604,35 @@ export default function App() {
+@@ -396,13 +600,35 @@ export default function App() {
      return buildExtensions({
        slashController: controller,
        slashItems: () =>
@@ -2902,7 +2898,7 @@ index a202798..3cfd1b3 100644
            // a link into the note already on screen opens no tab; jump here
            if (filePathRef.current === path) jumpToWikiFragment(path)
          },
-@@ -423,8 +653,28 @@ export default function App() {
+@@ -423,8 +649,28 @@ export default function App() {
          onCopied: (link) => showToast(translate('blockLinkCopied', { link })),
          onNothing: () => showToast(translate('blockLinkNone'), 'error'),
        },
@@ -2932,7 +2928,7 @@ index a202798..3cfd1b3 100644
  
    // status-bar text statistics: Word's CJK counting rule (asian chars count
    // one by one, non-asian words by whitespace) shared with the docs status bar
-@@ -457,20 +707,56 @@ export default function App() {
+@@ -457,20 +703,56 @@ export default function App() {
      })
    }, [editor, spellcheck])
  
@@ -2997,7 +2993,7 @@ index a202798..3cfd1b3 100644
    /**
     * Read `path` and put it on the surface its extension calls for. Shared by
     * the initial load and by a rename that crossed surfaces, so a file cannot
-@@ -495,7 +781,6 @@ export default function App() {
+@@ -495,7 +777,6 @@ export default function App() {
          setDocStats(statsOf(text))
          setFilePath(path)
          setFmText('')
@@ -3005,7 +3001,7 @@ index a202798..3cfd1b3 100644
          setOutlineItems([])
          return
        }
-@@ -523,7 +808,6 @@ export default function App() {
+@@ -523,7 +804,6 @@ export default function App() {
        setFilePath(path)
        const inner = frontmatterInner(envelope.frontmatter)
        setFmText(inner)
@@ -3013,7 +3009,7 @@ index a202798..3cfd1b3 100644
      },
      [editor, roundTripEnabled],
    )
-@@ -539,15 +823,21 @@ export default function App() {
+@@ -539,15 +819,21 @@ export default function App() {
          // any content loads; the original path stays the save target
          const recovered = (await window.markdownApi.recoveryOpen?.()) ?? null
          if (cancelled) return
@@ -3037,7 +3033,7 @@ index a202798..3cfd1b3 100644
          }
          // a new tab that starts with given text (a conversion's result, T17), taken once: unsaved
          const seed = path || recovered ? null : ((await window.markdownApi.takeSeed?.()) ?? null)
-@@ -564,7 +854,11 @@ export default function App() {
+@@ -564,7 +850,11 @@ export default function App() {
          statusRef.current = 'ready'
          setStatus('ready')
          // a restored copy is unsaved work: the file on disk is untouched
@@ -3050,7 +3046,32 @@ index a202798..3cfd1b3 100644
        } catch (err) {
          console.error('[markdown] load failed:', err)
          if (!cancelled) {
-@@ -664,15 +958,11 @@ export default function App() {
+@@ -587,6 +877,24 @@ export default function App() {
+     [markDirty],
+   )
+ 
++  function applyLineSpacing(value: number) {
++    const current = editorRef.current
++    if (!current || sourceViewOpenRef.current) return
++    const positions = selectedSpacingBlocks(current)
++    if (positions.length) {
++      setSelectionSpacing(current, positions, value === pageViewPrefs.lineHeightPercent ? null : value)
++      return
++    }
++    try { onFrontmatterChange(writeLineHeight(frontmatterInner(envelopeRef.current.frontmatter), value)) }
++    catch { showToast('문서 속성의 YAML 구문을 확인해 주세요.', 'error') }
++  }
++  const updatePageViewPrefs = (next: PageViewPrefs) => {
++    if (next.lineHeightPercent !== pageViewPrefs.lineHeightPercent) applyLineSpacing(next.lineHeightPercent)
++    const updated = { ...viewPrefs, enabled:next.enabled, outline:next.outline, fitScalePercent:next.fitScalePercent,
++      watermarkText:next.watermarkText }
++    setPageViewPrefs(updated)
++    savePageViewPrefs(updated)
++  }
+   /**
+    * Write a source-mode file. The text goes to disk exactly as the editor
+    * holds it, with the file's own BOM and line endings restored — no markdown
+@@ -664,15 +972,11 @@ export default function App() {
      pendingSourceRef.current = null
      const current = editorRef.current
      if (!current || statusRef.current !== 'ready') return
@@ -3066,7 +3087,7 @@ index a202798..3cfd1b3 100644
    }, [])
  
    const closeSource = useCallback(() => {
-@@ -745,15 +1035,18 @@ export default function App() {
+@@ -745,15 +1049,18 @@ export default function App() {
    // re-parse is debounced; the pane itself updates immediately.
    const onSourceChange = useCallback(
      (text: string) => {
@@ -3085,7 +3106,7 @@ index a202798..3cfd1b3 100644
  
    const onSourceFocusChange = useCallback(() => {
      flushSource()
-@@ -827,9 +1120,14 @@ export default function App() {
+@@ -827,9 +1134,14 @@ export default function App() {
          const imageSources = imageSourcesFromEditor(current)
          // Save As can write the rendered document as a PDF instead; the HTML
          // comes from what is on screen (pending edits included)
@@ -3101,7 +3122,7 @@ index a202798..3cfd1b3 100644
              : undefined
          const result = await window.markdownApi.save({
            text,
-@@ -837,7 +1135,7 @@ export default function App() {
+@@ -837,7 +1149,7 @@ export default function App() {
            mode,
            suggestedName,
            auto,
@@ -3110,7 +3131,7 @@ index a202798..3cfd1b3 100644
          })
          if (result.ok && 'path' in result) {
            // A PDF target is an export of this document: its path, unsaved edits
-@@ -851,6 +1149,10 @@ export default function App() {
+@@ -851,6 +1163,10 @@ export default function App() {
            // keeps its path and unsaved edits like the PDF answer above
            if (result.exportAs) {
              setSaveState('idle')
@@ -3121,7 +3142,7 @@ index a202798..3cfd1b3 100644
              void runExportRef.current(result.exportAs, undefined, result.path)
              return true
            }
-@@ -950,11 +1252,13 @@ export default function App() {
+@@ -950,11 +1266,13 @@ export default function App() {
                ),
              ].map((image) => image.decode().catch(() => {})),
            )
@@ -3136,7 +3157,7 @@ index a202798..3cfd1b3 100644
            )
            if (!result.ok) throw new Error(result.error)
            if ('canceled' in result) {
-@@ -978,10 +1282,12 @@ export default function App() {
+@@ -978,10 +1296,12 @@ export default function App() {
        }
        try {
          if (format === 'pdf') {
@@ -3150,7 +3171,7 @@ index a202798..3cfd1b3 100644
              ...(outPath ? { outPath } : {}),
            })
            if (!result.ok) console.error('[markdown] pdf export failed:', result.error)
-@@ -1099,9 +1405,10 @@ export default function App() {
+@@ -1099,9 +1419,10 @@ export default function App() {
      } else {
        selectionRoot = selectionPrintRoot(current.view)
      }
@@ -3163,7 +3184,7 @@ index a202798..3cfd1b3 100644
        title,
      }
    }, [sourceMode])
-@@ -1126,7 +1433,7 @@ export default function App() {
+@@ -1126,7 +1447,7 @@ export default function App() {
          editor: {
            html: snap.html,
            pages: null,
@@ -3172,7 +3193,7 @@ index a202798..3cfd1b3 100644
            name: snap.title,
          },
          job: { deviceName: '', copies: 1, collate: true, duplex: 'simplex' },
-@@ -1148,7 +1455,7 @@ export default function App() {
+@@ -1148,7 +1469,7 @@ export default function App() {
      try {
        const res = await window.markdownApi.renderPrintPreview({
          html: snap.html,
@@ -3181,7 +3202,7 @@ index a202798..3cfd1b3 100644
        })
        if (!res.ok) return null
        const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs')
-@@ -1161,20 +1468,142 @@ export default function App() {
+@@ -1161,20 +1482,142 @@ export default function App() {
      }
    }, [buildMarkdownPrintSnapshot])
  
@@ -3204,8 +3225,7 @@ index a202798..3cfd1b3 100644
        offExport()
        offPrint()
 +      offProperties?.()
-     }
--  }, [runExport, printDoc])
++    }
 +  }, [runExport, printDoc, showDocumentProperties])
 +
 +  const openFind = useCallback(
@@ -3222,12 +3242,7 @@ index a202798..3cfd1b3 100644
 +    },
 +    [sourceMode, selectLeftTab],
 +  )
- 
--  const openFind = useCallback((replace: boolean) => {
--    if (statusRef.current !== 'ready') return
--    setShowFind(true)
--    setFindFocus((f) => ({ field: replace ? 'replace' : 'find', nonce: f.nonce + 1 }))
--  }, [])
++
 +  const toggleSplitView = useCallback(() => {
 +    if (sourceMode || statusRef.current !== 'ready') return
 +    if (splitViewOpen) {
@@ -3242,9 +3257,15 @@ index a202798..3cfd1b3 100644
 +      sourceViewOpenRef.current = true
 +      setSourceViewOpen(true)
 +      setSplitViewOpen(true)
-+    }
+     }
+-  }, [runExport, printDoc])
 +  }, [sourceMode, splitViewOpen, closeSource, currentFileText])
-+
+ 
+-  const openFind = useCallback((replace: boolean) => {
+-    if (statusRef.current !== 'ready') return
+-    setShowFind(true)
+-    setFindFocus((f) => ({ field: replace ? 'replace' : 'find', nonce: f.nonce + 1 }))
+-  }, [])
 +  // Typewriter scroll: keep caret vertically centered while typing/navigating
 +  useEffect(() => {
 +    if (!editor || !typewriterMode || sourceMode || sourceViewOpen) return
@@ -3330,7 +3351,7 @@ index a202798..3cfd1b3 100644
  
    useEffect(() => {
      const offSave = window.markdownApi.onSaveRequest((mode) => {
-@@ -1276,7 +1705,7 @@ export default function App() {
+@@ -1276,7 +1719,7 @@ export default function App() {
        } else if (key === 'o' && event.shiftKey) {
          // VS Code's document-symbol shortcut: the heading outline
          event.preventDefault()
@@ -3339,7 +3360,7 @@ index a202798..3cfd1b3 100644
        } else if (key === '=' || key === '+') {
          event.preventDefault()
          zoomIn()
-@@ -1408,14 +1837,25 @@ export default function App() {
+@@ -1408,14 +1851,25 @@ export default function App() {
      current.view.dispatch(current.state.tr.setSelection(selection).scrollIntoView())
      current.view.focus()
    }, [])
@@ -3370,7 +3391,7 @@ index a202798..3cfd1b3 100644
    const askSendNow = useCallback((text: string): void => {
      setAiOpen(true)
      setAiPreset((prev) => ({ text, nonce: (prev?.nonce ?? 0) + 1 }))
-@@ -1428,7 +1868,6 @@ export default function App() {
+@@ -1428,7 +1882,6 @@ export default function App() {
      getFrontmatter: () => frontmatterInner(envelopeRef.current.frontmatter),
      setFrontmatter: (inner) => {
        onFrontmatterChange(inner)
@@ -3378,7 +3399,7 @@ index a202798..3cfd1b3 100644
      },
      // snapshots carry body + the raw frontmatter block (structured, no
      // file-text round-trip) so a rollback also reverts set_frontmatter and
-@@ -1443,7 +1882,6 @@ export default function App() {
+@@ -1443,7 +1896,6 @@ export default function App() {
        envelopeRef.current.frontmatter = snapshot.frontmatter
        const inner = frontmatterInner(snapshot.frontmatter)
        setFmText(inner)
@@ -3386,7 +3407,7 @@ index a202798..3cfd1b3 100644
        current.commands.setContent(snapshot.body, { contentType: 'markdown' })
        sourceMapRef.current = buildSourceMap(current, current.state.doc, snapshot.body)
        markDirty()
-@@ -1456,7 +1894,256 @@ export default function App() {
+@@ -1456,7 +1908,256 @@ export default function App() {
      },
    }
  
@@ -3643,7 +3664,7 @@ index a202798..3cfd1b3 100644
    /**
     * The document as a skill's template (spec 5.7): a .md, .markdown or .txt
     * file, or a new one, as a save would write it now. A redaction mark the
-@@ -1514,9 +2201,14 @@ export default function App() {
+@@ -1514,9 +2215,14 @@ export default function App() {
      replaceAll: t('replaceAll'),
    }
  
@@ -3658,7 +3679,7 @@ index a202798..3cfd1b3 100644
          <div className="center-note">{t('loadError')}</div>
        </div>
      )
-@@ -1524,13 +2216,22 @@ export default function App() {
+@@ -1524,13 +2230,22 @@ export default function App() {
  
    return (
      <div className={`app${presenting ? ' md-presenting' : ''}`}>
@@ -3681,7 +3702,7 @@ index a202798..3cfd1b3 100644
          autoSave={autoSave}
          onToggleAutoSave={setAutoSave}
          imageEnabled={Boolean(filePath)}
-@@ -1539,18 +2240,40 @@ export default function App() {
+@@ -1539,18 +2254,40 @@ export default function App() {
          editorFont={editorFont}
          onEditorFont={pickEditorFont}
          onInsertImage={insertImage}
@@ -3732,7 +3753,7 @@ index a202798..3cfd1b3 100644
          onCopyBlockLink={() => editor?.commands.copyBlockLink()}
          spellcheck={spellcheck}
          onToggleSpellcheck={() => setSpellcheck((v) => !v)}
-@@ -1573,9 +2296,17 @@ export default function App() {
+@@ -1573,9 +2310,17 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -3751,7 +3772,7 @@ index a202798..3cfd1b3 100644
          {aiOn && (
            <div
              className={`ai-dock${aiPanelOpen ? '' : ' collapsed'}${
-@@ -1611,23 +2342,21 @@ export default function App() {
+@@ -1611,23 +2356,21 @@ export default function App() {
              )}
            </div>
          )}
@@ -3788,7 +3809,7 @@ index a202798..3cfd1b3 100644
          <div className="app-content">
            {showFind && findTarget && (
              <FindPanel
-@@ -1643,6 +2372,37 @@ export default function App() {
+@@ -1643,6 +2386,37 @@ export default function App() {
                editor still owns a live ProseMirror view, and unmounting
                EditorContent tears it down, so the canvas stays mounted and only
                hidden while SourcePane sits beside it. */}
@@ -3826,7 +3847,7 @@ index a202798..3cfd1b3 100644
            {sourceMode ? (
              <div className="source-editor">
                <PlainTextEditor
-@@ -1658,25 +2418,107 @@ export default function App() {
+@@ -1658,25 +2432,107 @@ export default function App() {
                />
              </div>
            ) : (
@@ -3940,7 +3961,7 @@ index a202798..3cfd1b3 100644
            <footer className="status-bar">
              <div className="status-left">
                {quickPrintNotice && (
-@@ -1696,6 +2538,16 @@ export default function App() {
+@@ -1696,6 +2552,16 @@ export default function App() {
                    {t('statusChars', {
                      n: docStats.chars,
                    })}
@@ -3957,24 +3978,24 @@ index a202798..3cfd1b3 100644
                  </span>
                )}
              </div>
-@@ -1703,6 +2555,16 @@ export default function App() {
+@@ -1703,6 +2569,16 @@ export default function App() {
                {statusText && (
                  <span className={`status-save status-${saveState}`}>{statusText}</span>
                )}
-+              {!sourceMode && <label className="md-line-control" title="줄 간격 (120~240%, 1% 단위)">
++              {!sourceMode && !sourceViewOpen && <label className="md-line-control" title="줄 간격 (120~240%, 1% 단위)">
 +                <span>줄 간격</span><input aria-label="줄 간격" type="number" min={120} max={240} step={1}
-+                  value={lineDraft ?? pageViewPrefs.lineHeightPercent}
++                  value={lineDraft ?? (editor && !editor.state.selection.empty ? editor.state.doc.nodeAt(selectedSpacingBlocks(editor)[0] ?? 0)?.attrs.mangoSpacing : null) ?? pageViewPrefs.lineHeightPercent}
 +                  onKeyDown={e=>{if(e.key==='Enter') e.currentTarget.blur()}}
 +                  onChange={e=>{setLineDraft(e.target.value); const value=e.target.valueAsNumber
 +                    if(e.currentTarget.validity.valid && Number.isInteger(value))
-+                      updatePageViewPrefs({...pageViewPrefs, lineHeightPercent:value})
++                      applyLineSpacing(value)
 +                  }}
 +                  onBlur={()=>setLineDraft(null)}/>%
 +              </label>}
                <button
                  type="button"
                  className="zoom-btn"
-@@ -1735,6 +2597,19 @@ export default function App() {
+@@ -1735,6 +2611,19 @@ export default function App() {
              </div>
            </footer>
          </div>
@@ -3994,7 +4015,7 @@ index a202798..3cfd1b3 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1748,16 +2623,6 @@ export default function App() {
+@@ -1748,16 +2637,6 @@ export default function App() {
        )}
        <RedactMenu editor={editor} enabled={redactEnabled && aiOn} />
        <ToastHost />
@@ -4011,7 +4032,7 @@ index a202798..3cfd1b3 100644
        {imageHostOpen && (
          <ImageHostDialog onClose={() => setImageHostOpen(false)} onSaved={() => {}} />
        )}
-@@ -1781,6 +2646,76 @@ export default function App() {
+@@ -1781,6 +2660,76 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -4088,7 +4109,7 @@ index a202798..3cfd1b3 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2733,7 @@ export default function App() {
+@@ -1798,6 +2747,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -4598,10 +4619,10 @@ index 0000000..6155f3f
 +}
 diff --git a/apps/markdown/src/renderer/components/DocTabBar.tsx b/apps/markdown/src/renderer/components/DocTabBar.tsx
 new file mode 100644
-index 0000000..8eb3d5e
+index 0000000..a13250a
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/DocTabBar.tsx
-@@ -0,0 +1,360 @@
+@@ -0,0 +1,361 @@
 +import { SystemFileIcon } from './SystemFileIcon'
 +import { useEffect, useRef, useState } from 'react'
 +
@@ -4690,7 +4711,7 @@ index 0000000..8eb3d5e
 +  onOpenInNewWindow,
 +  onSplit,
 +}: Props) {
-+  const dragging = useRef<string | null>(null)
++  const dragging = useRef<{path: string; token: string} | null>(null)
 +  const [slot, setSlot] = useState<number | null>(null)
 +  const [pathMenu, setPathMenu] = useState(false)
 +  const [menu, setMenu] = useState<ContextMenuState | null>(null)
@@ -4785,8 +4806,9 @@ index 0000000..8eb3d5e
 +      onDrop={(event) => {
 +        if (!allowDrop(event)) return
 +        const before = tabs[insertionSlot(event)]?.path
-+        if (dragging.current) onReorder(dragging.current, before)
-+        else onReceive(event.dataTransfer.getData(tabFormat), before)
++        const token = event.dataTransfer.getData(tabFormat)
++        if (dragging.current?.token === token) onReorder(dragging.current.path, before)
++        else onReceive(token, before)
 +        dragging.current = null
 +        setSlot(null)
 +      }}
@@ -4807,7 +4829,7 @@ index 0000000..8eb3d5e
 +                  event.preventDefault()
 +                  return
 +                }
-+                dragging.current = tab.path
++                dragging.current = {path:tab.path, token}
 +                setHoverTip(null)
 +                setMenu(null)
 +                event.dataTransfer.effectAllowed = 'move'
@@ -5127,10 +5149,10 @@ index 0000000..f9a8e3f
 +}
 diff --git a/apps/markdown/src/renderer/components/DocumentSplit.tsx b/apps/markdown/src/renderer/components/DocumentSplit.tsx
 new file mode 100644
-index 0000000..dce3d6b
+index 0000000..81dc4aa
 --- /dev/null
 +++ b/apps/markdown/src/renderer/components/DocumentSplit.tsx
-@@ -0,0 +1,399 @@
+@@ -0,0 +1,428 @@
 +import {
 +  cloneElement,
 +  forwardRef,
@@ -5195,7 +5217,13 @@ index 0000000..dce3d6b
 +    root = useRef<HTMLDivElement>(null)
 +  const cache = useRef(new Map<string, HTMLElement>())
 +  const mirrors = useRef(new Map<number, HTMLDivElement>())
++  const offsets = useRef(new Map<string, number>())
++  const scrollKey = (id: number, path: string) => JSON.stringify([id,path])
 +  const surface = () => body.current?.querySelector<HTMLElement>(surfaceSelector)
++  const liveScroller = () => {
++    const el = surface()
++    return el?.querySelector<HTMLElement>('.source-textarea, .cm-scroller') ?? el
++  }
 +  const current = path ?? ''
 +  const snapshot = () => {
 +    const el = surface()
@@ -5208,7 +5236,18 @@ index 0000000..dce3d6b
 +  const fill = (id: number, p: Pane) => {
 +    const mirror = mirrors.current.get(id),
 +      copy = cache.current.get(p.path)
-+    if (mirror && copy) mirror.replaceChildren(copy.cloneNode(true))
++    if (mirror && copy) {
++      const scroller = mirror.parentElement!
++      const key = scrollKey(id, p.path)
++      const top = offsets.current.get(key) ?? p.top
++      mirror.replaceChildren(copy.cloneNode(true))
++      const source = mirror.querySelector<HTMLElement>('.source-textarea, .cm-scroller')
++      if (source) {
++        source.style.flex = 'none'
++        source.style.height = source.scrollHeight + 'px'
++      }
++      scroller.scrollTop = top
++    }
 +  }
 +  useLayoutEffect(() => {
 +    if (busy.current) return
@@ -5260,8 +5299,9 @@ index 0000000..dce3d6b
 +  async function activate(id: number, target: string, x?: number, y?: number) {
 +    if (busy.current) return false
 +    const switching = id !== active
-+    const top = surface()?.scrollTop ?? 0
-+    const restore = mirrors.current.get(id)?.parentElement?.scrollTop ?? 0
++    const top = liveScroller()?.scrollTop ?? 0
++    offsets.current.set(scrollKey(active, current), top)
++    const restore = offsets.current.get(scrollKey(id, target)) ?? 0
 +    if (typeof tree !== 'number') snapshot()
 +    busy.current = true
 +    try {
@@ -5275,11 +5315,12 @@ index 0000000..dce3d6b
 +        }
 +      })
 +      setActive(id)
-+      if (switching)
++      if (switching || target !== current)
 +        requestAnimationFrame(() => {
-+          const el = surface()
++          const el = liveScroller()
 +          if (el) el.scrollTop = restore
 +          focusAt(x, y)
++          if (el) el.scrollTop = restore
 +        })
 +      return true
 +    } finally {
@@ -5290,7 +5331,7 @@ index 0000000..dce3d6b
 +    if (!(await activate(id, target))) return
 +    const next = ++sequence.current,
 +      branch = ++sequence.current
-+    const top = surface()?.scrollTop ?? 0
++    const top = liveScroller()?.scrollTop ?? 0
 +    setPanes((prev) => ({
 +      ...prev,
 +      [id]: {
@@ -5304,6 +5345,7 @@ index 0000000..dce3d6b
 +      },
 +      [next]: { paths: [target], path: target, top },
 +    }))
++    offsets.current.set(scrollKey(next, target), top)
 +    setTree((t) =>
 +      replace(t, id, () => ({ id: branch, axis, ratio: 0.5, first: id, second: next })),
 +    )
@@ -5427,18 +5469,22 @@ index 0000000..dce3d6b
 +        setPanes((prev) => ({ ...prev, [id]: { ...p, paths } }))
 +      },
 +      onOffer: (tab) => {
-+        const token = tabBar.props.onOffer(tab)
++        const token = tabBar.props.onOffer(tab) ?? (typeof tree !== 'number' ? crypto.randomUUID() : null)
 +        localDrag.current = token ? { token, pane: id, path: tab.path } : null
 +        return token
 +      },
 +      onReceive: async (token, before) => {
 +        const drag = localDrag.current
 +        if (drag && drag.token === token && drag.pane !== id) {
++          const movedTop = drag.pane === active && current === drag.path
++            ? liveScroller()?.scrollTop : offsets.current.get(scrollKey(drag.pane, drag.path))
++          if (!p.paths.includes(drag.path) && movedTop !== undefined)
++            offsets.current.set(scrollKey(id, drag.path), movedTop)
 +          if (!(await activate(id, drag.path))) return
 +          const origin = panes[drag.pane]!
 +          const rest = origin.paths.filter((key) => key !== drag.path)
 +          const order = p.paths.filter((key) => key !== drag.path),
-+            at = before ? order.indexOf(before) : -1
++            at = before === drag.path ? p.paths.indexOf(before) : before ? order.indexOf(before) : -1
 +          order.splice(at < 0 ? order.length : at, 0, drag.path)
 +          setPanes((prev) => {
 +            const next = { ...prev, [id]: { ...prev[id]!, paths: order } }
@@ -5451,7 +5497,12 @@ index 0000000..dce3d6b
 +            else delete next[drag.pane]
 +            return next
 +          })
-+          if (!rest.length) setTree((t) => remove(t, drag.pane))
++          if (!rest.length) {
++            if (typeof remove(tree, drag.pane) === 'number') {
++              for (const path of order) tabBar.props.onReorder(path)
++            }
++            setTree((t) => remove(t, drag.pane))
++          }
 +          localDrag.current = null
 +        } else if (await activate(id, selected)) tabBar.props.onReceive(token, before)
 +      },
@@ -5486,7 +5537,9 @@ index 0000000..dce3d6b
 +          </div>
 +        )}
 +        {live ? (
-+          <div ref={body} className="md-pane-body">
++          <div ref={body} className="md-pane-body" onScrollCapture={e => {
++            if (e.target === liveScroller()) offsets.current.set(scrollKey(id, current), (e.target as HTMLElement).scrollTop)
++          }}>
 +            {children}
 +          </div>
 +        ) : (
@@ -5494,9 +5547,7 @@ index 0000000..dce3d6b
 +            className="md-split-scroll"
 +            tabIndex={0}
 +            aria-label={selected + ' 편집'}
-+            ref={(el) => {
-+              if (el && !mirrors.current.has(id)) el.scrollTop = p.top
-+            }}
++            onScroll={e => offsets.current.set(scrollKey(id, selected), e.currentTarget.scrollTop)}
 +            onKeyDown={(e) => {
 +              if (e.key === 'Enter') void activate(id, selected)
 +            }}
@@ -14674,10 +14725,10 @@ index 0000000..a875955
 +}
 diff --git a/apps/markdown/src/renderer/document-paper.ts b/apps/markdown/src/renderer/document-paper.ts
 new file mode 100644
-index 0000000..35f8904
+index 0000000..280029f
 --- /dev/null
 +++ b/apps/markdown/src/renderer/document-paper.ts
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,57 @@
 +import { isMap, isNode, parseDocument } from 'yaml'
 +import { PAPER_KEY, validPaper, type PaperSetup } from '../shared/paper-setup'
 +
@@ -14719,8 +14770,24 @@ index 0000000..35f8904
 +  } catch { return '' }
 +}
 +
++
++const LINE_KEY = 'mangomd-line-spacing'
++export function readLineHeight(source: string): number | undefined {
++  if (!source.includes(LINE_KEY)) return
++  const value = parseDocument(source).get(LINE_KEY)
++  return typeof value === 'number' && Number.isInteger(value) && value >= 120 && value <= 240 ? value : undefined
++}
++export function writeLineHeight(source: string, value: number): string {
++  const doc = parseDocument(source || '{}')
++  if (doc.errors.length || (doc.contents && !isMap(doc.contents))) throw new Error('Invalid YAML')
++  const old = doc.get(LINE_KEY, true)
++  if (isNode(old) && old.range) return source.slice(0, old.range[0]) + value + source.slice(old.range[1])
++  if (!doc.contents || !doc.contents.flow || !source.trim()) return [source.trimEnd(), LINE_KEY + ': ' + value].filter(Boolean).join('\n')
++  doc.set(LINE_KEY, value)
++  return doc.toString().trimEnd()
++}
 diff --git a/apps/markdown/src/renderer/editor/blockDragHandle.ts b/apps/markdown/src/renderer/editor/blockDragHandle.ts
-index 65ca4d7..f2346e4 100644
+index 65ca4d7..b108f74 100644
 --- a/apps/markdown/src/renderer/editor/blockDragHandle.ts
 +++ b/apps/markdown/src/renderer/editor/blockDragHandle.ts
 @@ -1,18 +1,21 @@
@@ -15813,7 +15880,7 @@ index 65ca4d7..f2346e4 100644
          const block =
            node && LIST_ITEM_NODES.has(node.type.name)
              ? node.type.create(
-@@ -227,131 +1025,232 @@ function dragHandlePlugin(editor: Editor): Plugin {
+@@ -227,131 +1025,235 @@ function dragHandlePlugin(editor: Editor): Plugin {
                  editor.schema.nodes.paragraph!.create(),
                )
              : editor.schema.nodes.paragraph!.create()
@@ -15969,6 +16036,9 @@ index 65ca4d7..f2346e4 100644
 +          makeItem(t('blockAddBelow'), () => insertBlockFromPlus(false)),
 +          turnIntoBtn,
 +          ...levelButtons,
++          makeItem('블록 줄 간격…', menuAction(() => {
++            requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.md-line-control input')?.select())
++          })),
 +          makeItem(
 +            t('blockDuplicate'),
 +            menuAction(() => void uiOp(editor, { op: 'duplicateBlocks', target: 'selection' })),
@@ -18269,7 +18339,7 @@ index 0000000..c5cd499
 +  },
 +})
 diff --git a/apps/markdown/src/renderer/editor/extensions.ts b/apps/markdown/src/renderer/editor/extensions.ts
-index e4a691c..1c157bc 100644
+index e4a691c..bd49a17 100644
 --- a/apps/markdown/src/renderer/editor/extensions.ts
 +++ b/apps/markdown/src/renderer/editor/extensions.ts
 @@ -15,6 +15,13 @@ import { AiHighlight } from './aiHighlight'
@@ -18286,10 +18356,11 @@ index e4a691c..1c157bc 100644
  import { SearchHighlight } from './searchHighlight'
  import { buildMathExtensions } from './math'
  import { Redaction } from './Redaction'
-@@ -47,6 +54,10 @@ import { BlockLink } from './blockId'
+@@ -47,6 +54,11 @@ import { BlockLink } from './blockId'
  import type { BlockLinkOptions } from './blockId'
  import { WikiPasteLive } from './wikiPaste'
  import { FootnoteDefinition, FootnoteNav, FootnoteReference } from './footnote'
++import { LineSpacing } from "./lineSpacing"
 +import { PageBreak } from './pageBreak'
 +import { PageView, type PageViewExtensionOptions } from './pageView'
 +import { TableSortFilter } from './tableSortFilter'
@@ -18297,7 +18368,7 @@ index e4a691c..1c157bc 100644
  import { t } from '../i18n/locale'
  
  export interface BuildExtensionsOptions {
-@@ -63,11 +74,14 @@ export interface BuildExtensionsOptions {
+@@ -63,11 +75,14 @@ export interface BuildExtensionsOptions {
     * reaching for the filesystem.
     */
    wikiLink?: Partial<WikiLinkOptions>
@@ -18312,15 +18383,16 @@ index e4a691c..1c157bc 100644
  }
  
  export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[] {
-@@ -100,6 +114,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -100,6 +115,8 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
      CodeSpan,
      StyledHeading,
      StyledHorizontalRule,
++    LineSpacing,
 +    PageBreak,
      StyledHardBreak,
      StyledListItem,
      LooseBulletList,
-@@ -141,12 +156,28 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -141,12 +158,28 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
        resizable: false,
        renderWrapper: true,
      }),
@@ -18349,7 +18421,7 @@ index e4a691c..1c157bc 100644
      // text the reader withholds from the model: the words stay in the document
      // and in the file, and only the model-facing view replaces them
      Redaction,
-@@ -154,7 +185,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -154,7 +187,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
      // links open externally via the main-process window-open guard, on
      // Cmd/Ctrl+click while editing and a plain click in the read-only show
      ImageAwareLink.configure({ openOnClick: false }),
@@ -18358,7 +18430,7 @@ index e4a691c..1c157bc 100644
      WikiLink,
      WikiEmbed,
      // GFM footnotes: `[^1]` references and `[^1]: text` definitions (see footnote.ts)
-@@ -175,6 +206,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -175,6 +208,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
      }),
      BlockDragHandle,
      BlockKeymap,
@@ -19088,6 +19160,95 @@ index 48e2444..cadbf8b 100644
    }
  }
  
+diff --git a/apps/markdown/src/renderer/editor/lineSpacing.ts b/apps/markdown/src/renderer/editor/lineSpacing.ts
+new file mode 100644
+index 0000000..0625087
+--- /dev/null
++++ b/apps/markdown/src/renderer/editor/lineSpacing.ts
+@@ -0,0 +1,83 @@
++import { Node, type Editor, type JSONContent } from '@tiptap/core'
++import { NodeSelection } from '@tiptap/pm/state'
++
++const valid = (n: number) => Number.isInteger(n) && n >= 120 && n <= 240
++const marker = /^<!-- mangomd:line-spacing=((?:\d+%|[\d.]+:\d+%)(?:,[\d.]+:\d+%)*) -->[ \t]*(?:\r?\n|$)/
++type Manager = NonNullable<Editor['markdown']>
++
++// Nested blocks (list items, table cells) share the enclosing Markdown token.
++// Child indices in its comment address the corresponding paragraphs.
++export const LineSpacing = Node.create({
++  name: 'mangoSpacingMarker',
++  atom: true,
++  addGlobalAttributes() {
++    return [{ types: 'nodes', attributes: { mangoSpacing: {
++      default: null,
++      parseHTML: el => valid(Number(el.dataset.mangoSpacing)) ? Number(el.dataset.mangoSpacing) : null,
++      renderHTML: attrs => valid(attrs.mangoSpacing)
++        ? { 'data-mango-spacing': attrs.mangoSpacing, style: 'line-height:' + attrs.mangoSpacing / 100 } : {},
++    } } }]
++  },
++  markdownTokenizer: {
++    name: 'mangoSpacingMarker', level: 'block',
++    start: src => src.indexOf('<!-- mangomd:line-spacing='),
++    tokenize(src) {
++      const hit = marker.exec(src)
++      if (hit) return { type: 'mangoSpacingMarker', raw: hit[0], text: hit[1] }
++    },
++  },
++  parseMarkdown: token => ({ type: 'mangoSpacingMarker', attrs: { spec: token.text } }),
++})
++
++export function installSpacingCodec(manager: Manager) {
++  const parse = manager.parse.bind(manager)
++  manager.parse = source => {
++    const doc = parse(source)
++    if (!source.includes('<!-- mangomd:line-spacing=')) return doc
++    let spec = ''
++    doc.content = doc.content?.filter(node => {
++      if (node.type === 'mangoSpacingMarker') { spec = node.attrs?.spec ?? ''; return false }
++      for (const entry of spec.split(',')) {
++        const [path, value] = entry.includes(':') ? entry.split(':') : ['', entry]
++        let target: JSONContent | undefined = node
++        if (path) for (const i of path.split('.')) target = target?.content?.[Number(i)]
++        const n = Number(value?.replace('%', ''))
++        if (target && target.type !== 'text' && valid(n)) target.attrs = { ...target.attrs, mangoSpacing: n }
++      }
++      spec = ''
++      return true
++    })
++    return doc
++  }
++  const render = manager.renderNodeToMarkdown.bind(manager)
++  manager.renderNodeToMarkdown = (node, parent, ...args) => {
++    const body = render(node, parent, ...args)
++    if (parent?.type !== 'doc') return body
++    const entries: string[] = []
++    function visit(n: JSONContent, path: string) {
++      if (valid(n.attrs?.mangoSpacing)) entries.push((path ? path + ':' : '') + n.attrs!.mangoSpacing + '%')
++      n.content?.forEach((child, i) => visit(child, path ? path + '.' + i : String(i)))
++    }
++    visit(node, '')
++    return entries.length ? '<!-- mangomd:line-spacing=' + entries.join(',') + ' -->\n' + body : body
++  }
++}
++
++export function selectedSpacingBlocks(editor: Editor) {
++  const { doc, selection } = editor.state
++  const positions: number[] = []
++  if (selection.empty) return positions
++  doc.nodesBetween(selection.from, selection.to, (node, pos) => {
++    if ((selection instanceof NodeSelection && pos === selection.from) || node.isTextblock || (node.isBlock && node.isAtom)) {
++      positions.push(pos)
++      return false
++    }
++  })
++  return positions
++}
++
++export function setSelectionSpacing(editor: Editor, positions: number[], value: number | null) {
++  const tr = editor.state.tr
++  for (const pos of positions) tr.setNodeAttribute(pos, 'mangoSpacing', value)
++  editor.view.dispatch(tr)
++}
 diff --git a/apps/markdown/src/renderer/editor/linkOpen.ts b/apps/markdown/src/renderer/editor/linkOpen.ts
 index abd9133..fe831f5 100644
 --- a/apps/markdown/src/renderer/editor/linkOpen.ts
@@ -19402,10 +19563,15 @@ index 04cecd6..1c11070 100644
      const editor = this.editor
      return [
 diff --git a/apps/markdown/src/renderer/editor/markdownEscape.ts b/apps/markdown/src/renderer/editor/markdownEscape.ts
-index 6c39b85..3df353b 100644
+index 6c39b85..5bb6556 100644
 --- a/apps/markdown/src/renderer/editor/markdownEscape.ts
 +++ b/apps/markdown/src/renderer/editor/markdownEscape.ts
-@@ -78,7 +78,16 @@ export const BlockStartEscapedParagraph = ImageParagraph.extend({
+@@ -1,3 +1,4 @@
++import { installSpacingCodec } from "./lineSpacing"
+ import { Markdown } from '@tiptap/markdown'
+ import { ImageParagraph } from './localImage'
+ import { Paragraph } from '@tiptap/extension-paragraph'
+@@ -78,7 +79,16 @@ export const BlockStartEscapedParagraph = ImageParagraph.extend({
    renderMarkdown: (node, h, ctx) => {
      const text = Paragraph.config.renderMarkdown!(node, h, ctx)
      // table cells render their paragraph with the table as parent; `|` is escaped there
@@ -19423,6 +19589,14 @@ index 6c39b85..3df353b 100644
    },
  })
  
+@@ -112,6 +122,7 @@ export const SelectiveEscapeMarkdown = Markdown.extend({
+       if (hasMark(node, 'wikiLink')) return text
+       return encode(text, node, parent)
+     }
++    installSpacingCodec(this.editor.markdown!)
+     patchInlineParsing(manager)
+   },
+ })
 diff --git a/apps/markdown/src/renderer/editor/markdownStyleRenderers.ts b/apps/markdown/src/renderer/editor/markdownStyleRenderers.ts
 index ae86d5c..0602961 100644
 --- a/apps/markdown/src/renderer/editor/markdownStyleRenderers.ts
@@ -22716,6 +22890,26 @@ index b5d92c7..a5ac33d 100644
        </AiVisibilityProvider>
      </LocaleProvider>,
    )
+diff --git a/apps/markdown/src/renderer/markdown/sourceSplice.ts b/apps/markdown/src/renderer/markdown/sourceSplice.ts
+index ce9e1a6..7474873 100644
+--- a/apps/markdown/src/renderer/markdown/sourceSplice.ts
++++ b/apps/markdown/src/renderer/markdown/sourceSplice.ts
+@@ -69,7 +69,14 @@ function lex(editor: Editor, source: string): MarkedToken[] | null {
+     defaults: unknown
+   }
+   try {
+-    return new marked.Lexer(marked.defaults).lex(source)
++    const tokens = new marked.Lexer(marked.defaults).lex(source)
++    return tokens.flatMap((token, i) => {
++      if (token.type === 'mangoSpacingMarker' && tokens[i + 1]) {
++        tokens[i + 1] = { ...tokens[i + 1]!, raw: token.raw + tokens[i + 1]!.raw }
++        return []
++      }
++      return [token]
++    })
+   } catch {
+     return null
+   }
 diff --git a/apps/markdown/src/renderer/page-view-prefs.ts b/apps/markdown/src/renderer/page-view-prefs.ts
 new file mode 100644
 index 0000000..14930a7
@@ -23182,7 +23376,7 @@ index 0000000..cc522c5
 +}
 +
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..6d7a904 100644
+index 3226442..14a3d95 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -27692,7 +27886,7 @@ index 3226442..6d7a904 100644
 +.md-pane-divider.bottom { cursor:row-resize; }
 +.md-ribbon-primary .rb-big[aria-pressed=true] { background:var(--accent-soft); color:var(--accent); box-shadow:inset 0 0 0 1px var(--accent); }
 +.md-line-control { display:inline-flex; align-items:center; gap:3px; white-space:nowrap; font-size:11px; }
-+.md-line-control input { width:5ch; box-sizing:content-box; color:inherit; background:var(--surface); border:1px solid var(--border); border-radius:3px; font:inherit; }
++.md-line-control input { width:6.5ch; min-width:6.5ch; flex:none; padding-inline:2px; font-variant-numeric:tabular-nums; box-sizing:content-box; color:inherit; background:var(--surface); border:1px solid var(--border); border-radius:3px; font:inherit; }
 +@media (max-width: 440px) { .md-line-control span { display:none; } }
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..861ec23 100644
@@ -29630,6 +29824,31 @@ index 0000000..fae8aa8
 +  for (const query of ['a &', '!', '(a or b', 'a or or b', '""']) {
 +    expect(() => compileSearch(query, false)).toThrow()
 +  }
++})
+diff --git a/apps/markdown/tests/source-splice.test.ts b/apps/markdown/tests/source-splice.test.ts
+index 8ac0ef0..f5fc6c6 100644
+--- a/apps/markdown/tests/source-splice.test.ts
++++ b/apps/markdown/tests/source-splice.test.ts
+@@ -287,3 +287,20 @@ describe('source splice', () => {
+     )
+   })
+ })
++
++it('keeps line-spacing comments attached to their block across edits and moves', () => {
++  const editor = createEditor()
++  const source = 'First\n\n<!-- mangomd:line-spacing=193% -->\nSecond\n\nThird'
++  const map = load(editor, source)
++  expect(map).not.toBeNull()
++  const block = editor.state.doc.child(1)
++  expect(block.attrs.mangoSpacing).toBe(193)
++  expect(editor.state.doc.childCount).toBe(3)
++  const tr = editor.state.tr
++  const start = tr.doc.firstChild!.nodeSize
++  tr.delete(start, start + block.nodeSize).insert(0, block)
++  editor.view.dispatch(tr)
++  const saved = spliceMarkdown(editor, editor.state.doc, map!)
++  expect(saved).toMatch(/^<!-- mangomd:line-spacing=193% -->\nSecond/)
++  expectRoundTrip(editor, saved)
 +})
 diff --git a/apps/markdown/tests/table-sort-filter.test.ts b/apps/markdown/tests/table-sort-filter.test.ts
 new file mode 100644
