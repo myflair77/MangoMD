@@ -2237,7 +2237,7 @@ index 20ae7ca..2b1f54c 100644
      if (hit) out.set(item.raw, { path: hit, fragment: item.fragment, found: true })
      else remaining.push(item)
 diff --git a/apps/markdown/src/preload/index.ts b/apps/markdown/src/preload/index.ts
-index 9e79b3e..4f3177b 100644
+index 9e79b3e..881d27d 100644
 --- a/apps/markdown/src/preload/index.ts
 +++ b/apps/markdown/src/preload/index.ts
 @@ -1,28 +1,14 @@
@@ -2431,7 +2431,7 @@ index 9e79b3e..4f3177b 100644
    getMarkdownTheme: async () => {
      const result: unknown = await ipcRenderer.invoke(MARKDOWN_CHANNELS.getMarkdownTheme)
      return normalizeMarkdownTheme(result)
-@@ -186,6 +151,12 @@ const api: MarkdownApi = {
+@@ -186,6 +151,17 @@ const api: MarkdownApi = {
      ipcRenderer.on(MARKDOWN_CHANNELS.exportRequest, listener)
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.exportRequest, listener)
    },
@@ -2441,10 +2441,15 @@ index 9e79b3e..4f3177b 100644
 +    return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.propertiesRequest, listener)
 +  },
 +
++  onOpenGuide: (handler) => {
++    const listener = (_event: Electron.IpcRendererEvent, path: string) => handler(path)
++    ipcRenderer.on(MARKDOWN_CHANNELS.openGuide, listener)
++    return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.openGuide, listener)
++  },
    onPrintRequest: (handler) => {
      const listener = () => handler()
      ipcRenderer.on(MARKDOWN_CHANNELS.printRequest, listener)
-@@ -211,6 +182,7 @@ const api: MarkdownApi = {
+@@ -211,6 +187,7 @@ const api: MarkdownApi = {
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.languageChanged, listener)
    },
    getTheme: () => ipcRenderer.invoke(MARKDOWN_CHANNELS.getTheme),
@@ -2452,7 +2457,7 @@ index 9e79b3e..4f3177b 100644
    onThemeChanged: (handler) => {
      const listener = (_e: Electron.IpcRendererEvent, theme: UiTheme) => handler(theme)
      ipcRenderer.on(MARKDOWN_CHANNELS.themeChanged, listener)
-@@ -231,73 +203,25 @@ const api: MarkdownApi = {
+@@ -231,73 +208,25 @@ const api: MarkdownApi = {
      ipcRenderer.on(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
      return () => ipcRenderer.removeListener(MARKDOWN_CHANNELS.autoSaveDefaultChanged, listener)
    },
@@ -2538,7 +2543,7 @@ index 9e79b3e..4f3177b 100644
 +    .catch(() => window.alert('연결 프로그램에서 파일을 열 수 없습니다.'))
 +})
 diff --git a/apps/markdown/src/renderer/App.tsx b/apps/markdown/src/renderer/App.tsx
-index a202798..83f4dc9 100644
+index a202798..921228d 100644
 --- a/apps/markdown/src/renderer/App.tsx
 +++ b/apps/markdown/src/renderer/App.tsx
 @@ -1,3 +1,4 @@
@@ -3481,7 +3486,7 @@ index a202798..83f4dc9 100644
        markDirty()
      },
      onRunDone: (mutated) => {
-@@ -1456,7 +1934,256 @@ export default function App() {
+@@ -1456,7 +1934,260 @@ export default function App() {
      },
    }
  
@@ -3603,6 +3608,10 @@ index a202798..83f4dc9 100644
 +    [jumpToWikiFragment, loadFromPath, captureTab],
 +  )
 +  openNoteInTabRef.current = openNoteInTab
++  useEffect(() => window.markdownApi.onOpenGuide?.(async path => {
++    if (!filePathRef.current && dirtyRef.current && !(await doSave('save'))) return
++    await openNoteInTab(path)
++  }), [doSave, openNoteInTab])
 +
 +  const openNoteAtSearchMatch = useCallback(
 +    (targetPath: string, query: string, caseSensitive: boolean, occurrence: number) => {
@@ -3738,7 +3747,7 @@ index a202798..83f4dc9 100644
    /**
     * The document as a skill's template (spec 5.7): a .md, .markdown or .txt
     * file, or a new one, as a save would write it now. A redaction mark the
-@@ -1514,9 +2241,14 @@ export default function App() {
+@@ -1514,9 +2245,14 @@ export default function App() {
      replaceAll: t('replaceAll'),
    }
  
@@ -3753,7 +3762,7 @@ index a202798..83f4dc9 100644
          <div className="center-note">{t('loadError')}</div>
        </div>
      )
-@@ -1524,13 +2256,22 @@ export default function App() {
+@@ -1524,13 +2260,22 @@ export default function App() {
  
    return (
      <div className={`app${presenting ? ' md-presenting' : ''}`}>
@@ -3776,7 +3785,7 @@ index a202798..83f4dc9 100644
          autoSave={autoSave}
          onToggleAutoSave={setAutoSave}
          imageEnabled={Boolean(filePath)}
-@@ -1539,18 +2280,40 @@ export default function App() {
+@@ -1539,18 +2284,40 @@ export default function App() {
          editorFont={editorFont}
          onEditorFont={pickEditorFont}
          onInsertImage={insertImage}
@@ -3827,7 +3836,7 @@ index a202798..83f4dc9 100644
          onCopyBlockLink={() => editor?.commands.copyBlockLink()}
          spellcheck={spellcheck}
          onToggleSpellcheck={() => setSpellcheck((v) => !v)}
-@@ -1573,9 +2336,17 @@ export default function App() {
+@@ -1573,9 +2340,17 @@ export default function App() {
          quickPrintPrefStore={window.markdownApi?.printLayout}
          getPrintPageCount={getPrintPageCount}
          onQuickPrintNotice={setQuickPrintNotice}
@@ -3846,7 +3855,7 @@ index a202798..83f4dc9 100644
          {aiOn && (
            <div
              className={`ai-dock${aiPanelOpen ? '' : ' collapsed'}${
-@@ -1611,23 +2382,21 @@ export default function App() {
+@@ -1611,23 +2386,21 @@ export default function App() {
              )}
            </div>
          )}
@@ -3883,7 +3892,7 @@ index a202798..83f4dc9 100644
          <div className="app-content">
            {showFind && findTarget && (
              <FindPanel
-@@ -1643,6 +2412,37 @@ export default function App() {
+@@ -1643,6 +2416,37 @@ export default function App() {
                editor still owns a live ProseMirror view, and unmounting
                EditorContent tears it down, so the canvas stays mounted and only
                hidden while SourcePane sits beside it. */}
@@ -3921,7 +3930,7 @@ index a202798..83f4dc9 100644
            {sourceMode ? (
              <div className="source-editor">
                <PlainTextEditor
-@@ -1658,25 +2458,107 @@ export default function App() {
+@@ -1658,25 +2462,107 @@ export default function App() {
                />
              </div>
            ) : (
@@ -4035,7 +4044,7 @@ index a202798..83f4dc9 100644
            <footer className="status-bar">
              <div className="status-left">
                {quickPrintNotice && (
-@@ -1696,6 +2578,16 @@ export default function App() {
+@@ -1696,6 +2582,16 @@ export default function App() {
                    {t('statusChars', {
                      n: docStats.chars,
                    })}
@@ -4052,7 +4061,7 @@ index a202798..83f4dc9 100644
                  </span>
                )}
              </div>
-@@ -1703,6 +2595,24 @@ export default function App() {
+@@ -1703,6 +2599,24 @@ export default function App() {
                {statusText && (
                  <span className={`status-save status-${saveState}`}>{statusText}</span>
                )}
@@ -4077,7 +4086,7 @@ index a202798..83f4dc9 100644
                <button
                  type="button"
                  className="zoom-btn"
-@@ -1735,6 +2645,19 @@ export default function App() {
+@@ -1735,6 +2649,19 @@ export default function App() {
              </div>
            </footer>
          </div>
@@ -4097,7 +4106,7 @@ index a202798..83f4dc9 100644
        </div>
        {!sourceMode && (
          <SlashMenu ref={slashMenuRef} state={slashState} onDismiss={() => setSlashState(null)} />
-@@ -1748,16 +2671,6 @@ export default function App() {
+@@ -1748,16 +2675,6 @@ export default function App() {
        )}
        <RedactMenu editor={editor} enabled={redactEnabled && aiOn} />
        <ToastHost />
@@ -4114,7 +4123,7 @@ index a202798..83f4dc9 100644
        {imageHostOpen && (
          <ImageHostDialog onClose={() => setImageHostOpen(false)} onSaved={() => {}} />
        )}
-@@ -1781,6 +2694,76 @@ export default function App() {
+@@ -1781,6 +2698,76 @@ export default function App() {
        {editor && status === 'ready' && !sourceMode && !sourceViewOpen && !presenting && (
          <SelectionFormatBar editor={editor} scrollRef={scrollRef} zoom={zoom} />
        )}
@@ -4191,7 +4200,7 @@ index a202798..83f4dc9 100644
        {editor && !sourceMode && status === 'ready' && aiOn && (
          <AiAskPopover
            editor={editor}
-@@ -1798,6 +2781,7 @@ export default function App() {
+@@ -1798,6 +2785,7 @@ export default function App() {
            selectionHtml={printPreview.selectionHtml}
            title={printPreview.title}
            initialDestination={printPreview.initialDestination}
@@ -21998,10 +22007,10 @@ index 0000000..1d8142e
 +}
 diff --git a/apps/markdown/src/renderer/editor/tableChartView.ts b/apps/markdown/src/renderer/editor/tableChartView.ts
 new file mode 100644
-index 0000000..8d93dcf
+index 0000000..f6832d3
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/tableChartView.ts
-@@ -0,0 +1,685 @@
+@@ -0,0 +1,689 @@
 +import { chartTarget } from './textAlign'
 +import { TextSelection } from '@tiptap/pm/state'
 +import { exportChart } from './tableChartExport'
@@ -22241,6 +22250,10 @@ index 0000000..8d93dcf
 +        if (item.align === 'right' && mode !== 'height') {
 +          grip.style.left = '0'
 +          grip.style.right = 'auto'
++          if (mode === 'corner') {
++            grip.style.transform = 'scaleX(-1)'
++            grip.style.cursor = 'nesw-resize'
++          }
 +        }
 +        grip.title = '끌어서 차트 크기 조절'
 +        box.append(grip)
@@ -29805,7 +29818,7 @@ index 3226442..83ead60 100644
 +
 +.md-chart-box:focus { outline:2px solid var(--accent); outline-offset:-2px; }
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
-index 672ab54..861ec23 100644
+index 672ab54..7732380 100644
 --- a/apps/markdown/src/shared/ipc.ts
 +++ b/apps/markdown/src/shared/ipc.ts
 @@ -5,6 +5,7 @@ import type { AiToolCapabilities } from '@genoffice/ai-search'
@@ -29853,7 +29866,13 @@ index 672ab54..861ec23 100644
    exportRequest: 'markdown:export-request',
    exportDocx: 'markdown:export-docx',
    exportOdt: 'markdown:export-odt',
-@@ -75,6 +93,7 @@ export const MARKDOWN_CHANNELS = {
+@@ -70,11 +88,13 @@ export const MARKDOWN_CHANNELS = {
+   finishImageExport: 'markdown:finish-image-export',
+   consumeHeadlessExport: 'markdown:consume-headless-export',
+   headlessExportDone: 'markdown:headless-export-done',
++  openGuide: 'markdown:open-guide',
+   printRequest: 'markdown:print-request',
+   aiGenerateImage: 'markdown:ai-generate-image',
    getLanguage: 'app:get-language',
    languageChanged: 'app:language-changed',
    getTheme: 'app:get-theme',
@@ -29861,7 +29880,7 @@ index 672ab54..861ec23 100644
    themeChanged: 'app:theme-changed',
    getDocumentTheme: 'app:get-document-theme',
    documentThemeChanged: 'app:document-theme-changed',
-@@ -168,6 +187,7 @@ export interface WikiBacklink {
+@@ -168,6 +188,7 @@ export interface WikiBacklink {
  }
  
  export interface WikiGraphNode {
@@ -29869,7 +29888,7 @@ index 672ab54..861ec23 100644
    /** absolute path */
    path: string
    /** stem, the label a node carries */
-@@ -177,6 +197,7 @@ export interface WikiGraphNode {
+@@ -177,6 +198,7 @@ export interface WikiGraphNode {
  }
  
  export interface WikiGraphEdge {
@@ -29877,7 +29896,7 @@ index 672ab54..861ec23 100644
    /** absolute path of the linking note */
    from: string
    /** absolute path of the linked note */
-@@ -281,6 +302,8 @@ export interface SaveMarkdownRequest {
+@@ -281,6 +303,8 @@ export interface SaveMarkdownRequest {
     * Its presence also offers Word, ODT and page images in the dialog (`exportAs`).
     */
    pdfHtml?: string
@@ -29886,7 +29905,7 @@ index 672ab54..861ec23 100644
  }
  
  /**
-@@ -404,6 +427,8 @@ export interface ExportPdfRequest {
+@@ -404,6 +428,8 @@ export interface ExportPdfRequest {
    suggestedName: string
    /** headless export mode only: write here instead of opening the save dialog */
    outPath?: string
@@ -29895,7 +29914,7 @@ index 672ab54..861ec23 100644
  }
  
  /** The print preview asks for the very PDF the PDF export writes. */
-@@ -462,7 +487,52 @@ export interface ImageData {
+@@ -462,7 +488,52 @@ export interface ImageData {
  /** API exposed by preload to the renderer (window.markdownApi) */
  import type { MarkdownTheme } from './markdown-theme'
  import type { MarkdownPageRange, MarkdownPrintOptions } from './print-options'
@@ -29948,7 +29967,7 @@ index 672ab54..861ec23 100644
    /** Take the md path pending for this view (queued at tab creation); null = new untitled document */
    consumePending(): Promise<string | null>
    /** A new untitled tab's starting text (a conversion's result), taken once; null otherwise */
-@@ -473,6 +543,20 @@ export interface MarkdownApi {
+@@ -473,6 +544,20 @@ export interface MarkdownApi {
    onNoteAppendReady?(handler: () => void): () => void
    /** open any shell-routed document path (an AI answer's filenav citation) */
    openSourcePath(path: string): Promise<void>
@@ -29969,7 +29988,7 @@ index 672ab54..861ec23 100644
    /**
     * Resolve every `[[target]]` in this document to a file. One walk for the
     * whole batch: a fifty-link document would otherwise pay fifty root
-@@ -512,9 +596,17 @@ export interface MarkdownApi {
+@@ -512,9 +597,17 @@ export interface MarkdownApi {
    wikiHeads(request: WikiHeadsRequest): Promise<WikiHeadEntry[]>
    /** Notes whose links resolve to `path` (the backlinks panel); '' answers []. */
    wikiBacklinks(path: string): Promise<WikiBacklink[]>
@@ -29988,7 +30007,7 @@ index 672ab54..861ec23 100644
    /** Headless export mode: the PDF path this hidden renderer must export to, null in normal use */
    consumeHeadlessExport(): Promise<string | null>
    /** Headless export mode: report the export outcome so the main process can quit */
-@@ -600,11 +692,23 @@ export interface MarkdownApi {
+@@ -600,11 +693,24 @@ export interface MarkdownApi {
    readImage(src: string): Promise<ImageData | null>
    /** Save a displayed image (md-asset://, data: or remote URL) through a Save dialog */
    saveImageAs(src: string): Promise<{ ok: boolean; path?: string; error?: string }>
@@ -30009,10 +30028,11 @@ index 672ab54..861ec23 100644
    onExportRequest(handler: (format: ExportFormat) => void): () => void
    /** Shell menu Print → renderer builds the print HTML and opens the system print dialog */
 +  onPropertiesRequest(handler: () => void): () => void
++  onOpenGuide(handler: (path: string) => void): () => void
    onPrintRequest(handler: () => void): () => void
    exportDocx(request: ExportDocxRequest): Promise<ExportResult>
    /** save dialog (.odt) → docx → ODT → confirmation when something changes → write */
-@@ -631,6 +735,7 @@ export interface MarkdownApi {
+@@ -631,6 +737,7 @@ export interface MarkdownApi {
    getLanguage(): Promise<Lang>
    onLanguageChanged(handler: (lang: Lang) => void): () => void
    getTheme(): Promise<UiTheme>
@@ -32367,10 +32387,10 @@ index 0000000..83fae5c
 +}
 diff --git a/apps/shell/src/main/mango.ts b/apps/shell/src/main/mango.ts
 new file mode 100644
-index 0000000..627d3e8
+index 0000000..c08980c
 --- /dev/null
 +++ b/apps/shell/src/main/mango.ts
-@@ -0,0 +1,516 @@
+@@ -0,0 +1,527 @@
 +import { setAppChoiceSource, APP_CHOICE_CHANNELS } from '@genoffice/electron-utils/app-choice'
 +import { setAiRunGuard } from '@genoffice/electron-utils/ai-run-guard'
 +import {
@@ -32385,7 +32405,7 @@ index 0000000..627d3e8
 +  type WebContents,
 +} from 'electron'
 +import { existsSync, realpathSync, readFileSync, writeFileSync, renameSync } from 'node:fs'
-+import { readFile } from 'node:fs/promises'
++import { cp, readFile } from 'node:fs/promises'
 +import { basename, dirname, extname, join, resolve } from 'node:path'
 +import { getUiLang, setUiLang } from '@genoffice/i18n'
 +import {
@@ -32801,6 +32821,17 @@ index 0000000..627d3e8
 +        id: 'mango-help',
 +        label: '도움말',
 +        submenu: [
++          { label: 'MangoMD 사용 가이드', click: (_item, owner) => {
++            const win = owner ?? active()
++            action(async () => {
++              const dir = join(app.getPath('userData'), 'guides', app.getVersion())
++              await cp(join(process.resourcesPath, 'guide'), dir, { recursive:true, force:false })
++              const path = join(dir, 'MangoMD 사용 가이드.md')
++              if (win && !win.isDestroyed() && editors.has(win.webContents.id))
++                win.webContents.send(MARKDOWN_CHANNELS.openGuide, path)
++              else openMarkdown(path)
++            })()
++          } },
 +          { label: '업데이트 확인', click: action(checkUpdate) },
 +          {
 +            label: '오류 문의·개선 건의',
