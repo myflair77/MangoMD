@@ -1,5 +1,5 @@
 diff --git a/apps/markdown/package.json b/apps/markdown/package.json
-index c312050..8785da5 100644
+index c312050..c82abb4 100644
 --- a/apps/markdown/package.json
 +++ b/apps/markdown/package.json
 @@ -26,8 +26,8 @@
@@ -12,19 +12,21 @@ index c312050..8785da5 100644
      "@genoffice/project-store": "*",
      "@genoffice/ui": "*",
      "@lezer/highlight": "^1.2.3",
-@@ -49,9 +49,11 @@
+@@ -49,9 +49,13 @@
      "@tiptap/react": "3.31.0",
      "@tiptap/starter-kit": "3.31.0",
      "@tiptap/suggestion": "3.31.0",
++    "@types/d3": "^7.4.3",
 +    "@types/d3-force": "^3.0.10",
      "@types/react": "^19.2.14",
      "@types/react-dom": "^19.2.3",
      "@vitejs/plugin-react": "^5.0.4",
++    "d3": "^7.9.0",
 +    "d3-force": "^3.0.0",
      "electron": "^43.8.10",
      "electron-vite": "^5.0.0",
      "jsdom": "^28.0.0",
-@@ -63,13 +65,15 @@
+@@ -63,13 +67,15 @@
    },
    "author": "GenOffice",
    "dependencies": {
@@ -14827,7 +14829,7 @@ index 0000000..280029f
 +  return doc.toString().trimEnd()
 +}
 diff --git a/apps/markdown/src/renderer/editor/blockDragHandle.ts b/apps/markdown/src/renderer/editor/blockDragHandle.ts
-index 65ca4d7..b108f74 100644
+index 65ca4d7..b8ce5fc 100644
 --- a/apps/markdown/src/renderer/editor/blockDragHandle.ts
 +++ b/apps/markdown/src/renderer/editor/blockDragHandle.ts
 @@ -1,18 +1,21 @@
@@ -15920,7 +15922,7 @@ index 65ca4d7..b108f74 100644
          const block =
            node && LIST_ITEM_NODES.has(node.type.name)
              ? node.type.create(
-@@ -227,131 +1025,235 @@ function dragHandlePlugin(editor: Editor): Plugin {
+@@ -227,131 +1025,239 @@ function dragHandlePlugin(editor: Editor): Plugin {
                  editor.schema.nodes.paragraph!.create(),
                )
              : editor.schema.nodes.paragraph!.create()
@@ -16075,6 +16077,10 @@ index 65ca4d7..b108f74 100644
 +        menu.replaceChildren(
 +          makeItem(t('blockAddBelow'), () => insertBlockFromPlus(false)),
 +          turnIntoBtn,
++          ...(targetNode?.type.name === 'table' ? [makeItem('차트로 보기', () => {
++            hideMenu()
++            dom?.dispatchEvent(new Event('mango-chart-settings'))
++          })] : []),
 +          ...levelButtons,
 +          makeItem('블록 줄 간격…', menuAction(() => {
 +            requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.md-line-control input')?.select())
@@ -16217,6 +16223,19 @@ index 65ca4d7..b108f74 100644
            if (containing && containingChanged) containing.style.position = containingWas
          },
        }
+diff --git a/apps/markdown/src/renderer/editor/boundedTokenizers.ts b/apps/markdown/src/renderer/editor/boundedTokenizers.ts
+index f4f2ba6..5755771 100644
+--- a/apps/markdown/src/renderer/editor/boundedTokenizers.ts
++++ b/apps/markdown/src/renderer/editor/boundedTokenizers.ts
+@@ -98,7 +98,7 @@ function isTableHead(header: string, delimiter: string): boolean {
+  *  first blank line except for one trailing `src.split('\n')`; `start` reads
+  *  the first two lines but splits everything. */
+ /** a table ends at the first blank line, whitespace-only lines included */
+-function tableExtent(src: string): string {
++export function tableExtent(src: string): string {
+   let pos = 0
+   while (pos < src.length) {
+     const nl = src.indexOf('\n', pos)
 diff --git a/apps/markdown/src/renderer/editor/callout.ts b/apps/markdown/src/renderer/editor/callout.ts
 new file mode 100644
 index 0000000..31730ea
@@ -18379,10 +18398,18 @@ index 0000000..c5cd499
 +  },
 +})
 diff --git a/apps/markdown/src/renderer/editor/extensions.ts b/apps/markdown/src/renderer/editor/extensions.ts
-index e4a691c..bd49a17 100644
+index e4a691c..cd34aa4 100644
 --- a/apps/markdown/src/renderer/editor/extensions.ts
 +++ b/apps/markdown/src/renderer/editor/extensions.ts
-@@ -15,6 +15,13 @@ import { AiHighlight } from './aiHighlight'
+@@ -1,5 +1,7 @@
+ import type { AnyExtension } from '@tiptap/core'
+ import StarterKit from '@tiptap/starter-kit'
++import { chartComment, chartTokenizer } from './tableChartData'
++import { ChartTableView } from './tableChartView'
+ import { Table, TableKit } from '@tiptap/extension-table'
+ import { OrderedList, TaskList } from '@tiptap/extension-list'
+ import { LooseBulletList, LooseOrderedList, LooseTaskList } from './looseLists'
+@@ -15,6 +17,13 @@ import { AiHighlight } from './aiHighlight'
  import { AiQueueAnchors } from './aiQueueAnchors'
  import { InactiveSelection } from './inactiveSelection'
  import { Highlight } from './highlight'
@@ -18396,7 +18423,7 @@ index e4a691c..bd49a17 100644
  import { SearchHighlight } from './searchHighlight'
  import { buildMathExtensions } from './math'
  import { Redaction } from './Redaction'
-@@ -47,6 +54,11 @@ import { BlockLink } from './blockId'
+@@ -47,6 +56,11 @@ import { BlockLink } from './blockId'
  import type { BlockLinkOptions } from './blockId'
  import { WikiPasteLive } from './wikiPaste'
  import { FootnoteDefinition, FootnoteNav, FootnoteReference } from './footnote'
@@ -18408,7 +18435,7 @@ index e4a691c..bd49a17 100644
  import { t } from '../i18n/locale'
  
  export interface BuildExtensionsOptions {
-@@ -63,11 +75,14 @@ export interface BuildExtensionsOptions {
+@@ -63,11 +77,14 @@ export interface BuildExtensionsOptions {
     * reaching for the filesystem.
     */
    wikiLink?: Partial<WikiLinkOptions>
@@ -18423,7 +18450,7 @@ index e4a691c..bd49a17 100644
  }
  
  export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[] {
-@@ -100,6 +115,8 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -100,6 +117,8 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
      CodeSpan,
      StyledHeading,
      StyledHorizontalRule,
@@ -18432,7 +18459,27 @@ index e4a691c..bd49a17 100644
      StyledHardBreak,
      StyledListItem,
      LooseBulletList,
-@@ -141,12 +158,28 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -135,18 +154,46 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+     // the wrapper div gives wide tables a horizontal scrollbar
+     TableKit.configure({ table: false }),
+     Table.extend({
+-      markdownTokenizer: boundTable(Table.config.markdownTokenizer!),
+-      renderMarkdown: (node, h, ctx) => withTableRendering(() => renderTable(node, h, ctx)),
++      addAttributes() {
++        return { ...this.parent?.(), mangoChart: {default:null, rendered:false} }
++      },
++      addNodeView() {
++        return ({node,view,HTMLAttributes,getPos}) => new ChartTableView(node,this.options.cellMinWidth,view,HTMLAttributes,getPos)
++      },
++      markdownTokenizer: chartTokenizer(boundTable(Table.config.markdownTokenizer!)),
++      parseMarkdown(token,h) {
++        const node=Table.config.parseMarkdown!(token,h) as import('@tiptap/core').JSONContent
++        if(token.mangoChart) node.attrs={...node.attrs,mangoChart:token.mangoChart}
++        return node
++      },
++      renderMarkdown: (node, h, ctx) => (node.attrs?.mangoChart ? chartComment(node.attrs.mangoChart) : '') +
++        withTableRendering(() => renderTable(node, h, ctx)),
+     }).configure({
        resizable: false,
        renderWrapper: true,
      }),
@@ -18461,7 +18508,7 @@ index e4a691c..bd49a17 100644
      // text the reader withholds from the model: the words stay in the document
      // and in the file, and only the model-facing view replaces them
      Redaction,
-@@ -154,7 +187,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -154,7 +201,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
      // links open externally via the main-process window-open guard, on
      // Cmd/Ctrl+click while editing and a plain click in the read-only show
      ImageAwareLink.configure({ openOnClick: false }),
@@ -18470,7 +18517,7 @@ index e4a691c..bd49a17 100644
      WikiLink,
      WikiEmbed,
      // GFM footnotes: `[^1]` references and `[^1]: text` definitions (see footnote.ts)
-@@ -175,6 +208,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
+@@ -175,6 +222,7 @@ export function buildExtensions(options: BuildExtensionsOptions): AnyExtension[]
      }),
      BlockDragHandle,
      BlockKeymap,
@@ -21141,9 +21188,731 @@ index 2f131e6..e1cd9e3 100644
        item.keywords.some((k) => k.includes(q)),
    )
  }
+diff --git a/apps/markdown/src/renderer/editor/tableChartData.ts b/apps/markdown/src/renderer/editor/tableChartData.ts
+new file mode 100644
+index 0000000..2864957
+--- /dev/null
++++ b/apps/markdown/src/renderer/editor/tableChartData.ts
+@@ -0,0 +1,146 @@
++import type { Node as PMNode } from '@tiptap/pm/model'
++import type { MarkdownTokenizer } from '@tiptap/core'
++import { tableExtent } from './boundedTokenizers'
++import { parseNumeric } from './tableSortFilter'
++
++export const kinds = {
++  bar: '세로 막대',
++  horizontal: '가로 막대',
++  line: '꺾은선',
++  pie: '파이',
++  donut: '도넛',
++  stacked: '누적 막대',
++  percent: '100% 누적 막대',
++  combo: '복합 차트',
++  number: '숫자 카드',
++  scatter: '산점도',
++  histogram: '히스토그램',
++  heatmap: '히트맵',
++}
++export type Kind = keyof typeof kinds
++export type ChartConfig = {
++  kind: Kind
++  view: 'table' | 'chart'
++  category: string
++  series: string[]
++  title: string
++  unit: string
++  secondaryUnit: string
++  labels: boolean
++  omitTotal: boolean
++  sort: 'original' | 'label' | 'asc' | 'desc'
++  aggregate: 'sum' | 'mean' | 'count'
++}
++const prefix = '<!-- mangomd:chart '
++const comment = /^<!-- mangomd:chart (\{[^\r\n]*\}) -->\r?\n/
++export function chartComment(config: ChartConfig) {
++  return (
++    prefix +
++    JSON.stringify(config).replace(
++      /[<>-]/g,
++      (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'),
++    ) +
++    ' -->\n'
++  )
++}
++export function chartTokenizer(base: MarkdownTokenizer): MarkdownTokenizer {
++  const start = base.start
++  return {
++    ...base,
++    start: (src) => (src.startsWith(prefix) ? 0 : (typeof start === 'function' ? start(src) : start ? src.indexOf(start) : -1)),
++    tokenize(src, tokens, helper) {
++      if (!src.startsWith(prefix)) return base.tokenize.call(this, src, tokens, helper)
++      const match = comment.exec(src)
++      if (!match) return
++      let config
++      try {
++        config = JSON.parse(match[1]!)
++      } catch {
++        return
++      }
++      if (
++        !config ||
++        !Object.hasOwn(kinds, config.kind) ||
++        !['chart', 'table'].includes(config.view) ||
++        typeof config.category !== 'string' ||
++        !Array.isArray(config.series) ||
++        !config.series.every((x: unknown) => typeof x === 'string') ||
++        !['title', 'unit', 'secondaryUnit'].every((k) => typeof config[k] === 'string') ||
++        !['sum', 'mean', 'count'].includes(config.aggregate) ||
++        !['original', 'label', 'asc', 'desc'].includes(config.sort)
++      )
++        return
++      const [table] = helper.blockTokens(tableExtent(src.slice(match[0].length)))
++      if (table?.type === 'table') return { ...table, raw: match[0] + table.raw, mangoChart: config }
++    },
++  }
++}
++
++export function tableData(node: PMNode) {
++  const rows: string[][] = []
++  node.forEach((row) => {
++    const cells: string[] = []
++    row.forEach((cell) => cells.push(cell.textContent.trim()))
++    rows.push(cells)
++  })
++  const headers = rows.shift() ?? []
++  const counts = new Map<string, number>()
++  const columns = headers.map((name, i) => {
++    const count = (counts.get(name) ?? 0) + 1
++    counts.set(name, count)
++    return {
++      key: JSON.stringify([name, count]),
++      label: (name || i + 1 + '열') + (count > 1 ? ' (' + count + ')' : ''),
++      numeric: rows.some((row) => parseNumeric(row[i] ?? '') !== null),
++    }
++  })
++  return { columns, rows }
++}
++export type ChartData = ReturnType<typeof tableData>
++export function defaultChart({ columns }: ChartData): ChartConfig {
++  return {
++    kind: 'bar',
++    view: 'chart',
++    category: columns[0]?.key ?? '',
++    series: columns
++      .slice(1)
++      .filter((c) => c.numeric)
++      .slice(0, 4)
++      .map((c) => c.key),
++    title: '',
++    unit: '',
++    secondaryUnit: '',
++    labels: false,
++    omitTotal: true,
++    sort: 'original',
++    aggregate: 'sum',
++  }
++}
++export const singleSeries = (kind: Kind) => ['pie', 'donut', 'number', 'histogram'].includes(kind)
++export function chartRows(data: ChartData, config: ChartConfig) {
++  const index = (key: string) => data.columns.findIndex((c) => c.key === key)
++  const category = index(config.category)
++  const series = config.series.map(index)
++  if (category < 0 || !series.length || series.includes(-1))
++    throw Error('항목과 값에 사용할 열을 선택하세요. 변경되거나 삭제된 열은 다시 지정해 주세요.')
++  const rows = data.rows
++    .map((row) => ({
++      label: row[category] ?? '',
++      values: series.map((i) => parseNumeric(row[i] ?? '')),
++    }))
++    .filter(
++      (row) => !config.omitTotal || !/^(합계|총계|소계|총합계|total|grand total)$/i.test(row.label),
++    )
++  if (config.sort === 'label')
++    rows.sort((a, b) => a.label.localeCompare(b.label, 'ko', { numeric: true }))
++  if (config.sort === 'asc' || config.sort === 'desc')
++    rows.sort((a, b) => {
++      const x = a.values[0],
++        y = b.values[0]
++      if (x == null || y == null) return Number(x == null) - Number(y == null)
++      return config.sort === 'asc' ? x - y : y - x
++    })
++  if (!rows.some((r) => r.values.some((v) => v !== null)))
++    throw Error('선택한 열에 표시할 숫자가 없습니다.')
++  return { rows, names: series.map((i) => data.columns[i]!.label) }
++}
+diff --git a/apps/markdown/src/renderer/editor/tableChartPlot.ts b/apps/markdown/src/renderer/editor/tableChartPlot.ts
+new file mode 100644
+index 0000000..2c43c49
+--- /dev/null
++++ b/apps/markdown/src/renderer/editor/tableChartPlot.ts
+@@ -0,0 +1,295 @@
++import {
++  arc,
++  bin,
++  format,
++  interpolateBlues,
++  line,
++  max,
++  mean,
++  min,
++  pie,
++  scaleBand,
++  scaleLinear,
++  schemeTableau10,
++  sum,
++} from 'd3'
++import { chartRows, kinds, type ChartConfig, type ChartData } from './tableChartData'
++import { parseNumeric } from './tableSortFilter'
++
++const ns = 'http://www.w3.org/2000/svg'
++const number = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 4 })
++const color = (i: number) => schemeTableau10[i % schemeTableau10.length]!
++export function renderChart(data: ChartData, cfg: ChartConfig): HTMLElement {
++  const frame = document.createElement('figure')
++  frame.className = 'md-table-figure'
++  frame.style.margin = '8px 0'
++  const caption = document.createElement('figcaption')
++  caption.textContent = cfg.title || kinds[cfg.kind]
++  frame.append(caption)
++  try {
++    const { rows, names } = chartRows(data, cfg)
++    const combo = cfg.kind === 'combo'
++    const formatValue = (v: number, i = 0) =>
++      number.format(v) + (combo && i === names.length - 1 ? cfg.secondaryUnit : cfg.unit)
++    const svg = document.createElementNS(ns, 'svg')
++    svg.setAttribute('role', 'img')
++    svg.setAttribute('aria-label', caption.textContent)
++    svg.setAttribute('width', '100%')
++    svg.style.display = 'block'
++    frame.append(svg)
++    const width = 640
++    let height = 310
++    function mark(
++      tag: string,
++      attrs: Record<string, string | number>,
++      text?: string,
++      tip?: string,
++    ) {
++      const el = document.createElementNS(ns, tag)
++      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v))
++      if (text !== undefined) el.textContent = text
++      if (tip) {
++        const title = document.createElementNS(ns, 'title')
++        title.textContent = tip
++        el.append(title)
++      }
++      svg.append(el)
++      return el
++    }
++    function label(x: number, y: number, value: string, anchor = 'middle', size = 11) {
++      return mark(
++        'text',
++        {
++          x,
++          y,
++          'text-anchor': anchor,
++          'font-size': size,
++          'font-family': 'sans-serif',
++          fill: 'currentColor',
++        },
++        value,
++      )
++    }
++    const rect = (x: number, y: number, w: number, h: number, fill: string, tip: string) =>
++      mark('rect', { x, y, width: w, height: h, fill }, undefined, tip)
++    let legend = names
++    if (cfg.kind === 'pie' || cfg.kind === 'donut') {
++      const slices = rows.filter((r) => r.values[0] != null)
++      if (slices.some((r) => r.values[0]! < 0))
++        throw Error('파이·도넛 차트에는 음수가 없는 값 열을 선택하세요.')
++      const total = sum(slices, (r) => r.values[0]!)
++      if (!total) throw Error('비중을 계산하려면 합계가 0보다 커야 합니다.')
++      const shape = arc<ReturnType<ReturnType<typeof pie<(typeof slices)[number]>>>[number]>()
++        .innerRadius(cfg.kind === 'donut' ? 72 : 0)
++        .outerRadius(130)
++      const pieces = pie<(typeof slices)[number]>()
++        .sort(null)
++        .value((r) => r.values[0]!)(slices)
++      pieces.forEach((d, i) => {
++        const v = d.data.values[0]!,
++          share = number.format(Math.round((v / total) * 1000) / 10) + '%'
++        mark(
++          'path',
++          { d: shape(d) ?? '', transform: 'translate(320 148)', fill: color(i), stroke: 'white' },
++          undefined,
++          d.data.label + ' · ' + formatValue(v) + ' · ' + share,
++        )
++        if (cfg.labels && v > 0) {
++          const [x, y] = shape.centroid(d)
++          label(320 + x, 148 + y, share)
++        }
++      })
++      if (cfg.kind === 'donut') label(320, 152, formatValue(total), 'middle', 18)
++      legend = slices.map((r) => r.label)
++    } else if (cfg.kind === 'number') {
++      const values = rows.flatMap((r) => (r.values[0] == null ? [] : [r.values[0]]))
++      const v =
++        cfg.aggregate === 'mean'
++          ? mean(values)!
++          : cfg.aggregate === 'count'
++            ? values.length
++            : sum(values)
++      height = 120
++      label(
++        320,
++        75,
++        cfg.aggregate === 'count' ? number.format(v) + '건' : formatValue(v),
++        'middle',
++        42,
++      )
++    } else if (cfg.kind === 'heatmap') {
++      const w = 470 / names.length
++      height = 60 + rows.length * 30
++      const values = rows.flatMap((r) => r.values.filter((v): v is number => v !== null))
++      const heat = scaleLinear()
++        .domain([min(values)!, max(values)!])
++        .range([0.15, 0.9])
++      names.forEach((n, i) => label(140 + (i + 0.5) * w, 20, n))
++      rows.forEach((r, j) => {
++        label(132, 49 + j * 30, r.label, 'end')
++        r.values.forEach((v, i) => {
++          rect(
++            140 + i * w,
++            30 + j * 30,
++            w - 1,
++            29,
++            v === null ? '#e5e7eb' : interpolateBlues(heat(v)),
++            r.label + ' · ' + names[i] + ' · ' + (v === null ? '값 없음' : formatValue(v)),
++          )
++          if (cfg.labels && v !== null) label(140 + (i + 0.5) * w, 49 + j * 30, formatValue(v))
++        })
++      })
++      legend = []
++    } else {
++      let items = rows
++      const histogram = cfg.kind === 'histogram',
++        scatter = cfg.kind === 'scatter'
++      if (histogram) {
++        const bins = bin()(rows.flatMap((r) => (r.values[0] == null ? [] : [r.values[0]])))
++        items = bins.map((b) => ({
++          label: number.format(b.x0!) + '~' + number.format(b.x1!),
++          values: [b.length],
++        }))
++        legend = ['빈도 (건)']
++      }
++      if (scatter) items = items.filter((r) => parseNumeric(r.label) !== null)
++      if (!items.length) throw Error('산점도의 가로축에는 숫자 열을 선택하세요.')
++      if (combo && names.length < 2)
++        throw Error('막대와 선으로 표시할 값 열을 두 개 이상 선택하세요.')
++      const horizontal = cfg.kind === 'horizontal',
++        stacked = cfg.kind === 'stacked' || cfg.kind === 'percent'
++      if (cfg.kind === 'percent' && items.some((r) => r.values.some((v) => v !== null && v < 0)))
++        throw Error('100% 누적 차트에는 음수가 없는 값 열을 선택하세요.')
++      if (horizontal) height = Math.max(220, 60 + items.length * Math.max(25, 12 * names.length))
++      const left = horizontal ? 155 : 65,
++        right = combo ? 570 : 617,
++        top = 25,
++        bottom = height - 45
++      const indexes = items.map((_, i) => i)
++      const band = scaleBand<number>()
++        .domain(indexes)
++        .range(horizontal ? [top, bottom] : [left, right])
++        .padding(0.18)
++      const domainVals = items.flatMap((r) =>
++        stacked
++          ? [sum(r.values, (v) => Math.min(0, v ?? 0)), sum(r.values, (v) => Math.max(0, v ?? 0))]
++          : r.values.slice(0, combo ? -1 : undefined).filter((v): v is number => v !== null),
++      )
++      const lo = Math.min(0, min(domainVals) ?? 0),
++        hi = Math.max(0, max(domainVals) ?? 0)
++      const primary = scaleLinear()
++        .domain(cfg.kind === 'percent' ? [0, 100] : [lo, hi === lo ? lo + 1 : hi])
++        .nice()
++        .range(horizontal ? [left, right] : [bottom, top])
++      const secondaryValues = items.map((r) => r.values[names.length - 1] ?? 0)
++      const secondary = scaleLinear()
++        .domain([
++          Math.min(0, min(secondaryValues) ?? 0),
++          Math.max(0, max(secondaryValues) ?? 0) || 1,
++        ])
++        .nice()
++        .range([bottom, top])
++      const xvals = items.map((r) => parseNumeric(r.label) ?? 0)
++      const xScale = scaleLinear()
++        .domain([min(xvals)!, max(xvals)!])
++        .nice()
++        .range([left, right])
++      const x = (i: number) => (scatter ? xScale(xvals[i]!) : band(i)! + band.bandwidth() / 2)
++      const compact = format('.3~s')
++      for (const t of primary.ticks(5)) {
++        const a = primary(t)
++        mark(
++          'line',
++          horizontal
++            ? { x1: a, x2: a, y1: top, y2: bottom, stroke: '#ced4dd' }
++            : { x1: left, x2: right, y1: a, y2: a, stroke: '#ced4dd' },
++        )
++        if (horizontal) label(a, bottom + 18, compact(t))
++        else label(left - 7, a + 4, compact(t) + (cfg.kind === 'percent' ? '%' : ''), 'end')
++      }
++      if (combo)
++        secondary.ticks(5).forEach((t) => label(right + 6, secondary(t) + 4, compact(t), 'start'))
++      if (scatter) xScale.ticks(6).forEach((t) => label(xScale(t), bottom + 17, compact(t)))
++      else
++        items.forEach((row, i) => {
++          if (horizontal || i % Math.max(1, Math.ceil(items.length / 9)) === 0) {
++            const el = horizontal
++              ? label(left - 7, x(i) + 4, row.label.slice(0, 19), 'end')
++              : label(x(i), bottom + 17, row.label.slice(0, 10))
++            const title = document.createElementNS(ns, 'title')
++            title.textContent = row.label
++            el.append(title)
++          }
++        })
++      if (horizontal) label(right, height - 4, cfg.unit, 'end')
++      else label(left, 14, histogram ? '빈도 (건)' : cfg.unit, 'start')
++      if (combo) label(right, 14, cfg.secondaryUnit, 'end')
++      const positive = items.map(() => 0),
++        negative = items.map(() => 0)
++      const totals = items.map((r) => sum(r.values, (v) => v ?? 0))
++      names.forEach((name, k) => {
++        const isLine = cfg.kind === 'line' || (combo && k === names.length - 1)
++        const scale = combo && k === names.length - 1 ? secondary : primary
++        if (isLine) {
++          const path = line<number>()
++            .defined((i) => items[i]!.values[k] != null)
++            .x(x)
++            .y((i) => scale(items[i]!.values[k]!))(indexes)
++          if (path) mark('path', { d: path, fill: 'none', stroke: color(k), 'stroke-width': 2.4 })
++        }
++        items.forEach((row, i) => {
++          const value = row.values[k]
++          if (value == null) return
++          const display = histogram ? number.format(value) + '건' : formatValue(value, k)
++          const tip = row.label + ' · ' + name + ' · ' + display
++          if (isLine || scatter) {
++            mark('circle', { cx: x(i), cy: scale(value), r: 4, fill: color(k) }, undefined, tip)
++            if (cfg.labels) label(x(i), scale(value) - 7, display)
++            return
++          }
++          const width = band.bandwidth() / (stacked ? 1 : names.length - (combo ? 1 : 0))
++          const start = stacked ? (value < 0 ? negative[i]! : positive[i]!) : 0
++          const end =
++            start + (cfg.kind === 'percent' ? (totals[i] ? (100 * value) / totals[i]! : 0) : value)
++          if (stacked) {
++            if (value < 0) negative[i] = end
++            else positive[i] = end
++          }
++          const a = Math.min(scale(start), scale(end)),
++            extent = Math.abs(scale(start) - scale(end)),
++            b = band(i)! + (stacked ? 0 : k * width)
++          if (horizontal) rect(a, b, extent, width, color(k), tip)
++          else rect(b, a, width, extent, color(k), tip)
++          if (cfg.labels) {
++            if (horizontal) label(scale(end), b + width / 2 + 4, display, 'end')
++            else
++              label(
++                b + width / 2,
++                stacked ? (scale(start) + scale(end)) / 2 + 4 : scale(end) - 3,
++                display,
++              )
++          }
++        })
++      })
++    }
++    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height)
++    const key = document.createElement('div')
++    key.style.cssText =
++      'display:flex;justify-content:center;flex-wrap:wrap;gap:4px 14px;font:12px sans-serif'
++    legend.forEach((name, i) => {
++      const item = document.createElement('span'),
++        swatch = document.createElement('span')
++      swatch.style.color = color(i)
++      swatch.textContent = '● '
++      item.append(swatch, name)
++      key.append(item)
++    })
++    frame.append(key)
++  } catch (error) {
++    const note = document.createElement('p')
++    note.setAttribute('role', 'status')
++    note.textContent = error instanceof Error ? error.message : '차트 데이터를 확인하세요.'
++    frame.replaceChildren(caption, note)
++  }
++  return frame
++}
+diff --git a/apps/markdown/src/renderer/editor/tableChartView.ts b/apps/markdown/src/renderer/editor/tableChartView.ts
+new file mode 100644
+index 0000000..dd923ec
+--- /dev/null
++++ b/apps/markdown/src/renderer/editor/tableChartView.ts
+@@ -0,0 +1,263 @@
++import { TableView } from '@tiptap/extension-table'
++import type { Node as PMNode } from '@tiptap/pm/model'
++import type { EditorView } from '@tiptap/pm/view'
++import {
++  defaultChart,
++  kinds,
++  singleSeries,
++  tableData,
++  type ChartConfig,
++  type Kind,
++} from './tableChartData'
++import { renderChart } from './tableChartPlot'
++
++function button(text: string, action: () => void) {
++  const el = document.createElement('button')
++  el.type = 'button'
++  el.textContent = text
++  el.addEventListener('click', action)
++  return el
++}
++
++export class ChartTableView extends TableView {
++  private toolbar = document.createElement('div')
++  private plot = document.createElement('div')
++  private dialog?: HTMLDialogElement
++  constructor(
++    node: PMNode,
++    width: number,
++    private view: EditorView,
++    attrs: Record<string, unknown>,
++    private position: () => number | undefined,
++  ) {
++    super(node, width, view, attrs)
++    this.toolbar.className = 'md-table-chart-bar'
++    this.toolbar.contentEditable = 'false'
++    this.plot.contentEditable = 'false'
++    this.plot.className = 'md-table-chart-plot'
++    this.dom.prepend(this.toolbar, this.plot)
++    this.dom.addEventListener('mango-chart-settings', () => this.settings())
++    this.refresh()
++  }
++  private save(config: ChartConfig) {
++    const pos = this.position()
++    if (pos !== undefined)
++      this.view.dispatch(this.view.state.tr.setNodeAttribute(pos, 'mangoChart', config))
++  }
++  private refresh() {
++    const config: ChartConfig | null = this.node.attrs.mangoChart
++    const chart = config?.view === 'chart'
++    const toggle = (view: 'table' | 'chart') => {
++      if (config) this.save({ ...config, view })
++      else if (view === 'chart') this.settings()
++    }
++    const tableButton = button('표', () => toggle('table')),
++      chartButton = button('차트', () => toggle('chart'))
++    tableButton.setAttribute('aria-pressed', String(!chart))
++    chartButton.setAttribute('aria-pressed', String(chart))
++    this.toolbar.replaceChildren(tableButton, chartButton)
++    if (config) this.toolbar.append(button('차트 설정', () => this.settings()))
++    this.table.hidden = chart
++    this.plot.hidden = !chart
++    this.plot.replaceChildren(...(chart ? [renderChart(tableData(this.node), config!)] : []))
++  }
++  update(node: PMNode) {
++    const old = this.node
++    if (!super.update(node)) return false
++    if (old !== node && (old.attrs.mangoChart || node.attrs.mangoChart)) this.refresh()
++    return true
++  }
++  stopEvent(event: Event) {
++    return (
++      event.target instanceof Element &&
++      (this.toolbar.contains(event.target) || this.plot.contains(event.target))
++    )
++  }
++  destroy() {
++    this.dialog?.remove()
++  }
++  private settings() {
++    if (this.dialog?.open) return
++    const data = tableData(this.node)
++    let draft: ChartConfig = {
++      ...(this.node.attrs.mangoChart ?? defaultChart(data)),
++      view: 'chart',
++    }
++    const dialog = document.createElement('dialog')
++    this.dialog = dialog
++    dialog.className = 'md-chart-dialog'
++    dialog.setAttribute('aria-label', '차트 설정')
++    const title = document.createElement('h2')
++    title.textContent = '차트 설정'
++    const fields = document.createElement('div'),
++      preview = document.createElement('div'),
++      actions = document.createElement('div')
++    fields.className = 'md-chart-fields'
++    actions.className = 'md-chart-actions'
++    const apply = button('적용', () => {
++      this.save(draft)
++      dialog.close()
++    })
++    function draw() {
++      const figure = renderChart(data, draft)
++      preview.replaceChildren(figure)
++      apply.disabled = !figure.querySelector('svg')
++    }
++    function field(name: string, input: HTMLElement) {
++      const label = document.createElement('label')
++      label.append(name, input)
++      fields.append(label)
++    }
++    function selectField(
++      name: string,
++      options: [string, string][],
++      value: string,
++      onChange: (v: string) => void,
++    ) {
++      const sel = document.createElement('select')
++      options.forEach(([key, label]) => sel.add(new Option(label, key)))
++      if (!options.some(([key]) => key === value)) sel.add(new Option('열 다시 선택', ''), 0)
++      sel.value = value
++      sel.onchange = () => {
++        onChange(sel.value)
++        draw()
++      }
++      field(name, sel)
++    }
++    function textField(label: string, key: 'title' | 'unit' | 'secondaryUnit') {
++      const input = document.createElement('input')
++      input.value = draft[key]
++      input.oninput = () => {
++        draft = { ...draft, [key]: input.value }
++        draw()
++      }
++      field(label, input)
++    }
++    function check(
++      label: string,
++      checked: boolean,
++      onChange: (v: boolean) => void,
++      parent: HTMLElement,
++    ) {
++      const wrap = document.createElement('label'),
++        box = document.createElement('input')
++      box.type = 'checkbox'
++      box.checked = checked
++      box.onchange = () => {
++        onChange(box.checked)
++        draw()
++      }
++      wrap.append(box, label)
++      parent.append(wrap)
++    }
++    function build() {
++      fields.replaceChildren()
++      selectField('차트 종류', Object.entries(kinds), draft.kind, (v) => {
++        const kind = v as Kind
++        draft = {
++          ...draft,
++          kind,
++          series: singleSeries(kind) ? draft.series.slice(0, 1) : draft.series,
++        }
++        build()
++      })
++      const options = data.columns.map((c) => [c.key, c.label] as [string, string])
++      selectField(
++        draft.kind === 'scatter' ? '가로축 숫자 열' : '항목 열',
++        options,
++        draft.category,
++        (v) => {
++          draft = { ...draft, category: v }
++        },
++      )
++      if (singleSeries(draft.kind)) {
++        selectField('값 열', options, draft.series[0] ?? '', (v) => {
++          draft = { ...draft, series: [v] }
++        })
++      } else {
++        const group = document.createElement('fieldset'),
++          legend = document.createElement('legend')
++        legend.textContent =
++          draft.kind === 'combo' ? '값 열 (마지막 선택 열은 오른쪽 축의 선)' : '값 열'
++        group.append(legend)
++        fields.append(group)
++        for (const [key, label] of options)
++          check(
++            label,
++            draft.series.includes(key),
++            (enabled) => {
++              const existing = draft.series.filter(
++                (s) => s !== key && options.some(([k]) => k === s),
++              )
++              draft = { ...draft, series: enabled ? [...existing, key] : existing }
++            },
++            group,
++          )
++      }
++      textField('차트 제목', 'title')
++      textField('단위', 'unit')
++      if (draft.kind === 'combo') textField('오른쪽 축 단위', 'secondaryUnit')
++      if (draft.kind === 'number')
++        selectField(
++          '계산',
++          [
++            ['sum', '합계'],
++            ['mean', '평균'],
++            ['count', '숫자 값 개수'],
++          ],
++          draft.aggregate,
++          (v) => {
++            draft = { ...draft, aggregate: v as ChartConfig['aggregate'] }
++          },
++        )
++      else
++        selectField(
++          '정렬',
++          [
++            ['original', '표 순서'],
++            ['label', '항목 이름순'],
++            ['asc', '첫 값 오름차순'],
++            ['desc', '첫 값 내림차순'],
++          ],
++          draft.sort,
++          (v) => {
++            draft = { ...draft, sort: v as ChartConfig['sort'] }
++          },
++        )
++      check(
++        '합계·소계 행 제외',
++        draft.omitTotal,
++        (v) => {
++          draft = { ...draft, omitTotal: v }
++        },
++        fields,
++      )
++      if (draft.kind !== 'number')
++        check(
++          '값 표시',
++          draft.labels,
++          (v) => {
++            draft = { ...draft, labels: v }
++          },
++          fields,
++        )
++    }
++    build()
++    draw()
++    actions.append(
++      button('취소', () => dialog.close()),
++      apply,
++    )
++    dialog.append(title, fields, preview, actions)
++    document.body.append(dialog)
++    dialog.addEventListener(
++      'close',
++      () => {
++        dialog.remove()
++        this.dialog = undefined
++      },
++      { once: true },
++    )
++    dialog.showModal()
++  }
++}
 diff --git a/apps/markdown/src/renderer/editor/tableSortFilter.ts b/apps/markdown/src/renderer/editor/tableSortFilter.ts
 new file mode 100644
-index 0000000..dff095b
+index 0000000..ee85fc2
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/tableSortFilter.ts
 @@ -0,0 +1,449 @@
@@ -21202,7 +21971,7 @@ index 0000000..dff095b
 +
 +const DATE_RE = /^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$/
 +
-+function parseNumeric(text: string): number | null {
++export function parseNumeric(text: string): number | null {
 +  const cleaned = text.replace(/[,₩$€£¥원%\s]/g, '')
 +  if (!cleaned || !/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(cleaned)) return null
 +  const num = Number(cleaned)
@@ -22599,7 +23368,7 @@ index 78f2d60..fd7755b 100644
    if (!target.ok || 'canceled' in target) return target
    let task: import('pdfjs-dist').PDFDocumentLoadingTask | undefined
 diff --git a/apps/markdown/src/renderer/export/printHtml.ts b/apps/markdown/src/renderer/export/printHtml.ts
-index 3fe20d0..4a02f6a 100644
+index 3fe20d0..b3fcd85 100644
 --- a/apps/markdown/src/renderer/export/printHtml.ts
 +++ b/apps/markdown/src/renderer/export/printHtml.ts
 @@ -1,6 +1,9 @@
@@ -22709,7 +23478,7 @@ index 3fe20d0..4a02f6a 100644
  .md-diagram-preview { margin: 0.8em 0; text-align: center; break-inside: avoid; }
  .md-diagram-preview svg { max-width: 100%; height: auto; }
  .tableWrapper { margin: 0.8em 0; }
-@@ -57,20 +115,71 @@ sup.md-footnote-ref { color: #0a69da; font-size: 0.78em; }
+@@ -57,21 +115,73 @@ sup.md-footnote-ref { color: #0a69da; font-size: 0.78em; }
  .md-footnote-def-label { white-space: pre; }
  .md-footnote-def-body > p { margin: 0.15em 0; }
  .md-footnote-def + .md-footnote-def { margin-top: 0.2em; }
@@ -22781,9 +23550,11 @@ index 3fe20d0..4a02f6a 100644
 +  options?: Partial<MarkdownPrintOptions>,
 +): string {
    const clone = editorRoot.cloneNode(true) as HTMLElement
++  for (const control of clone.querySelectorAll('.md-table-chart-bar, .md-table-chart-plot[hidden], .tableWrapper > table[hidden]')) control.remove()
    clone.removeAttribute('contenteditable')
    for (const el of clone.querySelectorAll('[contenteditable]'))
-@@ -83,11 +192,45 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+     el.removeAttribute('contenteditable')
+@@ -83,11 +193,45 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
      if (mark.tagName === 'SPAN' && mark.attributes.length === 0)
        mark.replaceWith(...mark.childNodes)
    }
@@ -22831,7 +23602,7 @@ index 3fe20d0..4a02f6a 100644
    // an aliased wiki link prints as its alias, from the literal rather than the
    // view's hidden spans: a link under the caret has none, as it shows its syntax
    for (const link of clone.querySelectorAll('a.wiki-link')) {
-@@ -107,6 +250,39 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -107,6 +251,39 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
    // <base> lets the inlined KaTeX CSS resolve its relative font URLs from the
    // print iframe (which otherwise has no document URL to resolve against)
    const escapedBase = document.baseURI.replace(/"/g, '&quot;')
@@ -22871,7 +23642,7 @@ index 3fe20d0..4a02f6a 100644
    return [
      '<!doctype html>',
      '<html>',
-@@ -115,9 +291,10 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
+@@ -115,9 +292,10 @@ export function buildPrintHtml(editorRoot: HTMLElement, title: string): string {
      `<base href="${escapedBase}">`,
      `<title>${escapedTitle}</title>`,
      `<style>${katexCss}</style>`,
@@ -22931,10 +23702,15 @@ index b5d92c7..a5ac33d 100644
      </LocaleProvider>,
    )
 diff --git a/apps/markdown/src/renderer/markdown/sourceSplice.ts b/apps/markdown/src/renderer/markdown/sourceSplice.ts
-index ce9e1a6..7474873 100644
+index ce9e1a6..055c5be 100644
 --- a/apps/markdown/src/renderer/markdown/sourceSplice.ts
 +++ b/apps/markdown/src/renderer/markdown/sourceSplice.ts
-@@ -69,7 +69,14 @@ function lex(editor: Editor, source: string): MarkedToken[] | null {
+@@ -1,3 +1,4 @@
++import { chartComment } from '../editor/tableChartData'
+ import type { Editor } from '@tiptap/core'
+ import type { Node as PmNode } from '@tiptap/pm/model'
+ import {
+@@ -69,7 +70,14 @@ function lex(editor: Editor, source: string): MarkedToken[] | null {
      defaults: unknown
    }
    try {
@@ -22949,6 +23725,40 @@ index ce9e1a6..7474873 100644
 +    })
    } catch {
      return null
+   }
+@@ -366,7 +374,15 @@ export function spliceMarkdown(editor: Editor, doc: PmNode, map: SourceMap): str
+   if (!manager) return editor.getMarkdown()
+   const newNodes: PmNode[] = []
+   for (let i = 0; i < doc.childCount; i++) newNodes.push(doc.child(i))
+-  const match = matchNodes(map.keys, newNodes.map(nodeKey))
++  // Changing a table's view must preserve its original pipes, spacing and cell markup.
++  const rawKeys = newNodes.map(nodeKey)
++  const withoutChart = (key: string) => {
++    if (!key.startsWith('{"type":"table",') || !key.includes('"mangoChart":')) return key
++    const table = JSON.parse(key)
++    delete table.attrs.mangoChart
++    return JSON.stringify(table)
++  }
++  const match = matchNodes(map.keys.map(withoutChart), rawKeys.map(withoutChart))
+ 
+   let out = ''
+   let needSeparator = false
+@@ -415,7 +431,15 @@ export function spliceMarkdown(editor: Editor, doc: PmNode, map: SourceMap): str
+     while (next < target) pending.push(newNodes[next++]!)
+     flush()
+     if (needSeparator && !unit.space) separate()
+-    out += unit.core + unit.glue
++    let core = unit.core
++    const node = newNodes[target]!
++    if (node.type.name === 'table' && unit.count === 1 && rawKeys[target] !== map.keys[unit.first]) {
++      const marker = node.attrs.mangoChart ? chartComment(node.attrs.mangoChart) : ''
++      const previous = /^<!-- mangomd:chart [^\n]* -->\r?\n/m
++      core = previous.test(core) ? core.replace(previous, () => marker)
++        : core.replace(/^(?:<!-- mangomd:line-spacing=[^\n]* -->\r?\n)?/, prefix => prefix + marker)
++    }
++    out += core + unit.glue
+     needSeparator = false
+     next = target + unit.count
    }
 diff --git a/apps/markdown/src/renderer/page-view-prefs.ts b/apps/markdown/src/renderer/page-view-prefs.ts
 new file mode 100644
@@ -23411,7 +24221,7 @@ index 0000000..cc522c5
 +}
 +
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..3d578e7 100644
+index 3226442..a98a13a 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -23851,7 +24661,7 @@ index 3226442..3d578e7 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4527,4079 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4527,4095 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -27931,6 +28741,22 @@ index 3226442..3d578e7 100644
 +  .status-right .zoom-slider { width:clamp(30px, 9vw, 75px); }
 +  .status-right { gap:3px; }
 +}
++
++.md-table-chart-bar { display:flex; align-items:center; gap:2px; margin-bottom:4px; font:12px var(--font-ui,sans-serif); }
++.md-table-chart-bar button,.md-chart-actions button { border:1px solid var(--border); color:var(--text); background:var(--surface); border-radius:4px; padding:3px 9px; cursor:pointer; }
++.md-table-chart-bar button[aria-pressed=true],.md-chart-actions button:last-child { background:var(--accent,#255eb4); color:white; }
++.tableWrapper > table[hidden],.md-table-chart-plot[hidden] { display:none!important; }
++.md-table-figure { color:var(--text); min-width:0; }
++.md-table-figure figcaption { font-size:1em; font-weight:600; margin-bottom:6px; }
++.md-chart-dialog { box-sizing:border-box; width:min(620px,96vw); max-height:90vh; overflow:auto; padding:20px; color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:8px; }
++.md-chart-dialog::backdrop { background:#0005; }
++.md-chart-dialog h2 { margin:0 0 12px; font-size:18px; }
++.md-chart-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr)); gap:8px 14px; font-size:12px; }
++.md-chart-fields > label { display:flex; align-items:center; gap:6px; }
++.md-chart-fields select,.md-chart-fields input:not([type=checkbox]) { flex:1; min-width:0; color:inherit; background:var(--surface); border:1px solid var(--border); padding:4px; border-radius:4px; }
++.md-chart-fields fieldset { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:4px 12px; border:1px solid var(--border); }
++.md-chart-actions { display:flex; justify-content:flex-end; gap:6px; }
++.md-chart-actions button:disabled { opacity:.5; }
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..861ec23 100644
 --- a/apps/markdown/src/shared/ipc.ts
@@ -29869,10 +30695,10 @@ index 0000000..fae8aa8
 +  }
 +})
 diff --git a/apps/markdown/tests/source-splice.test.ts b/apps/markdown/tests/source-splice.test.ts
-index 8ac0ef0..f5fc6c6 100644
+index 8ac0ef0..8425d50 100644
 --- a/apps/markdown/tests/source-splice.test.ts
 +++ b/apps/markdown/tests/source-splice.test.ts
-@@ -287,3 +287,20 @@ describe('source splice', () => {
+@@ -287,3 +287,42 @@ describe('source splice', () => {
      )
    })
  })
@@ -29892,6 +30718,28 @@ index 8ac0ef0..f5fc6c6 100644
 +  const saved = spliceMarkdown(editor, editor.state.doc, map!)
 +  expect(saved).toMatch(/^<!-- mangomd:line-spacing=193% -->\nSecond/)
 +  expectRoundTrip(editor, saved)
++})
++
++it('preserves authored table cells, alignment and chart settings when switching views', () => {
++  const editor = createEditor()
++  const original = '| 사업 | 2026 | 2027 |\n|:-----|-----:|-----:|\n| **서울** | 1,000 | 0 |\n| 부산 | | 500 |'
++  const map = load(editor, original)!
++  expect(map).not.toBeNull()
++  const config = {
++    kind: 'bar', view: 'chart', category: '["사업",1]', series: ['["2026",1]','["2027",1]'],
++    title: '지역별 예산 --> 비교', labels: true, omitTotal: true, unit: '원', secondaryUnit: '',
++    sort: 'original', aggregate: 'sum',
++  }
++  editor.view.dispatch(editor.state.tr.setNodeAttribute(0, 'mangoChart', config))
++  const saved = spliceMarkdown(editor, editor.state.doc, map)
++  expect(saved.slice(saved.indexOf('\n')+1)).toBe(original)
++  const reopened = load(editor, saved)!
++  expect(editor.state.doc.firstChild!.attrs.mangoChart).toEqual(config)
++  editor.view.dispatch(editor.state.tr.setNodeAttribute(0,'mangoChart',{...config,view:'table'}))
++  const restored = spliceMarkdown(editor,editor.state.doc,reopened)
++  expect(restored.slice(restored.indexOf('\n')+1)).toBe(original)
++  expect(restored.split('<!-- mangomd:chart')).toHaveLength(2)
++  expect(editor.markdown!.parse(restored).content![0]!.attrs!.mangoChart.view).toBe('table')
 +})
 diff --git a/apps/markdown/tests/table-sort-filter.test.ts b/apps/markdown/tests/table-sort-filter.test.ts
 new file mode 100644
@@ -31022,7 +31870,7 @@ index 0000000..826660f
 +  document.getElementById(action)?.addEventListener('click', () => void bridge[action]())
 +}
 diff --git a/package-lock.json b/package-lock.json
-index 206bfb8..37c6e61 100644
+index 206bfb8..a9b11a3 100644
 --- a/package-lock.json
 +++ b/package-lock.json
 @@ -224,9 +224,11 @@
@@ -31038,19 +31886,21 @@ index 206bfb8..37c6e61 100644
        },
        "devDependencies": {
          "@codemirror/autocomplete": "^6.20.3",
-@@ -264,9 +266,11 @@
+@@ -264,9 +266,13 @@
          "@tiptap/react": "3.31.0",
          "@tiptap/starter-kit": "3.31.0",
          "@tiptap/suggestion": "3.31.0",
++        "@types/d3": "^7.4.3",
 +        "@types/d3-force": "^3.0.10",
          "@types/react": "^19.2.14",
          "@types/react-dom": "^19.2.3",
          "@vitejs/plugin-react": "^5.0.4",
++        "d3": "^7.9.0",
 +        "d3-force": "^3.0.0",
          "electron": "^43.8.10",
          "electron-vite": "^5.0.0",
          "jsdom": "^28.0.0",
-@@ -739,6 +743,7 @@
+@@ -739,6 +745,7 @@
        "integrity": "sha512-RgHBCvtjbOK2gXSNBNIkNoEc9qoVEtau3hj8gEqKQuL3HZAibKarWFEI3Lfm6EYKkLalOh8eSrj9b+ch9H/VBA==",
        "dev": true,
        "license": "MIT",
@@ -31058,7 +31908,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "@babel/code-frame": "^7.29.7",
          "@babel/generator": "^7.29.7",
-@@ -1270,6 +1275,7 @@
+@@ -1270,6 +1277,7 @@
          }
        ],
        "license": "MIT",
@@ -31066,7 +31916,7 @@ index 206bfb8..37c6e61 100644
        "engines": {
          "node": ">=20.19.0"
        },
-@@ -1316,6 +1322,7 @@
+@@ -1316,6 +1324,7 @@
          }
        ],
        "license": "MIT",
@@ -31074,7 +31924,7 @@ index 206bfb8..37c6e61 100644
        "engines": {
          "node": ">=20.19.0"
        }
-@@ -1698,7 +1705,6 @@
+@@ -1698,7 +1707,6 @@
        "dev": true,
        "license": "BSD-2-Clause",
        "optional": true,
@@ -31082,7 +31932,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "cross-dirname": "^0.1.0",
          "debug": "^4.3.4",
-@@ -2338,6 +2344,7 @@
+@@ -2338,6 +2346,7 @@
        "resolved": "https://registry.npmjs.org/@floating-ui/dom/-/dom-1.8.0.tgz",
        "integrity": "sha512-yXSrzeHZBTZadLOlfyhCkJHNeLJnHRnRInwdZ40L7ZiaAtrBwoYlsDrX3v5zB1Utk7CLfzcOVnVVWoXEky7Ceg==",
        "license": "MIT",
@@ -31090,7 +31940,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "@floating-ui/core": "^1.8.0",
          "@floating-ui/utils": "^0.2.12"
-@@ -3063,6 +3070,7 @@
+@@ -3063,6 +3072,7 @@
        "resolved": "https://registry.npmjs.org/@modelcontextprotocol/server/-/server-2.4.0.tgz",
        "integrity": "sha512-rgR9yxSaAJ+bcsi/XroT/S2AfPiIWloXAnrdfYSCms9ivVju0ishu/wW0J21Ho6+ZOR1r7RyeRbjiRuF87ix5Q==",
        "license": "Apache-2.0",
@@ -31098,7 +31948,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "@modelcontextprotocol/core": "2.4.0",
          "zod": "^4.2.0"
-@@ -4577,6 +4585,7 @@
+@@ -4577,6 +4587,7 @@
        "resolved": "https://registry.npmjs.org/@tiptap/core/-/core-3.31.0.tgz",
        "integrity": "sha512-SY3yE2ACharFvk0BKgotV6SbwV8R4tN5fGtWOM6deY4JNF3v6CXOD78RFwjs2HSohGWBRyJVPDvrX9nfi8Nsxg==",
        "license": "MIT",
@@ -31106,7 +31956,7 @@ index 206bfb8..37c6e61 100644
        "funding": {
          "type": "github",
          "url": "https://github.com/sponsors/ueberdosis"
-@@ -4814,6 +4823,7 @@
+@@ -4814,6 +4825,7 @@
        "resolved": "https://registry.npmjs.org/@tiptap/extension-list/-/extension-list-3.31.0.tgz",
        "integrity": "sha512-cED2TPewS3CtzZUdCZNG/qbc6vHJunKRzkFiT8x3RF+pmtIQlrPRH5Y9sbkzLt3yg0ua5KMGFtBH37AHaKUFDw==",
        "license": "MIT",
@@ -31114,7 +31964,7 @@ index 206bfb8..37c6e61 100644
        "funding": {
          "type": "github",
          "url": "https://github.com/sponsors/ueberdosis"
-@@ -4949,6 +4959,7 @@
+@@ -4949,6 +4961,7 @@
        "resolved": "https://registry.npmjs.org/@tiptap/extensions/-/extensions-3.31.0.tgz",
        "integrity": "sha512-WOv9Y1VjhzAYycrIGPygwmLkoO/UdFYFE5uDWN+FJWMui5sLmLrmfKtOOYzeWIevxomFGix/wl5hqaVGIev1+g==",
        "license": "MIT",
@@ -31122,7 +31972,7 @@ index 206bfb8..37c6e61 100644
        "funding": {
          "type": "github",
          "url": "https://github.com/sponsors/ueberdosis"
-@@ -4981,6 +4992,7 @@
+@@ -4981,6 +4994,7 @@
        "resolved": "https://registry.npmjs.org/@tiptap/pm/-/pm-3.31.0.tgz",
        "integrity": "sha512-JGPUSPLDFPjgFZHcNSghVJmEfvYp2SRPZQ1K8AZOuviEsUNvkYmJsBdudeYwUYNzYO38L4Yy0G6UMSuniBDIMg==",
        "license": "MIT",
@@ -31130,7 +31980,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "prosemirror-changeset": "^2.4.1",
          "prosemirror-commands": "^1.7.1",
-@@ -5406,7 +5418,6 @@
+@@ -5406,7 +5420,6 @@
        "version": "4.1.13",
        "resolved": "https://registry.npmjs.org/@types/debug/-/debug-4.1.13.tgz",
        "integrity": "sha512-KSVgmQmzMwPlmtljOomayoR89W4FynCAi3E8PPs7vmDVPe84hT+vGPKkJfThkmXs0x0jAaa9U8uW8bbfyS2fWw==",
@@ -31138,7 +31988,7 @@ index 206bfb8..37c6e61 100644
        "license": "MIT",
        "dependencies": {
          "@types/ms": "*"
-@@ -5473,11 +5484,19 @@
+@@ -5473,11 +5486,19 @@
          "@types/node": "*"
        }
      },
@@ -31159,7 +32009,7 @@ index 206bfb8..37c6e61 100644
        "license": "MIT"
      },
      "node_modules/@types/node": {
-@@ -5521,6 +5540,7 @@
+@@ -5521,6 +5542,7 @@
        "resolved": "https://registry.npmjs.org/@types/react/-/react-19.2.17.tgz",
        "integrity": "sha512-MXfmqaVPEVgkBT/aY0aGCkRWWtByiYQXo3xdQ8r5RzuFrPiRn8Gar2tQdXSUQ2GKV3bkXckek89V8wQBY2Q/Aw==",
        "license": "MIT",
@@ -31167,7 +32017,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "csstype": "^3.2.2"
        }
-@@ -5530,6 +5550,7 @@
+@@ -5530,6 +5552,7 @@
        "resolved": "https://registry.npmjs.org/@types/react-dom/-/react-dom-19.2.3.tgz",
        "integrity": "sha512-jp2L/eY6fn+KgVVQAOqYItbF0VY/YApe5Mz2F0aykSO8gx31bYCZyvSeYxCHKvzHG5eZjc+zyaS5BrBWya2+kQ==",
        "license": "MIT",
@@ -31175,7 +32025,7 @@ index 206bfb8..37c6e61 100644
        "peerDependencies": {
          "@types/react": "^19.2.0"
        }
-@@ -5560,6 +5581,12 @@
+@@ -5560,6 +5583,12 @@
        "license": "MIT",
        "optional": true
      },
@@ -31188,7 +32038,7 @@ index 206bfb8..37c6e61 100644
      "node_modules/@types/use-sync-external-store": {
        "version": "0.0.6",
        "resolved": "https://registry.npmjs.org/@types/use-sync-external-store/-/use-sync-external-store-0.0.6.tgz",
-@@ -5611,6 +5638,7 @@
+@@ -5611,6 +5640,7 @@
        "integrity": "sha512-CZ4nMxWwgu1HEEFNkeaCptra9QCtkmKdgf3sWh1rl1trIhmxLilgTV4cwcbQ4wemnT4sWQN8CaKOmdYx+g2gMA==",
        "dev": true,
        "license": "MIT",
@@ -31196,7 +32046,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "@typescript-eslint/scope-manager": "8.65.0",
          "@typescript-eslint/types": "8.65.0",
-@@ -7031,6 +7059,7 @@
+@@ -7031,6 +7061,7 @@
        "resolved": "https://registry.npmjs.org/acorn/-/acorn-8.18.0.tgz",
        "integrity": "sha512-lGq+9yr1/GuAWaVYIHRjvvySG5/4VfKIvC8EWxStPdcDh/Ka7FG3twP6v4d5BkravUilhIAsG4Qj83t02LWUPQ==",
        "license": "MIT",
@@ -31204,7 +32054,7 @@ index 206bfb8..37c6e61 100644
        "bin": {
          "acorn": "bin/acorn"
        },
-@@ -7624,6 +7653,7 @@
+@@ -7624,6 +7655,7 @@
          }
        ],
        "license": "MIT",
@@ -31212,7 +32062,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "baseline-browser-mapping": "^2.11.12",
          "caniuse-lite": "^1.0.30001809",
-@@ -7912,6 +7942,16 @@
+@@ -7912,6 +7944,16 @@
          "url": "https://github.com/chalk/chalk?sponsor=1"
        }
      },
@@ -31229,7 +32079,7 @@ index 206bfb8..37c6e61 100644
      "node_modules/chokidar": {
        "version": "3.6.0",
        "resolved": "https://registry.npmjs.org/chokidar/-/chokidar-3.6.0.tgz",
-@@ -8308,8 +8348,7 @@
+@@ -8308,8 +8350,7 @@
        "integrity": "sha512-+R08/oI0nl3vfPcqftZRpytksBXDzOUveBq/NBVx0sUp1axwzPQrKinNx5yd5sxPu8j1wIy8AfnVQ+5eFdha6Q==",
        "dev": true,
        "license": "MIT",
@@ -31239,7 +32089,7 @@ index 206bfb8..37c6e61 100644
      },
      "node_modules/cross-env": {
        "version": "10.1.0",
-@@ -8420,6 +8459,7 @@
+@@ -8420,6 +8461,7 @@
        "resolved": "https://registry.npmjs.org/cytoscape/-/cytoscape-3.34.3.tgz",
        "integrity": "sha512-yfYGhRcGAntq6YBD583j4n0Eg3jIxvWmZtz/5uz9UYkeIStSlMxuUja+ec5j3iBD8nv1rwaOAYMW09tBdkSeaQ==",
        "license": "MIT",
@@ -31247,7 +32097,7 @@ index 206bfb8..37c6e61 100644
        "engines": {
          "node": ">=0.10"
        }
-@@ -8829,6 +8869,7 @@
+@@ -8829,6 +8871,7 @@
        "resolved": "https://registry.npmjs.org/d3-selection/-/d3-selection-3.0.0.tgz",
        "integrity": "sha512-fmTRWbNMmsmWq6xJV8D19U/gw/bwrHfNXxrIN+HfZgnzqTHp9jOmKMhsTUjXOJnZOdZY9Q28y4yebKzqDKlxlQ==",
        "license": "ISC",
@@ -31255,7 +32105,7 @@ index 206bfb8..37c6e61 100644
        "engines": {
          "node": ">=12"
        }
-@@ -8965,6 +9006,19 @@
+@@ -8965,6 +9008,19 @@
        "integrity": "sha512-YpgQiITW3JXGntzdUmyUR1V812Hn8T1YVXhCu+wO3OpS4eU9l4YdD3qjyiKdV6mvV29zapkMeD390UVEf2lkUg==",
        "license": "MIT"
      },
@@ -31275,7 +32125,7 @@ index 206bfb8..37c6e61 100644
      "node_modules/decompress-response": {
        "version": "6.0.0",
        "resolved": "https://registry.npmjs.org/decompress-response/-/decompress-response-6.0.0.tgz",
-@@ -9077,6 +9131,15 @@
+@@ -9077,6 +9133,15 @@
          "node": ">= 0.8"
        }
      },
@@ -31291,7 +32141,7 @@ index 206bfb8..37c6e61 100644
      "node_modules/detect-node": {
        "version": "2.1.0",
        "resolved": "https://registry.npmjs.org/detect-node/-/detect-node-2.1.0.tgz",
-@@ -9091,6 +9154,19 @@
+@@ -9091,6 +9156,19 @@
        "integrity": "sha512-ypdmJU/TbBby2Dxibuv7ZLW3Bs1QEmM7nHjEANfohJLvE0XVujisn1qPJcZxg+qDucsr+bP6fLD1rPS3AhJ7EQ==",
        "license": "MIT"
      },
@@ -31311,7 +32161,7 @@ index 206bfb8..37c6e61 100644
      "node_modules/dfa": {
        "version": "2.0.0",
        "resolved": "https://registry.npmjs.org/dfa/-/dfa-2.0.0.tgz",
-@@ -9145,6 +9221,7 @@
+@@ -9145,6 +9223,7 @@
        "integrity": "sha512-O3zJUFUYHJKgzPqioHxfxzBzlSC1eXCSr79gMSBKBP5AgjjpmrydMsMLotEg9fAJF36vdUncb+4ndRNxoPdlSQ==",
        "dev": true,
        "license": "MIT",
@@ -31319,7 +32169,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "app-builder-lib": "26.15.3",
          "builder-util": "26.15.3",
-@@ -9593,7 +9670,6 @@
+@@ -9593,7 +9672,6 @@
        "dev": true,
        "hasInstallScript": true,
        "license": "MIT",
@@ -31327,7 +32177,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "@electron/asar": "^3.2.1",
          "debug": "^4.1.1",
-@@ -9614,7 +9690,6 @@
+@@ -9614,7 +9692,6 @@
        "integrity": "sha512-YJDaCJZEnBmcbw13fvdAM9AwNOJwOzrE4pqMqBq5nFiEqXUqHwlK4B+3pUw6JNvfSPtX05xFHtYy/1ni01eGCw==",
        "dev": true,
        "license": "MIT",
@@ -31335,7 +32185,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "graceful-fs": "^4.1.2",
          "jsonfile": "^4.0.0",
-@@ -9827,6 +9902,7 @@
+@@ -9827,6 +9904,7 @@
        "integrity": "sha512-nuKKvN+oIBO0koN7Tm7dlkmnkc21mtt0QJLwAKzjLq14y6lRTdVG36MZHJ8eQHwdJMwZbQNMlPOYedMq/oVJvQ==",
        "dev": true,
        "license": "MIT",
@@ -31343,7 +32193,7 @@ index 206bfb8..37c6e61 100644
        "workspaces": [
          "packages/*"
        ],
-@@ -10924,6 +11000,7 @@
+@@ -10924,6 +11002,7 @@
        "resolved": "https://registry.npmjs.org/hono/-/hono-4.13.8.tgz",
        "integrity": "sha512-/Gng7NfoykZl2pjukW5Z6+8Yxm3BPRf86GTbQnt0SbySkvax4fyL4H3HhY1cCpBGmiW9XDRFzRV+CXK2W8QudQ==",
        "license": "MIT",
@@ -31351,7 +32201,7 @@ index 206bfb8..37c6e61 100644
        "engines": {
          "node": ">=16.9.0"
        }
-@@ -11509,6 +11586,7 @@
+@@ -11509,6 +11588,7 @@
          "https://github.com/sponsors/katex"
        ],
        "license": "MIT",
@@ -31359,7 +32209,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "commander": "^15.0.0"
        },
-@@ -11564,7 +11642,8 @@
+@@ -11564,7 +11644,8 @@
            "url": "https://github.com/sponsors/lavrton"
          }
        ],
@@ -31369,7 +32219,7 @@ index 206bfb8..37c6e61 100644
      },
      "node_modules/layout-base": {
        "version": "1.0.2",
-@@ -11778,6 +11857,43 @@
+@@ -11778,6 +11859,43 @@
          "url": "https://paypal.me/arnogourdol"
        }
      },
@@ -31413,7 +32263,7 @@ index 206bfb8..37c6e61 100644
      "node_modules/mdn-data": {
        "version": "2.27.1",
        "resolved": "https://registry.npmjs.org/mdn-data/-/mdn-data-2.27.1.tgz",
-@@ -11851,6 +11967,469 @@
+@@ -11851,6 +11969,469 @@
          "node": ">= 20"
        }
      },
@@ -31883,7 +32733,7 @@ index 206bfb8..37c6e61 100644
      "node_modules/mime": {
        "version": "2.6.0",
        "resolved": "https://registry.npmjs.org/mime/-/mime-2.6.0.tgz",
-@@ -11964,7 +12543,6 @@
+@@ -11964,7 +12545,6 @@
        "integrity": "sha512-FP+p8RB8OWpF3YZBCrP5gtADmtXApB5AMLn+vdyA+PyxCjrCs00mjyUozssO33cwDeT3wNGdLxJ5M//YqtHAJw==",
        "dev": true,
        "license": "MIT",
@@ -31891,7 +32741,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "minimist": "^1.2.6"
        },
-@@ -12780,7 +13358,6 @@
+@@ -12780,7 +13360,6 @@
        "dev": true,
        "license": "MIT",
        "optional": true,
@@ -31899,7 +32749,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "commander": "^9.4.0"
        },
-@@ -12798,7 +13375,6 @@
+@@ -12798,7 +13377,6 @@
        "dev": true,
        "license": "MIT",
        "optional": true,
@@ -31907,7 +32757,7 @@ index 206bfb8..37c6e61 100644
        "engines": {
          "node": "^12.20.0 || >=14"
        }
-@@ -13261,6 +13837,7 @@
+@@ -13261,6 +13839,7 @@
        "resolved": "https://registry.npmjs.org/react/-/react-19.2.7.tgz",
        "integrity": "sha512-HNe9WslTbXmFK8o8cmwgAeJFSBvt1bPdHCVKtaaV+WlAN36mpT4hcRpwbf3fY56ar2oIXzsBpOAiIRHAdY0OlQ==",
        "license": "MIT",
@@ -31915,7 +32765,7 @@ index 206bfb8..37c6e61 100644
        "engines": {
          "node": ">=0.10.0"
        }
-@@ -13270,6 +13847,7 @@
+@@ -13270,6 +13849,7 @@
        "resolved": "https://registry.npmjs.org/react-dom/-/react-dom-19.2.7.tgz",
        "integrity": "sha512-t0BRVXvbiE/o20Hfw669rLbMCDWtYZLvmJigy2f0MxsXF+71pxhR3xOkspmsO8h3ZlNzyibAmtCa3l4lYKk6gQ==",
        "license": "MIT",
@@ -31923,7 +32773,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "scheduler": "^0.27.0"
        },
-@@ -13566,7 +14144,6 @@
+@@ -13566,7 +14146,6 @@
        "deprecated": "Rimraf versions prior to v4 are no longer supported",
        "dev": true,
        "license": "ISC",
@@ -31931,7 +32781,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "glob": "^7.1.3"
        },
-@@ -13698,6 +14275,7 @@
+@@ -13698,6 +14277,7 @@
        "resolved": "https://registry.npmjs.org/rxjs/-/rxjs-7.8.2.tgz",
        "integrity": "sha512-dhKf903U/PQZY6boNNtAGdWbG85WAbjT/1xYoZIC7FAY0yWapOBQVsVrDl58W86//e1VpMNBtRV4MaXfdMySFA==",
        "license": "Apache-2.0",
@@ -31939,7 +32789,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "tslib": "^2.1.0"
        }
-@@ -14249,7 +14827,6 @@
+@@ -14249,7 +14829,6 @@
        "integrity": "sha512-yYrrsWnrXMcdsnu/7YMYAofM1ktpL5By7vZhf15CrXijWWrEYZks5AXBudalfSWJLlnen/QUJUB5aoB0kqZUGA==",
        "dev": true,
        "license": "MIT",
@@ -31947,7 +32797,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "mkdirp": "^0.5.1",
          "rimraf": "~2.6.2"
-@@ -15126,6 +15703,7 @@
+@@ -15126,6 +15705,7 @@
        "integrity": "sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==",
        "dev": true,
        "license": "Apache-2.0",
@@ -31955,7 +32805,7 @@ index 206bfb8..37c6e61 100644
        "bin": {
          "tsc": "bin/tsc",
          "tsserver": "bin/tsserver"
-@@ -15212,6 +15790,19 @@
+@@ -15212,6 +15792,19 @@
        "integrity": "sha512-RlwWt1ywVW4WErPGAVHw/rIuJ2+MxvTME0siJ6lk9zBhpDfExDbspe6SRlWT3qU6AucNjotPl9qAJRVjP7guCQ==",
        "license": "ISC"
      },
@@ -31975,7 +32825,7 @@ index 206bfb8..37c6e61 100644
      "node_modules/universalify": {
        "version": "0.1.2",
        "resolved": "https://registry.npmjs.org/universalify/-/universalify-0.1.2.tgz",
-@@ -15426,6 +16017,7 @@
+@@ -15426,6 +16019,7 @@
        "integrity": "sha512-AHEzTORMbi7/7aXp7w7KZ5+DCUdSeLsJz0grY8xHpc9DHdYb0vQu6DqJfm2tOw3gDExNgPgnJTXxM6syYFHaCA==",
        "dev": true,
        "license": "MIT",
@@ -31983,7 +32833,7 @@ index 206bfb8..37c6e61 100644
        "dependencies": {
          "esbuild": "^0.27.0 || ^0.28.0",
          "fdir": "^6.5.0",
-@@ -16394,6 +16986,21 @@
+@@ -16394,6 +16988,21 @@
        "dev": true,
        "license": "ISC"
      },
@@ -32005,7 +32855,7 @@ index 206bfb8..37c6e61 100644
      "node_modules/yargs": {
        "version": "17.7.3",
        "resolved": "https://registry.npmjs.org/yargs/-/yargs-17.7.3.tgz",
-@@ -16449,6 +17056,7 @@
+@@ -16449,6 +17058,7 @@
        "resolved": "https://registry.npmjs.org/zod/-/zod-4.4.3.tgz",
        "integrity": "sha512-ytENFjIJFl2UwYglde2jchW2Hwm4GJFLDiSXWdTrJQBIN9Fcyp7n4DhxJEiWNAJMV1/BqWfW/kkg71UDcHJyTQ==",
        "license": "MIT",
@@ -32013,7 +32863,7 @@ index 206bfb8..37c6e61 100644
        "funding": {
          "url": "https://github.com/sponsors/colinhacks"
        }
-@@ -17032,7 +17640,7 @@
+@@ -17032,7 +17642,7 @@
      },
      "vendor/rhwp-core": {
        "name": "@rhwp/core",
