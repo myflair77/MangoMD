@@ -21998,10 +21998,11 @@ index 0000000..1d8142e
 +}
 diff --git a/apps/markdown/src/renderer/editor/tableChartView.ts b/apps/markdown/src/renderer/editor/tableChartView.ts
 new file mode 100644
-index 0000000..e566c4c
+index 0000000..8d93dcf
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/tableChartView.ts
-@@ -0,0 +1,668 @@
+@@ -0,0 +1,685 @@
++import { chartTarget } from './textAlign'
 +import { TextSelection } from '@tiptap/pm/state'
 +import { exportChart } from './tableChartExport'
 +import { TableView } from '@tiptap/extension-table'
@@ -22115,6 +22116,7 @@ index 0000000..e566c4c
 +    this.plot.hidden = !chart
 +    this.observers.forEach((o) => o.disconnect())
 +    this.observers = []
++    const restoreFocus = this.plot.contains(document.activeElement)
 +    this.plot.replaceChildren()
 +    if (!chart || !config) return
 +    const data = tableData(this.node)
@@ -22143,6 +22145,18 @@ index 0000000..e566c4c
 +      const cfg = { ...item, filterColumn: config.filterColumn, filterValue: config.filterValue }
 +      const box = document.createElement('div')
 +      box.className = 'md-chart-box'
++      box.tabIndex = 0
++      box.ariaLabel = (item.title || kinds[item.kind]) + ' 차트'
++      const selectChart = () => {
++        const pos = this.position()
++        const active = chartTarget.getState(this.view.state)
++        if (pos !== undefined && (active?.pos !== pos || active.index !== index))
++          this.view.dispatch(this.view.state.tr.setMeta(chartTarget, { pos, index }))
++      }
++      box.onfocus = selectChart
++      box.onpointerdown = (event) => {
++        if (event.button === 0) box.focus({ preventScroll: true })
++      }
 +      box.style.width = item.width ? item.width + 'px' : '100%'
 +      box.style.marginLeft = item.align === 'right' || item.align === 'center' ? 'auto' : '0'
 +      box.style.marginRight = item.align === 'center' ? 'auto' : '0'
@@ -22185,6 +22199,9 @@ index 0000000..e566c4c
 +      actions.append(exports, background)
 +      box.append(graph)
 +      this.plot.append(actions, box, drill)
++      const target = chartTarget.getState(this.view.state)
++      if (restoreFocus && target && target.index === index && target.pos === this.position())
++        box.focus({ preventScroll: true })
 +      const inspect = (ids: number[]) => {
 +        drill.replaceChildren(button('원본 행 닫기', () => drill.replaceChildren()))
 +        for (const id of ids)
@@ -23264,10 +23281,15 @@ index 0000000..18d815b
 +})
 diff --git a/apps/markdown/src/renderer/editor/textAlign.ts b/apps/markdown/src/renderer/editor/textAlign.ts
 new file mode 100644
-index 0000000..0f5665d
+index 0000000..edbba96
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/textAlign.ts
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,161 @@
++import { Plugin, PluginKey } from '@tiptap/pm/state'
++import type { ChartConfig } from './tableChartData'
++type ChartTarget = { pos: number; index: number }
++export const chartTarget = new PluginKey<ChartTarget | null>('chartAlignTarget')
++
 +import { Extension, type Editor } from '@tiptap/core'
 +
 +export type BlockTextAlign = 'left' | 'center' | 'right' | 'justify'
@@ -23295,8 +23317,18 @@ index 0000000..0f5665d
 +
 +export function currentBlockTextAlign(editor: Editor | null): BlockTextAlign {
 +  if (!editor) return 'left'
++  const target = chartTarget.getState(editor.state)
++  if (target) {
++    const config = editor.state.doc.nodeAt(target.pos)?.attrs.mangoChart as ChartConfig | undefined
++    const view = target.index ? config?.views?.[target.index - 1] : config
++    return view?.align ?? 'left'
++  }
 +  const parent = editor.state.selection.$from.parent
-+  if (parent.childCount === 1 && parent.firstChild?.type.name === 'image' && parent.firstChild.attrs.align)
++  if (
++    parent.childCount === 1 &&
++    parent.firstChild?.type.name === 'image' &&
++    parent.firstChild.attrs.align
++  )
 +    return normalizeTextAlign(parent.firstChild.attrs.align) ?? 'left'
 +  const p = editor.getAttributes('paragraph').textAlign
 +  const h = editor.getAttributes('heading').textAlign
@@ -23312,6 +23344,39 @@ index 0000000..0f5665d
 +export const BlockTextAlignExt = Extension.create({
 +  name: 'blockTextAlign',
 +
++  addProseMirrorPlugins() {
++    return [
++      new Plugin<ChartTarget | null>({
++        key: chartTarget,
++        state: {
++          init: () => null,
++          apply(tr, previous) {
++            const selected = tr.getMeta(chartTarget)
++            if (selected !== undefined) return selected
++            if (!previous || tr.selectionSet || tr.docChanged) return null
++            return previous
++          },
++        },
++        props: {
++          handleDOMEvents: {
++            pointerdown(view, event) {
++              if (
++                chartTarget.getState(view.state) &&
++                !(event.target as Element)?.closest('.md-chart-box')
++              )
++                view.dispatch(view.state.tr.setMeta(chartTarget, null))
++              return false
++            },
++            focus(view) {
++              if (chartTarget.getState(view.state))
++                view.dispatch(view.state.tr.setMeta(chartTarget, null))
++              return false
++            },
++          },
++        },
++      }),
++    ]
++  },
 +  addGlobalAttributes() {
 +    return [
 +      {
@@ -23336,11 +23401,36 @@ index 0000000..0f5665d
 +        (align: BlockTextAlign | null) =>
 +        ({ state, dispatch }) => {
 +          const next = align === 'left' ? null : normalizeTextAlign(align)
++          const target = chartTarget.getState(state)
++          if (target) {
++            if (next === 'justify') return false
++            const config = state.doc.nodeAt(target.pos)?.attrs.mangoChart as ChartConfig | undefined
++            if (config?.view !== 'chart') return false
++            const align = next ?? 'left'
++            const updated = target.index
++              ? {
++                  ...config,
++                  views: config.views?.map((item, i) =>
++                    i === target.index - 1 ? { ...item, align } : item,
++                  ),
++                }
++              : { ...config, align }
++            dispatch?.(
++              state.tr
++                .setNodeAttribute(target.pos, 'mangoChart', updated)
++                .setMeta(chartTarget, target),
++            )
++            return true
++          }
 +          const { from, to } = state.selection
 +          let tr = state.tr
 +          state.doc.nodesBetween(from, to, (node, pos) => {
 +            if (node.type.name !== 'paragraph' && node.type.name !== 'heading') return
-+            if (node.childCount === 1 && node.firstChild?.type.name === 'image' && next !== 'justify') {
++            if (
++              node.childCount === 1 &&
++              node.firstChild?.type.name === 'image' &&
++              next !== 'justify'
++            ) {
 +              tr = tr.setNodeAttribute(pos + 1, 'align', next)
 +              if (node.attrs.textAlign) tr = tr.setNodeAttribute(pos, 'textAlign', null)
 +              return false
@@ -25161,7 +25251,7 @@ index 0000000..cc522c5
 +}
 +
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..ae14050 100644
+index 3226442..83ead60 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -25601,7 +25691,7 @@ index 3226442..ae14050 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4527,4110 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4527,4112 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -29712,6 +29802,8 @@ index 3226442..ae14050 100644
 +.md-table-chart-bar { flex-wrap:wrap; }
 +.md-chart-drill { max-height:220px;overflow:auto; }
 +.md-chart-drill button { display:block; }
++
++.md-chart-box:focus { outline:2px solid var(--accent); outline-offset:-2px; }
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..861ec23 100644
 --- a/apps/markdown/src/shared/ipc.ts
