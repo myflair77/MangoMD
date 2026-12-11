@@ -19692,7 +19692,7 @@ index 04cecd6..1c11070 100644
      const editor = this.editor
      return [
 diff --git a/apps/markdown/src/renderer/editor/markdownEscape.ts b/apps/markdown/src/renderer/editor/markdownEscape.ts
-index 6c39b85..5bb6556 100644
+index 6c39b85..3a45c9c 100644
 --- a/apps/markdown/src/renderer/editor/markdownEscape.ts
 +++ b/apps/markdown/src/renderer/editor/markdownEscape.ts
 @@ -1,3 +1,4 @@
@@ -19700,7 +19700,7 @@ index 6c39b85..5bb6556 100644
  import { Markdown } from '@tiptap/markdown'
  import { ImageParagraph } from './localImage'
  import { Paragraph } from '@tiptap/extension-paragraph'
-@@ -78,7 +79,16 @@ export const BlockStartEscapedParagraph = ImageParagraph.extend({
+@@ -78,7 +79,24 @@ export const BlockStartEscapedParagraph = ImageParagraph.extend({
    renderMarkdown: (node, h, ctx) => {
      const text = Paragraph.config.renderMarkdown!(node, h, ctx)
      // table cells render their paragraph with the table as parent; `|` is escaped there
@@ -19712,13 +19712,21 @@ index 6c39b85..5bb6556 100644
 +      (align === 'center' || align === 'right' || align === 'justify') &&
 +      escaped.trim() !== ''
 +    ) {
++      if (node.content?.some(child => child.type === 'wikiEmbed')) {
++        const inline = node.content.map(child => {
++          if (child.type !== 'wikiEmbed') return h.renderChildren([child])
++          const raw = String(child.attrs?.raw || '').replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;').replaceAll('>','&gt;')
++          return '<span data-wiki-raw="'+raw+'">'+raw+'</span>'
++        }).join('')
++        return '<p style="text-align:'+align+'">'+inline+'</p>'
++      }
 +      return `<p style="text-align:${align}">${escaped}</p>`
 +    }
 +    return escaped
    },
  })
  
-@@ -112,6 +122,7 @@ export const SelectiveEscapeMarkdown = Markdown.extend({
+@@ -112,6 +130,7 @@ export const SelectiveEscapeMarkdown = Markdown.extend({
        if (hasMark(node, 'wikiLink')) return text
        return encode(text, node, parent)
      }
@@ -21232,10 +21240,10 @@ index 2f131e6..e1cd9e3 100644
  }
 diff --git a/apps/markdown/src/renderer/editor/tableChartData.ts b/apps/markdown/src/renderer/editor/tableChartData.ts
 new file mode 100644
-index 0000000..2864957
+index 0000000..7668065
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/tableChartData.ts
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,230 @@
 +import type { Node as PMNode } from '@tiptap/pm/model'
 +import type { MarkdownTokenizer } from '@tiptap/core'
 +import { tableExtent } from './boundedTokenizers'
@@ -21257,6 +21265,25 @@ index 0000000..2864957
 +}
 +export type Kind = keyof typeof kinds
 +export type ChartConfig = {
++  width?: number
++  height?: number
++  align?: 'left' | 'center' | 'right'
++  axisX?: string
++  axisY?: string
++  gridX?: boolean
++  gridY?: boolean
++  palette?: 'default' | 'warm' | 'cool'
++  shade?: boolean
++  smooth?: boolean
++  gradient?: boolean
++  center?: boolean
++  sliceLabel?: 'percent' | 'value' | 'both'
++  hidden?: string[]
++  grouping?: 'sum' | 'count' | 'mean'
++  cumulative?: boolean
++  views?: ChartConfig[]
++  filterColumn?: string
++  filterValue?: string
 +  kind: Kind
 +  view: 'table' | 'chart'
 +  category: string
@@ -21281,11 +21308,42 @@ index 0000000..2864957
 +    ' -->\n'
 +  )
 +}
++function validChart(value: unknown): value is ChartConfig {
++  if (!value || typeof value !== 'object') return false
++  const cfg = value as Record<string, unknown>
++  const strings = (xs: unknown): xs is string[] =>
++    Array.isArray(xs) && xs.every((x) => typeof x === 'string')
++  return (
++    typeof cfg.kind === 'string' &&
++    Object.hasOwn(kinds, cfg.kind) &&
++    ['chart', 'table'].includes(String(cfg.view)) &&
++    strings(cfg.series) &&
++    ['category', 'title', 'unit', 'secondaryUnit'].every((k) => typeof cfg[k] === 'string') &&
++    ['sum', 'mean', 'count'].includes(String(cfg.aggregate)) &&
++    ['original', 'label', 'asc', 'desc'].includes(String(cfg.sort)) &&
++    (cfg.hidden === undefined || strings(cfg.hidden)) &&
++    ['width', 'height'].every(
++      (k) =>
++        cfg[k] === undefined ||
++        (typeof cfg[k] === 'number' &&
++          Number.isFinite(cfg[k]) &&
++          Number(cfg[k]) >= 100 &&
++          Number(cfg[k]) <= 4096),
++    )
++  )
++}
 +export function chartTokenizer(base: MarkdownTokenizer): MarkdownTokenizer {
 +  const start = base.start
 +  return {
 +    ...base,
-+    start: (src) => (src.startsWith(prefix) ? 0 : (typeof start === 'function' ? start(src) : start ? src.indexOf(start) : -1)),
++    start: (src) =>
++      src.startsWith(prefix)
++        ? 0
++        : typeof start === 'function'
++          ? start(src)
++          : start
++            ? src.indexOf(start)
++            : -1,
 +    tokenize(src, tokens, helper) {
 +      if (!src.startsWith(prefix)) return base.tokenize.call(this, src, tokens, helper)
 +      const match = comment.exec(src)
@@ -21296,20 +21354,15 @@ index 0000000..2864957
 +      } catch {
 +        return
 +      }
++      if (!validChart(config)) return
 +      if (
-+        !config ||
-+        !Object.hasOwn(kinds, config.kind) ||
-+        !['chart', 'table'].includes(config.view) ||
-+        typeof config.category !== 'string' ||
-+        !Array.isArray(config.series) ||
-+        !config.series.every((x: unknown) => typeof x === 'string') ||
-+        !['title', 'unit', 'secondaryUnit'].every((k) => typeof config[k] === 'string') ||
-+        !['sum', 'mean', 'count'].includes(config.aggregate) ||
-+        !['original', 'label', 'asc', 'desc'].includes(config.sort)
++        config.views !== undefined &&
++        (!Array.isArray(config.views) || !config.views.every(validChart))
 +      )
 +        return
 +      const [table] = helper.blockTokens(tableExtent(src.slice(match[0].length)))
-+      if (table?.type === 'table') return { ...table, raw: match[0] + table.raw, mangoChart: config }
++      if (table?.type === 'table')
++        return { ...table, raw: match[0] + table.raw, mangoChart: config }
 +    },
 +  }
 +}
@@ -21361,35 +21414,180 @@ index 0000000..2864957
 +  const series = config.series.map(index)
 +  if (category < 0 || !series.length || series.includes(-1))
 +    throw Error('항목과 값에 사용할 열을 선택하세요. 변경되거나 삭제된 열은 다시 지정해 주세요.')
-+  const rows = data.rows
-+    .map((row) => ({
++  let rows = data.rows
++    .map((row, i) => ({
++      sources: [i],
 +      label: row[category] ?? '',
 +      values: series.map((i) => parseNumeric(row[i] ?? '')),
 +    }))
 +    .filter(
 +      (row) => !config.omitTotal || !/^(합계|총계|소계|총합계|total|grand total)$/i.test(row.label),
 +    )
-+  if (config.sort === 'label')
++  const filter = config.filterColumn ? index(config.filterColumn) : -1
++  rows = rows.filter(
++    (row) =>
++      !config.hidden?.includes(row.label) &&
++      (filter < 0 ||
++        config.filterValue == null ||
++        data.rows[row.sources[0]!]![filter] === config.filterValue),
++  )
++  if (config.grouping) {
++    const groups = new Map<string, typeof rows>()
++    for (const row of rows) {
++      const group = groups.get(row.label)
++      if (group) group.push(row)
++      else groups.set(row.label, [row])
++    }
++    rows = Array.from(groups, ([label, group]) => ({
++      label,
++      sources: group.flatMap((r) => r.sources),
++      values: series.map((_, i) => {
++        if (config.grouping === 'count') return group.length
++        const values = group.flatMap((r) => (r.values[i] == null ? [] : [r.values[i]!]))
++        if (!values.length) return null
++        const total = values.reduce((a, b) => a + b, 0)
++        return config.grouping === 'mean' ? total / values.length : total
++      }),
++    }))
++  }
++  if (config.cumulative || config.sort === 'label')
 +    rows.sort((a, b) => a.label.localeCompare(b.label, 'ko', { numeric: true }))
-+  if (config.sort === 'asc' || config.sort === 'desc')
++  if (!config.cumulative && (config.sort === 'asc' || config.sort === 'desc'))
 +    rows.sort((a, b) => {
 +      const x = a.values[0],
 +        y = b.values[0]
 +      if (x == null || y == null) return Number(x == null) - Number(y == null)
 +      return config.sort === 'asc' ? x - y : y - x
 +    })
++  if (config.cumulative) {
++    const totals = series.map(() => 0)
++    rows = rows.map((row) => ({
++      ...row,
++      values: row.values.map((v, i) => {
++        if (v === null) return null
++        totals[i] = totals[i]! + v
++        return totals[i]!
++      }),
++    }))
++  }
 +  if (!rows.some((r) => r.values.some((v) => v !== null)))
 +    throw Error('선택한 열에 표시할 숫자가 없습니다.')
 +  return { rows, names: series.map((i) => data.columns[i]!.label) }
 +}
+diff --git a/apps/markdown/src/renderer/editor/tableChartExport.ts b/apps/markdown/src/renderer/editor/tableChartExport.ts
+new file mode 100644
+index 0000000..9892fce
+--- /dev/null
++++ b/apps/markdown/src/renderer/editor/tableChartExport.ts
+@@ -0,0 +1,94 @@
++export async function exportChart(
++  figure: HTMLElement,
++  mode: 'copy' | 'png' | 'svg',
++  transparent: boolean,
++) {
++  const plot = figure.querySelector('svg')
++  if (!plot) return
++  const svg = plot.cloneNode(true) as SVGSVGElement
++  const ns = 'http://www.w3.org/2000/svg'
++  const { width, height } = plot.viewBox.baseVal
++  const caption = figure.querySelector('figcaption')?.textContent || '차트'
++  const fullHeight = height + 35 + (figure.lastElementChild?.getBoundingClientRect().height || 16)
++  const root = document.createElementNS(ns, 'svg')
++  root.setAttribute('width', String(width))
++  root.setAttribute('height', String(fullHeight))
++  root.style.color = getComputedStyle(figure).color
++  if (!transparent) {
++    const bg = document.createElementNS(ns, 'rect')
++    bg.setAttribute('width', '100%')
++    bg.setAttribute('height', '100%')
++    bg.setAttribute(
++      'fill',
++      getComputedStyle(figure).getPropertyValue('--surface').trim() || 'white',
++    )
++    root.append(bg)
++  }
++  function text(value: string, x: number, y: number, size: number, color?: string) {
++    const t = document.createElementNS(ns, 'text')
++    t.textContent = value
++    t.setAttribute('x', String(x))
++    t.setAttribute('y', String(y))
++    t.setAttribute('font-family', 'sans-serif')
++    t.setAttribute('font-size', String(size))
++    t.setAttribute('fill', color || 'currentColor')
++    root.append(t)
++  }
++  text(caption, 2, 18, 16)
++  svg.setAttribute('y', '25')
++  svg.setAttribute('width', String(width))
++  root.append(svg)
++  const legend = figure.lastElementChild
++  if (legend && legend !== plot) {
++    const box = figure.getBoundingClientRect(),
++      key = legend.getBoundingClientRect()
++    for (const item of Array.from(legend.children)) {
++      const at = item.getBoundingClientRect()
++      text(
++        '●',
++        at.left - box.left,
++        height + 38 + at.top - key.top,
++        12,
++        (item.firstElementChild as HTMLElement)?.style.color,
++      )
++      text(
++        item.lastChild?.textContent || '',
++        at.left - box.left + 15,
++        height + 38 + at.top - key.top,
++        12,
++      )
++    }
++  }
++  const blob = new Blob([new XMLSerializer().serializeToString(root)], { type: 'image/svg+xml' })
++  const url = URL.createObjectURL(blob)
++  const download = (href: string, extension: string) => {
++    const a = document.createElement('a')
++    a.href = href
++    a.download = caption.replace(/[<>:"/\\|?*]/g, '_') + '.' + extension
++    a.click()
++  }
++  try {
++    if (mode === 'svg') {
++      download(url, 'svg')
++      return
++    }
++    const image = new Image()
++    image.src = url
++    await image.decode()
++    const canvas = document.createElement('canvas')
++    canvas.width = Math.ceil(width * 2)
++    canvas.height = Math.ceil(fullHeight * 2)
++    canvas.getContext('2d')!.drawImage(image, 0, 0, canvas.width, canvas.height)
++    const png = await new Promise<Blob>((resolve, reject) =>
++      canvas.toBlob((b) => (b ? resolve(b) : reject(Error('PNG 변환 실패')))),
++    )
++    if (mode === 'copy') await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })])
++    else {
++      const pngUrl = URL.createObjectURL(png)
++      download(pngUrl, 'png')
++      setTimeout(() => URL.revokeObjectURL(pngUrl), 30000)
++    }
++  } finally {
++    setTimeout(() => URL.revokeObjectURL(url), 30000)
++  }
++}
 diff --git a/apps/markdown/src/renderer/editor/tableChartPlot.ts b/apps/markdown/src/renderer/editor/tableChartPlot.ts
 new file mode 100644
-index 0000000..2c43c49
+index 0000000..1d8142e
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/tableChartPlot.ts
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,416 @@
 +import {
 +  arc,
++  area,
++  curveLinear,
++  curveMonotoneX,
++  interpolateOranges,
++  schemeSet2,
++  schemeDark2,
 +  bin,
 +  format,
 +  interpolateBlues,
@@ -21408,8 +21606,21 @@ index 0000000..2c43c49
 +
 +const ns = 'http://www.w3.org/2000/svg'
 +const number = new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 4 })
-+const color = (i: number) => schemeTableau10[i % schemeTableau10.length]!
-+export function renderChart(data: ChartData, cfg: ChartConfig): HTMLElement {
++
++export function renderChart(
++  data: ChartData,
++  cfg: ChartConfig,
++  availableWidth = 640,
++  inspect?: (ids: number[]) => void,
++): HTMLElement {
++  const palette =
++    cfg.palette === 'warm' ? schemeDark2 : cfg.palette === 'cool' ? schemeSet2 : schemeTableau10
++  const color = (i: number) => palette[i % palette.length]!
++  function interactive(el: Element, ids: number[]) {
++    if (!inspect || !ids.length) return
++    el.setAttribute('style', 'cursor:pointer;pointer-events:auto')
++    el.addEventListener('click', () => inspect(ids))
++  }
 +  const frame = document.createElement('figure')
 +  frame.className = 'md-table-figure'
 +  frame.style.margin = '8px 0'
@@ -21418,6 +21629,13 @@ index 0000000..2c43c49
 +  frame.append(caption)
 +  try {
 +    const { rows, names } = chartRows(data, cfg)
++    const peak = max(rows, (row) => max(row.values, (v) => Math.abs(v ?? 0))) || 1
++    const fillValue = (i: number, value: number) =>
++      cfg.shade
++        ? (cfg.palette === 'warm' ? interpolateOranges : interpolateBlues)(
++            0.25 + (0.7 * Math.abs(value)) / peak,
++          )
++        : color(i)
 +    const combo = cfg.kind === 'combo'
 +    const formatValue = (v: number, i = 0) =>
 +      number.format(v) + (combo && i === names.length - 1 ? cfg.secondaryUnit : cfg.unit)
@@ -21427,8 +21645,8 @@ index 0000000..2c43c49
 +    svg.setAttribute('width', '100%')
 +    svg.style.display = 'block'
 +    frame.append(svg)
-+    const width = 640
-+    let height = 310
++    const width = Math.max(180, availableWidth)
++    let height = cfg.height || 310
 +    function mark(
 +      tag: string,
 +      attrs: Record<string, string | number>,
@@ -21455,6 +21673,7 @@ index 0000000..2c43c49
 +          'text-anchor': anchor,
 +          'font-size': size,
 +          'font-family': 'sans-serif',
++          'pointer-events': 'none',
 +          fill: 'currentColor',
 +        },
 +        value,
@@ -21469,27 +21688,47 @@ index 0000000..2c43c49
 +        throw Error('파이·도넛 차트에는 음수가 없는 값 열을 선택하세요.')
 +      const total = sum(slices, (r) => r.values[0]!)
 +      if (!total) throw Error('비중을 계산하려면 합계가 0보다 커야 합니다.')
++      const cx = width / 2,
++        cy = height / 2,
++        radius = Math.min(width, height) * 0.42
 +      const shape = arc<ReturnType<ReturnType<typeof pie<(typeof slices)[number]>>>[number]>()
-+        .innerRadius(cfg.kind === 'donut' ? 72 : 0)
-+        .outerRadius(130)
++        .innerRadius(cfg.kind === 'donut' ? radius * 0.55 : 0)
++        .outerRadius(radius)
 +      const pieces = pie<(typeof slices)[number]>()
 +        .sort(null)
 +        .value((r) => r.values[0]!)(slices)
 +      pieces.forEach((d, i) => {
 +        const v = d.data.values[0]!,
 +          share = number.format(Math.round((v / total) * 1000) / 10) + '%'
-+        mark(
-+          'path',
-+          { d: shape(d) ?? '', transform: 'translate(320 148)', fill: color(i), stroke: 'white' },
-+          undefined,
-+          d.data.label + ' · ' + formatValue(v) + ' · ' + share,
++        interactive(
++          mark(
++            'path',
++            {
++              d: shape(d) ?? '',
++              transform: 'translate(' + cx + ' ' + cy + ')',
++              fill: fillValue(i, v),
++              stroke: 'white',
++            },
++            undefined,
++            d.data.label + ' · ' + formatValue(v) + ' · ' + share,
++          ),
++          d.data.sources,
 +        )
 +        if (cfg.labels && v > 0) {
 +          const [x, y] = shape.centroid(d)
-+          label(320 + x, 148 + y, share)
++          label(
++            cx + x,
++            cy + y,
++            cfg.sliceLabel === 'both'
++              ? formatValue(v) + ' (' + share + ')'
++              : cfg.sliceLabel === 'value'
++                ? formatValue(v)
++                : share,
++          )
 +        }
 +      })
-+      if (cfg.kind === 'donut') label(320, 152, formatValue(total), 'middle', 18)
++      if (cfg.kind === 'donut' && cfg.center !== false)
++        label(cx, cy + 4, formatValue(total), 'middle', 18)
 +      legend = slices.map((r) => r.label)
 +    } else if (cfg.kind === 'number') {
 +      const values = rows.flatMap((r) => (r.values[0] == null ? [] : [r.values[0]]))
@@ -21499,34 +21738,42 @@ index 0000000..2c43c49
 +          : cfg.aggregate === 'count'
 +            ? values.length
 +            : sum(values)
-+      height = 120
-+      label(
-+        320,
-+        75,
-+        cfg.aggregate === 'count' ? number.format(v) + '건' : formatValue(v),
-+        'middle',
-+        42,
++      height = cfg.height || 120
++      interactive(
++        label(
++          width / 2,
++          height / 2 + 15,
++          cfg.aggregate === 'count' ? number.format(v) + '건' : formatValue(v),
++          'middle',
++          42,
++        ),
++        rows.flatMap((row) => row.sources),
 +      )
 +    } else if (cfg.kind === 'heatmap') {
-+      const w = 470 / names.length
-+      height = 60 + rows.length * 30
++      const w = (width - 145) / names.length
++      height = cfg.height || 60 + rows.length * 30
++      const rowHeight = (height - 40) / rows.length
 +      const values = rows.flatMap((r) => r.values.filter((v): v is number => v !== null))
 +      const heat = scaleLinear()
 +        .domain([min(values)!, max(values)!])
 +        .range([0.15, 0.9])
 +      names.forEach((n, i) => label(140 + (i + 0.5) * w, 20, n))
 +      rows.forEach((r, j) => {
-+        label(132, 49 + j * 30, r.label, 'end')
++        label(132, 30 + (j + 0.6) * rowHeight, r.label, 'end')
 +        r.values.forEach((v, i) => {
-+          rect(
-+            140 + i * w,
-+            30 + j * 30,
-+            w - 1,
-+            29,
-+            v === null ? '#e5e7eb' : interpolateBlues(heat(v)),
-+            r.label + ' · ' + names[i] + ' · ' + (v === null ? '값 없음' : formatValue(v)),
++          interactive(
++            rect(
++              140 + i * w,
++              30 + j * rowHeight,
++              w - 1,
++              rowHeight - 1,
++              v === null ? '#e5e7eb' : interpolateBlues(heat(v)),
++              r.label + ' · ' + names[i] + ' · ' + (v === null ? '값 없음' : formatValue(v)),
++            ),
++            r.sources,
 +          )
-+          if (cfg.labels && v !== null) label(140 + (i + 0.5) * w, 49 + j * 30, formatValue(v))
++          if (cfg.labels && v !== null)
++            label(140 + (i + 0.5) * w, 30 + (j + 0.6) * rowHeight, formatValue(v))
 +        })
 +      })
 +      legend = []
@@ -21539,6 +21786,14 @@ index 0000000..2c43c49
 +        items = bins.map((b) => ({
 +          label: number.format(b.x0!) + '~' + number.format(b.x1!),
 +          values: [b.length],
++          sources: rows
++            .filter(
++              (r) =>
++                r.values[0] != null &&
++                r.values[0] >= b.x0! &&
++                (r.values[0] < b.x1! || (b === bins[bins.length - 1] && r.values[0] === b.x1)),
++            )
++            .flatMap((r) => r.sources),
 +        }))
 +        legend = ['빈도 (건)']
 +      }
@@ -21550,11 +21805,14 @@ index 0000000..2c43c49
 +        stacked = cfg.kind === 'stacked' || cfg.kind === 'percent'
 +      if (cfg.kind === 'percent' && items.some((r) => r.values.some((v) => v !== null && v < 0)))
 +        throw Error('100% 누적 차트에는 음수가 없는 값 열을 선택하세요.')
-+      if (horizontal) height = Math.max(220, 60 + items.length * Math.max(25, 12 * names.length))
-+      const left = horizontal ? 155 : 65,
-+        right = combo ? 570 : 617,
++      if (horizontal && !cfg.height)
++        height = Math.max(220, 60 + items.length * Math.max(25, 12 * names.length))
++      const left = horizontal ? Math.min(155, width * 0.3) : 55,
++        right = width - (combo ? 65 : 20),
 +        top = 25,
 +        bottom = height - 45
++      const sourceIds = (i: number) =>
++        cfg.cumulative ? items.slice(0, i + 1).flatMap((r) => r.sources) : items[i]!.sources
 +      const indexes = items.map((_, i) => i)
 +      const band = scaleBand<number>()
 +        .domain(indexes)
@@ -21588,21 +21846,38 @@ index 0000000..2c43c49
 +      const compact = format('.3~s')
 +      for (const t of primary.ticks(5)) {
 +        const a = primary(t)
-+        mark(
-+          'line',
-+          horizontal
-+            ? { x1: a, x2: a, y1: top, y2: bottom, stroke: '#ced4dd' }
-+            : { x1: left, x2: right, y1: a, y2: a, stroke: '#ced4dd' },
-+        )
++        if ((horizontal ? cfg.gridX : cfg.gridY) !== false)
++          mark(
++            'line',
++            horizontal
++              ? { x1: a, x2: a, y1: top, y2: bottom, stroke: '#ced4dd' }
++              : { x1: left, x2: right, y1: a, y2: a, stroke: '#ced4dd' },
++          )
 +        if (horizontal) label(a, bottom + 18, compact(t))
 +        else label(left - 7, a + 4, compact(t) + (cfg.kind === 'percent' ? '%' : ''), 'end')
 +      }
++      if ((horizontal ? cfg.gridY : cfg.gridX) === true)
++        indexes.forEach((i) => {
++          if (horizontal)
++            mark('line', { x1: left, x2: right, y1: x(i), y2: x(i), stroke: '#ced4dd' })
++          else mark('line', { x1: x(i), x2: x(i), y1: top, y2: bottom, stroke: '#ced4dd' })
++        })
++      if (cfg.axisX) label((left + right) / 2, height - 2, cfg.axisX)
++      if (cfg.axisY) label(left, 12, cfg.axisY, 'start')
 +      if (combo)
 +        secondary.ticks(5).forEach((t) => label(right + 6, secondary(t) + 4, compact(t), 'start'))
 +      if (scatter) xScale.ticks(6).forEach((t) => label(xScale(t), bottom + 17, compact(t)))
 +      else
 +        items.forEach((row, i) => {
-+          if (horizontal || i % Math.max(1, Math.ceil(items.length / 9)) === 0) {
++          if (
++            horizontal ||
++            i %
++              Math.max(
++                1,
++                Math.ceil(items.length / Math.max(1, Math.floor((right - left) / 60))),
++              ) ===
++              0
++          ) {
 +            const el = horizontal
 +              ? label(left - 7, x(i) + 4, row.label.slice(0, 19), 'end')
 +              : label(x(i), bottom + 17, row.label.slice(0, 10))
@@ -21612,7 +21887,7 @@ index 0000000..2c43c49
 +          }
 +        })
 +      if (horizontal) label(right, height - 4, cfg.unit, 'end')
-+      else label(left, 14, histogram ? '빈도 (건)' : cfg.unit, 'start')
++      else if (!cfg.axisY) label(left, 14, histogram ? '빈도 (건)' : cfg.unit, 'start')
 +      if (combo) label(right, 14, cfg.secondaryUnit, 'end')
 +      const positive = items.map(() => 0),
 +        negative = items.map(() => 0)
@@ -21621,7 +21896,37 @@ index 0000000..2c43c49
 +        const isLine = cfg.kind === 'line' || (combo && k === names.length - 1)
 +        const scale = combo && k === names.length - 1 ? secondary : primary
 +        if (isLine) {
++          const curve = cfg.smooth ? curveMonotoneX : curveLinear
++          if (cfg.gradient) {
++            const gradient = mark('linearGradient', {
++              id: 'chart-' + crypto.randomUUID(),
++              x1: 0,
++              y1: 0,
++              x2: 0,
++              y2: 1,
++              gradientUnits: 'objectBoundingBox',
++            })
++            for (const [offset, opacity] of [
++              ['0%', '.44'],
++              ['100%', '.02'],
++            ]) {
++              const stop = mark('stop', {
++                offset: offset!,
++                'stop-color': color(k),
++                'stop-opacity': opacity!,
++              })
++              gradient.append(stop)
++            }
++            const shape = area<number>()
++              .defined((i) => items[i]!.values[k] != null)
++              .curve(curve)
++              .x(x)
++              .y0(scale(0))
++              .y1((i) => scale(items[i]!.values[k]!))(indexes)
++            if (shape) mark('path', { d: shape, fill: 'url(#' + gradient.id + ')' })
++          }
 +          const path = line<number>()
++            .curve(curve)
 +            .defined((i) => items[i]!.values[k] != null)
 +            .x(x)
 +            .y((i) => scale(items[i]!.values[k]!))(indexes)
@@ -21633,7 +21938,10 @@ index 0000000..2c43c49
 +          const display = histogram ? number.format(value) + '건' : formatValue(value, k)
 +          const tip = row.label + ' · ' + name + ' · ' + display
 +          if (isLine || scatter) {
-+            mark('circle', { cx: x(i), cy: scale(value), r: 4, fill: color(k) }, undefined, tip)
++            interactive(
++              mark('circle', { cx: x(i), cy: scale(value), r: 4, fill: color(k) }, undefined, tip),
++              sourceIds(i),
++            )
 +            if (cfg.labels) label(x(i), scale(value) - 7, display)
 +            return
 +          }
@@ -21648,8 +21956,12 @@ index 0000000..2c43c49
 +          const a = Math.min(scale(start), scale(end)),
 +            extent = Math.abs(scale(start) - scale(end)),
 +            b = band(i)! + (stacked ? 0 : k * width)
-+          if (horizontal) rect(a, b, extent, width, color(k), tip)
-+          else rect(b, a, width, extent, color(k), tip)
++          interactive(
++            horizontal
++              ? rect(a, b, extent, width, fillValue(k, value), tip)
++              : rect(b, a, width, extent, fillValue(k, value), tip),
++            sourceIds(i),
++          )
 +          if (cfg.labels) {
 +            if (horizontal) label(scale(end), b + width / 2 + 4, display, 'end')
 +            else
@@ -21662,6 +21974,7 @@ index 0000000..2c43c49
 +        })
 +      })
 +    }
++    svg.setAttribute('height', String(height))
 +    svg.setAttribute('viewBox', '0 0 ' + width + ' ' + height)
 +    const key = document.createElement('div')
 +    key.style.cssText =
@@ -21685,10 +21998,12 @@ index 0000000..2c43c49
 +}
 diff --git a/apps/markdown/src/renderer/editor/tableChartView.ts b/apps/markdown/src/renderer/editor/tableChartView.ts
 new file mode 100644
-index 0000000..e57928e
+index 0000000..e566c4c
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/tableChartView.ts
-@@ -0,0 +1,324 @@
+@@ -0,0 +1,668 @@
++import { TextSelection } from '@tiptap/pm/state'
++import { exportChart } from './tableChartExport'
 +import { TableView } from '@tiptap/extension-table'
 +import type { Node as PMNode } from '@tiptap/pm/model'
 +import type { EditorView } from '@tiptap/pm/view'
@@ -21715,39 +22030,51 @@ index 0000000..e57928e
 +  const gap = 8
 +  const bounds = source.getBoundingClientRect()
 +  const rightSpace = window.innerWidth - bounds.right
-+  const x = rightSpace >= dialog.offsetWidth + gap || rightSpace >= bounds.left
-+    ? Math.max(bounds.right + gap, window.innerWidth - dialog.offsetWidth - gap)
-+    : gap
++  const x =
++    rightSpace >= dialog.offsetWidth + gap || rightSpace >= bounds.left
++      ? Math.max(bounds.right + gap, window.innerWidth - dialog.offsetWidth - gap)
++      : gap
 +  function move(x: number, y: number) {
-+    dialog.style.left = Math.max(gap, Math.min(x, window.innerWidth - gap - dialog.offsetWidth)) + 'px'
-+    dialog.style.top = Math.max(gap, Math.min(y, window.innerHeight - gap - dialog.offsetHeight)) + 'px'
++    dialog.style.left =
++      Math.max(gap, Math.min(x, window.innerWidth - gap - dialog.offsetWidth)) + 'px'
++    dialog.style.top =
++      Math.max(gap, Math.min(y, window.innerHeight - gap - dialog.offsetHeight)) + 'px'
 +  }
 +  move(x, bounds.top)
 +  let drag: { id: number; dx: number; dy: number } | undefined
-+  handle.onpointerdown = event => {
++  handle.onpointerdown = (event) => {
 +    if (event.button !== 0 || !event.isPrimary) return
 +    const box = dialog.getBoundingClientRect()
-+    drag = { id:event.pointerId, dx:event.clientX-box.left, dy:event.clientY-box.top }
++    drag = { id: event.pointerId, dx: event.clientX - box.left, dy: event.clientY - box.top }
 +    handle.setPointerCapture(event.pointerId)
 +    event.preventDefault()
 +  }
-+  handle.onpointermove = event => {
-+    if (drag?.id === event.pointerId) move(event.clientX-drag.dx, event.clientY-drag.dy)
++  handle.onpointermove = (event) => {
++    if (drag?.id === event.pointerId) move(event.clientX - drag.dx, event.clientY - drag.dy)
 +  }
-+  handle.onlostpointercapture = () => { drag = undefined }
-+  const clamp = () => { if (dialog.open) move(dialog.offsetLeft, dialog.offsetTop) }
++  handle.onlostpointercapture = () => {
++    drag = undefined
++  }
++  const clamp = () => {
++    if (dialog.open) move(dialog.offsetLeft, dialog.offsetTop)
++  }
 +  const observer = new ResizeObserver(clamp)
 +  observer.observe(dialog)
 +  window.addEventListener('resize', clamp)
-+  dialog.addEventListener('close', () => {
-+    observer.disconnect()
-+    window.removeEventListener('resize', clamp)
-+  }, {once:true})
++  dialog.addEventListener(
++    'close',
++    () => {
++      observer.disconnect()
++      window.removeEventListener('resize', clamp)
++    },
++    { once: true },
++  )
 +}
 +
 +export class ChartTableView extends TableView {
 +  private toolbar = document.createElement('div')
 +  private plot = document.createElement('div')
++  private observers: ResizeObserver[] = []
 +  private dialog?: HTMLDialogElement
 +  private syncPreview?: () => void
 +  constructor(
@@ -21786,7 +22113,159 @@ index 0000000..e57928e
 +    if (config) this.toolbar.append(button('차트 설정', () => this.settings()))
 +    this.table.hidden = chart
 +    this.plot.hidden = !chart
-+    this.plot.replaceChildren(...(chart ? [renderChart(tableData(this.node), config!)] : []))
++    this.observers.forEach((o) => o.disconnect())
++    this.observers = []
++    this.plot.replaceChildren()
++    if (!chart || !config) return
++    const data = tableData(this.node)
++    const views = config.views || []
++    this.toolbar.append(button('보기 추가', () => this.settings(views.length + 1)))
++    const column = document.createElement('select')
++    column.ariaLabel = '공통 필터 열'
++    column.add(new Option('공통 필터 없음', ''))
++    data.columns.forEach((c) => column.add(new Option(c.label, c.key)))
++    column.value = config.filterColumn || ''
++    column.onchange = () =>
++      this.save({ ...config, filterColumn: column.value, filterValue: undefined })
++    this.toolbar.append(column)
++    const colIndex = data.columns.findIndex((c) => c.key === column.value)
++    if (colIndex >= 0) {
++      const values = [...new Set(data.rows.map((r) => r[colIndex] || ''))]
++      const sel = document.createElement('select')
++      sel.ariaLabel = '공통 필터 값'
++      sel.add(new Option('전체', ''))
++      values.forEach((v, i) => sel.add(new Option(v || '(빈 값)', String(i))))
++      sel.selectedIndex = config.filterValue == null ? 0 : values.indexOf(config.filterValue) + 1
++      sel.onchange = () => this.save({ ...config, filterValue: values[sel.selectedIndex - 1] })
++      this.toolbar.append(sel)
++    }
++    ;[config, ...views].forEach((item, index) => {
++      const cfg = { ...item, filterColumn: config.filterColumn, filterValue: config.filterValue }
++      const box = document.createElement('div')
++      box.className = 'md-chart-box'
++      box.style.width = item.width ? item.width + 'px' : '100%'
++      box.style.marginLeft = item.align === 'right' || item.align === 'center' ? 'auto' : '0'
++      box.style.marginRight = item.align === 'center' ? 'auto' : '0'
++      const graph = document.createElement('div'),
++        drill = document.createElement('div')
++      drill.className = 'md-chart-drill md-chart-controls'
++      const actions = document.createElement('div')
++      actions.className = 'md-table-chart-bar'
++      if (index)
++        actions.append(
++          button('보기 설정', () => this.settings(index)),
++          button('보기 삭제', () =>
++            this.save({ ...config, views: views.filter((_, i) => i !== index - 1) }),
++          ),
++        )
++      const exports = document.createElement('select')
++      exports.ariaLabel = '차트 내보내기'
++      for (const [key, name] of Object.entries({
++        none: '내보내기…',
++        copy: 'PNG로 복사',
++        png: 'PNG 저장',
++        svg: 'SVG 저장',
++      }))
++        exports.add(new Option(name, key))
++      const background = document.createElement('label'),
++        clear = document.createElement('input')
++      clear.type = 'checkbox'
++      background.append(clear, '투명 배경')
++      exports.onchange = async () => {
++        const mode = exports.value
++        exports.selectedIndex = 0
++        if (mode === 'copy' || mode === 'png' || mode === 'svg') {
++          try {
++            await exportChart(graph.querySelector('figure')!, mode, clear.checked)
++          } catch {
++            drill.textContent = '차트를 내보내지 못했습니다.'
++          }
++        }
++      }
++      actions.append(exports, background)
++      box.append(graph)
++      this.plot.append(actions, box, drill)
++      const inspect = (ids: number[]) => {
++        drill.replaceChildren(button('원본 행 닫기', () => drill.replaceChildren()))
++        for (const id of ids)
++          drill.append(
++            button(id + 1 + '행 · ' + data.rows[id]!.join(' | '), () => {
++              this.save({ ...config, view: 'table' })
++              const pos = this.position()
++              if (pos == null) return
++              const node = this.view.state.doc.nodeAt(pos)
++              if (!node || id + 1 >= node.childCount) return
++              let offset = pos + 1
++              for (let j = 0; j <= id; j++) offset += node.child(j).nodeSize
++              this.view.dispatch(
++                this.view.state.tr
++                  .setSelection(TextSelection.near(this.view.state.doc.resolve(offset + 2)))
++                  .scrollIntoView(),
++              )
++              this.view.focus()
++            }),
++          )
++      }
++      const draw = () =>
++        graph.replaceChildren(renderChart(data, cfg, box.clientWidth || item.width || 640, inspect))
++      draw()
++      let lastWidth = box.clientWidth
++      const observer = new ResizeObserver(() => {
++        if (lastWidth !== box.clientWidth) {
++          lastWidth = box.clientWidth
++          draw()
++        }
++      })
++      observer.observe(box)
++      this.observers.push(observer)
++      for (const mode of ['width', 'height', 'corner']) {
++        const grip = document.createElement('span')
++        grip.className = 'md-chart-grip md-chart-controls ' + mode
++        if (item.align === 'right' && mode !== 'height') {
++          grip.style.left = '0'
++          grip.style.right = 'auto'
++        }
++        grip.title = '끌어서 차트 크기 조절'
++        box.append(grip)
++        grip.onpointerdown = (e) => {
++          if (e.button !== 0) return
++          e.preventDefault()
++          const start = box.getBoundingClientRect()
++          const plotHeight = graph.querySelector('svg')?.getBoundingClientRect().height || 310
++          grip.setPointerCapture(e.pointerId)
++          grip.onpointermove = (ev) => {
++            if (mode !== 'height')
++              box.style.width =
++                Math.min(
++                  this.plot.clientWidth,
++                  Math.max(
++                    180,
++                    start.width +
++                      (ev.clientX - e.clientX) *
++                        (item.align === 'center' ? 2 : item.align === 'right' ? -1 : 1),
++                  ),
++                ) + 'px'
++            if (mode !== 'width')
++              cfg.height = Math.min(
++                1600,
++                Math.max(120, Math.round(plotHeight + ev.clientY - e.clientY)),
++              )
++            draw()
++          }
++          grip.onpointerup = () => {
++            grip.onpointermove = null
++            this.saveView(index, {
++              ...item,
++              width: mode === 'height' ? item.width : box.clientWidth,
++              height: cfg.height,
++            })
++          }
++          grip.onpointercancel = () => {
++            this.refresh()
++          }
++        }
++      }
++    })
 +  }
 +  update(node: PMNode) {
 +    const old = this.node
@@ -21802,10 +22281,26 @@ index 0000000..e57928e
 +    )
 +  }
 +  destroy() {
++    this.observers.forEach((o) => o.disconnect())
 +    this.dialog?.close()
 +    this.dialog?.remove()
 +  }
-+  private settings() {
++  private saveView(index: number, draft: ChartConfig) {
++    const config = this.node.attrs.mangoChart as ChartConfig | null
++    if (!index || !config) {
++      this.save({
++        ...draft,
++        views: config?.views,
++        filterColumn: config?.filterColumn,
++        filterValue: config?.filterValue,
++      })
++      return
++    }
++    const views = [...(config.views || [])]
++    views[index - 1] = draft
++    this.save({ ...config, views })
++  }
++  private settings(index = 0) {
 +    if (this.dialog?.open) {
 +      this.dialog.focus()
 +      return
@@ -21813,7 +22308,8 @@ index 0000000..e57928e
 +    document.querySelector<HTMLDialogElement>('dialog.md-chart-dialog[open]')?.close()
 +    let data = tableData(this.node)
 +    let draft: ChartConfig = {
-+      ...(this.node.attrs.mangoChart ?? defaultChart(data)),
++      ...((index ? this.node.attrs.mangoChart?.views?.[index - 1] : this.node.attrs.mangoChart) ??
++        defaultChart(data)),
 +      view: 'chart',
 +    }
 +    const dialog = document.createElement('dialog')
@@ -21826,11 +22322,14 @@ index 0000000..e57928e
 +    const header = document.createElement('header')
 +    header.className = 'md-chart-titlebar'
 +    const dismiss = button('×', () => dialog.close())
-+    dismiss.setAttribute('aria-label','차트 설정 닫기')
-+    header.append(title,dismiss)
++    dismiss.setAttribute('aria-label', '차트 설정 닫기')
++    header.append(title, dismiss)
 +    dialog.tabIndex = -1
-+    dialog.addEventListener('keydown', e => {
-+      if (e.key === 'Escape') { e.stopPropagation(); dialog.close() }
++    dialog.addEventListener('keydown', (e) => {
++      if (e.key === 'Escape') {
++        e.stopPropagation()
++        dialog.close()
++      }
 +    })
 +    const fields = document.createElement('div'),
 +      preview = document.createElement('div'),
@@ -21838,11 +22337,23 @@ index 0000000..e57928e
 +    fields.className = 'md-chart-fields'
 +    actions.className = 'md-chart-actions'
 +    const apply = button('적용', () => {
-+      this.save(draft)
++      this.saveView(index, draft)
 +      dialog.close()
 +    })
-+    function draw() {
-+      const figure = renderChart(data, draft)
++    const draw = () => {
++      preview.style.maxWidth = draft.width ? draft.width + 'px' : ''
++      preview.style.marginInlineStart =
++        draft.align === 'right' || draft.align === 'center' ? 'auto' : '0'
++      preview.style.marginInlineEnd = draft.align === 'center' ? 'auto' : '0'
++      const figure = renderChart(
++        data,
++        {
++          ...draft,
++          filterColumn: this.node.attrs.mangoChart?.filterColumn,
++          filterValue: this.node.attrs.mangoChart?.filterValue,
++        },
++        preview.clientWidth || 455,
++      )
 +      preview.replaceChildren(figure)
 +      apply.disabled = !figure.querySelector('svg')
 +    }
@@ -21867,9 +22378,9 @@ index 0000000..e57928e
 +      }
 +      field(name, sel)
 +    }
-+    function textField(label: string, key: 'title' | 'unit' | 'secondaryUnit') {
++    function textField(label: string, key: 'title' | 'unit' | 'secondaryUnit' | 'axisX' | 'axisY') {
 +      const input = document.createElement('input')
-+      input.value = draft[key]
++      input.value = draft[key] || ''
 +      input.oninput = () => {
 +        draft = { ...draft, [key]: input.value }
 +        draw()
@@ -21900,6 +22411,9 @@ index 0000000..e57928e
 +        draft = {
 +          ...draft,
 +          kind,
++          grouping: kind === 'number' ? undefined : draft.grouping,
++          cumulative:
++            ['bar', 'horizontal', 'line', 'combo', 'stacked'].includes(kind) && draft.cumulative,
 +          series: singleSeries(kind) ? draft.series.slice(0, 1) : draft.series,
 +        }
 +        build()
@@ -21910,7 +22424,8 @@ index 0000000..e57928e
 +        options,
 +        draft.category,
 +        (v) => {
-+          draft = { ...draft, category: v }
++          draft = { ...draft, category: v, hidden: [] }
++          build()
 +        },
 +      )
 +      if (singleSeries(draft.kind)) {
@@ -21935,6 +22450,143 @@ index 0000000..e57928e
 +              draft = { ...draft, series: enabled ? [...existing, key] : existing }
 +            },
 +            group,
++          )
++      }
++      selectField(
++        '차트 맞춤',
++        [
++          ['left', '왼쪽'],
++          ['center', '가운데'],
++          ['right', '오른쪽'],
++        ],
++        draft.align || 'left',
++        (v) => {
++          draft.align = v as ChartConfig['align']
++        },
++      )
++      for (const [key, name, min, max] of [
++        ['width', '폭 (px)', 180, 2400],
++        ['height', '높이 (px)', 120, 1600],
++      ] as const) {
++        const input = document.createElement('input')
++        input.type = 'number'
++        input.min = String(min)
++        input.max = String(max)
++        input.placeholder = '자동'
++        input.value = draft[key] ? String(draft[key]) : ''
++        input.onchange = () => {
++          draft[key] = input.value
++            ? Math.min(max, Math.max(min, input.valueAsNumber || min))
++            : undefined
++          draw()
++        }
++        field(name, input)
++      }
++      selectField(
++        '높이 프리셋',
++        [
++          ['', '선택'],
++          ['180', '작게'],
++          ['310', '보통'],
++          ['450', '크게'],
++          ['600', '아주 크게'],
++        ],
++        '',
++        (v) => {
++          draft.height = Number(v) || undefined
++          build()
++        },
++      )
++      selectField(
++        '팔레트',
++        [
++          ['default', '기본'],
++          ['warm', '진한 색'],
++          ['cool', '파스텔'],
++        ],
++        draft.palette || 'default',
++        (v) => {
++          draft.palette = v as ChartConfig['palette']
++        },
++      )
++      const toggle = (
++        name: string,
++        key: 'smooth' | 'gradient' | 'gridX' | 'gridY' | 'shade' | 'center' | 'cumulative',
++        fallback = false,
++      ) =>
++        check(
++          name,
++          draft[key] ?? fallback,
++          (v) => {
++            draft[key] = v
++          },
++          fields,
++        )
++      const round = draft.kind === 'pie' || draft.kind === 'donut'
++      if (!round && !['number', 'heatmap'].includes(draft.kind)) {
++        textField('가로축 이름', 'axisX')
++        textField('세로축 이름', 'axisY')
++        toggle('세로 눈금선', 'gridX', draft.kind === 'horizontal')
++        toggle('가로 눈금선', 'gridY', draft.kind !== 'horizontal')
++      }
++      if (['bar', 'horizontal', 'donut', 'pie'].includes(draft.kind))
++        toggle('값에 따른 색 농도', 'shade')
++      if (['line', 'combo'].includes(draft.kind)) {
++        toggle('부드러운 선', 'smooth')
++        toggle('그라데이션 채우기', 'gradient')
++      }
++      if (draft.kind === 'donut') toggle('중앙 합계', 'center', true)
++      if (round)
++        selectField(
++          '조각 레이블',
++          [
++            ['percent', '비율'],
++            ['value', '값'],
++            ['both', '값과 비율'],
++          ],
++          draft.sliceLabel || 'percent',
++          (v) => {
++            draft.sliceLabel = v as ChartConfig['sliceLabel']
++          },
++        )
++      if (draft.kind !== 'number') {
++        selectField(
++          '같은 항목 집계',
++          [
++            ['', '개별 행'],
++            ['sum', '합계'],
++            ['count', '행 개수'],
++            ['mean', '평균'],
++          ],
++          draft.grouping || '',
++          (v) => {
++            draft.grouping = (v || undefined) as ChartConfig['grouping']
++          },
++        )
++      }
++      if (['bar', 'horizontal', 'line', 'combo', 'stacked'].includes(draft.kind))
++        toggle('항목 이름순 누적값', 'cumulative')
++      const hidden = document.createElement('details'),
++        summary = document.createElement('summary')
++      summary.textContent = '숨길 항목'
++      hidden.append(summary)
++      fields.append(hidden)
++      hidden.ontoggle = () => {
++        if (!hidden.open || hidden.children.length > 1) return
++        const column = data.columns.findIndex((c) => c.key === draft.category)
++        for (const value of new Set(data.rows.map((row) => row[column] || '')))
++          check(
++            value || '(빈 값)',
++            draft.hidden?.includes(value) || false,
++            (v) => {
++              draft = {
++                ...draft,
++                hidden: v
++                  ? [...(draft.hidden || []), value]
++                  : (draft.hidden || []).filter((s) => s !== value),
++              }
++            },
++            hidden,
 +          )
 +      }
 +      textField('차트 제목', 'title')
@@ -21987,8 +22639,9 @@ index 0000000..e57928e
 +    }
 +    this.syncPreview = () => {
 +      const next = tableData(this.node)
-+      const changed = next.columns.length !== data.columns.length ||
-+        next.columns.some((c,i) => c.key !== data.columns[i]?.key)
++      const changed =
++        next.columns.length !== data.columns.length ||
++        next.columns.some((c, i) => c.key !== data.columns[i]?.key)
 +      data = next
 +      if (changed) build()
 +      draw()
@@ -22005,11 +22658,15 @@ index 0000000..e57928e
 +      'close',
 +      () => {
 +        dialog.remove()
-+        if (this.dialog === dialog) { this.dialog = undefined; this.syncPreview = undefined }
++        if (this.dialog === dialog) {
++          this.dialog = undefined
++          this.syncPreview = undefined
++        }
 +      },
 +      { once: true },
 +    )
 +    dialog.show()
++    draw()
 +    positionPopup(dialog, title, this.dom)
 +  }
 +}
@@ -22607,10 +23264,10 @@ index 0000000..18d815b
 +})
 diff --git a/apps/markdown/src/renderer/editor/textAlign.ts b/apps/markdown/src/renderer/editor/textAlign.ts
 new file mode 100644
-index 0000000..63dab0e
+index 0000000..0f5665d
 --- /dev/null
 +++ b/apps/markdown/src/renderer/editor/textAlign.ts
-@@ -0,0 +1,80 @@
+@@ -0,0 +1,88 @@
 +import { Extension, type Editor } from '@tiptap/core'
 +
 +export type BlockTextAlign = 'left' | 'center' | 'right' | 'justify'
@@ -22638,6 +23295,9 @@ index 0000000..63dab0e
 +
 +export function currentBlockTextAlign(editor: Editor | null): BlockTextAlign {
 +  if (!editor) return 'left'
++  const parent = editor.state.selection.$from.parent
++  if (parent.childCount === 1 && parent.firstChild?.type.name === 'image' && parent.firstChild.attrs.align)
++    return normalizeTextAlign(parent.firstChild.attrs.align) ?? 'left'
 +  const p = editor.getAttributes('paragraph').textAlign
 +  const h = editor.getAttributes('heading').textAlign
 +  return normalizeTextAlign(p ?? h) ?? 'left'
@@ -22680,6 +23340,11 @@ index 0000000..63dab0e
 +          let tr = state.tr
 +          state.doc.nodesBetween(from, to, (node, pos) => {
 +            if (node.type.name !== 'paragraph' && node.type.name !== 'heading') return
++            if (node.childCount === 1 && node.firstChild?.type.name === 'image' && next !== 'justify') {
++              tr = tr.setNodeAttribute(pos + 1, 'align', next)
++              if (node.attrs.textAlign) tr = tr.setNodeAttribute(pos, 'textAlign', null)
++              return false
++            }
 +            if ((node.attrs.textAlign ?? null) !== next) {
 +              tr = tr.setNodeMarkup(pos, undefined, { ...node.attrs, textAlign: next })
 +            }
@@ -23208,7 +23873,7 @@ index 0000000..e194637
 +  },
 +})
 diff --git a/apps/markdown/src/renderer/editor/wikiEmbed.ts b/apps/markdown/src/renderer/editor/wikiEmbed.ts
-index d4e3e6c..819dfd3 100644
+index d4e3e6c..dc6cf5d 100644
 --- a/apps/markdown/src/renderer/editor/wikiEmbed.ts
 +++ b/apps/markdown/src/renderer/editor/wikiEmbed.ts
 @@ -45,6 +45,25 @@ export function isImagePath(path: string): boolean {
@@ -23267,6 +23932,16 @@ index d4e3e6c..819dfd3 100644
  export interface WikiEmbedSpan {
    /** the target as the resolver keys it: `Note#Heading`, no brackets or bang */
    inner: string
+@@ -107,6 +141,9 @@ export const WikiEmbed = Node.create({
+     }
+   },
+ 
++  parseHTML() {
++    return [{ tag:'span[data-wiki-raw]', getAttrs:el=>({raw:el.getAttribute('data-wiki-raw')}) }]
++  },
+   markdownTokenizer: {
+     name: 'wikiEmbed',
+     level: 'inline',
 diff --git a/apps/markdown/src/renderer/editor/wikilink.ts b/apps/markdown/src/renderer/editor/wikilink.ts
 index 335309e..d99eea5 100644
 --- a/apps/markdown/src/renderer/editor/wikilink.ts
@@ -23608,7 +24283,7 @@ index 78f2d60..fd7755b 100644
    if (!target.ok || 'canceled' in target) return target
    let task: import('pdfjs-dist').PDFDocumentLoadingTask | undefined
 diff --git a/apps/markdown/src/renderer/export/printHtml.ts b/apps/markdown/src/renderer/export/printHtml.ts
-index 3fe20d0..b3fcd85 100644
+index 3fe20d0..e47fc56 100644
 --- a/apps/markdown/src/renderer/export/printHtml.ts
 +++ b/apps/markdown/src/renderer/export/printHtml.ts
 @@ -1,6 +1,9 @@
@@ -23790,7 +24465,7 @@ index 3fe20d0..b3fcd85 100644
 +  options?: Partial<MarkdownPrintOptions>,
 +): string {
    const clone = editorRoot.cloneNode(true) as HTMLElement
-+  for (const control of clone.querySelectorAll('.md-table-chart-bar, .md-table-chart-plot[hidden], .tableWrapper > table[hidden]')) control.remove()
++  for (const control of clone.querySelectorAll('.md-chart-controls, .md-table-chart-bar, .md-table-chart-plot[hidden], .tableWrapper > table[hidden]')) control.remove()
    clone.removeAttribute('contenteditable')
    for (const el of clone.querySelectorAll('[contenteditable]'))
      el.removeAttribute('contenteditable')
@@ -24486,7 +25161,7 @@ index 0000000..cc522c5
 +}
 +
 diff --git a/apps/markdown/src/renderer/styles.css b/apps/markdown/src/renderer/styles.css
-index 3226442..cab3fe7 100644
+index 3226442..ae14050 100644
 --- a/apps/markdown/src/renderer/styles.css
 +++ b/apps/markdown/src/renderer/styles.css
 @@ -526,6 +526,228 @@ html[data-md-font] .doc-page .doc-editor :is(h1, h2, h3, h4, h5, h6) {
@@ -24926,7 +25601,7 @@ index 3226442..cab3fe7 100644
  }
  
  .md-gutter-btn {
-@@ -4241,3 +4527,4097 @@ div.tiptap-mathematics-render {
+@@ -4241,3 +4527,4110 @@ div.tiptap-mathematics-render {
    color: var(--text-secondary);
    font-size: 13px;
  }
@@ -29024,6 +29699,19 @@ index 3226442..cab3fe7 100644
 +.md-chart-fields fieldset { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:4px 12px; border:1px solid var(--border); }
 +.md-chart-actions { display:flex; justify-content:flex-end; gap:6px; }
 +.md-chart-actions button:disabled { opacity:.5; }
++
++.wiki-embed-img-wrap img.wiki-embed-img[style*="width:"] { max-height:none; max-width:100%; height:auto; }
++.md-local-img-wrap[data-align='center'],.md-local-img-wrap[data-align='right'] { width:fit-content; margin-left:auto; }
++.md-local-img-wrap[data-align='center'] { margin-right:auto; }
++.md-chart-box { position:relative; max-width:100%; box-sizing:border-box; }
++.md-chart-grip { position:absolute; background:transparent; border:0; padding:0; touch-action:none; }
++.md-chart-grip.width { right:0; top:12%; height:72%; width:7px; cursor:ew-resize; }
++.md-chart-grip.height { bottom:0; left:12%; width:72%; height:7px; cursor:ns-resize; }
++.md-chart-grip.corner { right:0; bottom:0; width:14px; height:14px; border-right:2px solid #8893a2; border-bottom:2px solid #8893a2; cursor:nwse-resize; }
++.md-chart-box:hover { outline:1px dashed var(--border); }
++.md-table-chart-bar { flex-wrap:wrap; }
++.md-chart-drill { max-height:220px;overflow:auto; }
++.md-chart-drill button { display:block; }
 diff --git a/apps/markdown/src/shared/ipc.ts b/apps/markdown/src/shared/ipc.ts
 index 672ab54..861ec23 100644
 --- a/apps/markdown/src/shared/ipc.ts
